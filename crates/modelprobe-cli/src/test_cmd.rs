@@ -5,10 +5,11 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use clap::{Args as ClapArgs, ValueEnum};
 use modelprobe_core::tester::{
-    build_tester_http_client, detect_endpoint, mask_api_key, parse_endpoint_input, run_probe_batch,
-    BatchProbeOptions, CapabilityKey, DetectEndpointRequest, DetectedEndpoint, DiscoveredModel,
-    NoopProbeProgressObserver, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind,
-    SecretString,
+    build_tester_http_client, detect_endpoint, format_u64_commas, infer_provider_tier_from_results,
+    mask_api_key, parse_endpoint_input, run_probe_batch, BatchProbeOptions, CapabilityKey,
+    DetectEndpointRequest, DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver,
+    ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, SecretString,
+    TierProvider,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -228,29 +229,70 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         }
     });
 
+    let provider_tier = infer_provider_tier_from_results(
+        &results,
+        Some(&detected.normalized_base_url),
+        detected.vendor_hint.as_deref(),
+        secret.as_ref().map(SecretString::expose),
+    );
+
     let rendered = match args.format {
         FormatArg::Json => serde_json::to_string_pretty(&serde_json::json!({
             "endpoint": detected,
             "protocol": active_protocol,
             "key": display_key,
+            "providerTier": provider_tier,
             "results": results,
         }))?,
-        FormatArg::Telegram => {
-            format_telegram_report(&detected, active_protocol, display_key.as_deref(), &results)
-        }
-        FormatArg::Markdown => {
-            format_markdown_report(&detected, active_protocol, display_key.as_deref(), &results)
-        }
+        FormatArg::Telegram => format_telegram_report(
+            &detected,
+            active_protocol,
+            display_key.as_deref(),
+            provider_tier.as_ref(),
+            &results,
+        ),
+        FormatArg::Markdown => format_markdown_report(
+            &detected,
+            active_protocol,
+            display_key.as_deref(),
+            provider_tier.as_ref(),
+            &results,
+        ),
     };
 
     println!("{rendered}");
     Ok(outcome_of(&results, args.strict))
 }
 
+fn format_tier_line_suffix(tier: &ProviderTierInfo) -> String {
+    match tier.provider {
+        TierProvider::Anthropic => match (tier.rpm, tier.itpm, tier.otpm) {
+            (Some(rpm), Some(itpm), Some(otpm)) => format!(
+                " ({} RPM / {} ITPM / {} OTPM · {})",
+                format_u64_commas(rpm),
+                format_u64_commas(itpm),
+                format_u64_commas(otpm),
+                tier.model_id
+            ),
+            _ => format!(" ({})", tier.model_id),
+        },
+        TierProvider::OpenAi => match (tier.rpm, tier.tpm) {
+            (Some(rpm), Some(tpm)) => format!(
+                " ({} RPM / {} TPM · {})",
+                format_u64_commas(rpm),
+                format_u64_commas(tpm),
+                tier.model_id
+            ),
+            _ => format!(" ({})", tier.model_id),
+        },
+    }
+}
+
 fn format_telegram_report(
     detected: &DetectedEndpoint,
     protocol: ProtocolKind,
     key: Option<&str>,
+    provider_tier: Option<&ProviderTierInfo>,
     results: &[ProbeModelResult],
 ) -> String {
     let mut out = String::new();
@@ -262,6 +304,14 @@ fn format_telegram_report(
         out.push_str(&format!("key: {k}\n"));
     }
     out.push_str(&format!("协议: {}\n", protocol.display_name()));
+    if let Some(tier) = provider_tier {
+        out.push_str(&format!(
+            "{}: {}{}\n",
+            tier.provider.label_zh(),
+            tier.tier.display_zh(),
+            format_tier_line_suffix(tier)
+        ));
+    }
     if let Some(bal) = &detected.balance {
         if let Some(raw) = &bal.raw_text {
             out.push_str(&format!("余额: {raw}\n"));
@@ -335,6 +385,7 @@ fn format_markdown_report(
     detected: &DetectedEndpoint,
     protocol: ProtocolKind,
     key: Option<&str>,
+    provider_tier: Option<&ProviderTierInfo>,
     results: &[ProbeModelResult],
 ) -> String {
     let mut out = String::new();
@@ -346,7 +397,16 @@ fn format_markdown_report(
     if let Some(k) = key {
         out.push_str(&format!("- **Key**: `{k}`\n"));
     }
-    out.push_str(&format!("- **Protocol**: {}\n\n", protocol.display_name()));
+    out.push_str(&format!("- **Protocol**: {}\n", protocol.display_name()));
+    if let Some(tier) = provider_tier {
+        out.push_str(&format!(
+            "- **{}**: {}{}\n",
+            tier.provider.label_en(),
+            tier.tier.display_en(),
+            format_tier_line_suffix(tier)
+        ));
+    }
+    out.push('\n');
 
     out.push_str("| Model | Status | TTFT | Total | TPS | Returned Model | Preview / Error |\n");
     out.push_str("|---|---|---:|---:|---:|---|---|\n");

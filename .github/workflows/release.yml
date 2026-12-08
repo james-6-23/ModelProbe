@@ -1,0 +1,166 @@
+name: Release
+
+# Top-level multi-platform release coordinator (modeled after DEEIX-AI/Winc):
+# 1. `prepare` locks source SHA, runs tests, and produces one deterministic `frontend-dist`.
+# 2. Native jobs build & self-verify:
+#    - macOS Universal (`universal-apple-darwin`: Apple Silicon + Intel in one .dmg/.app + CLI)
+#    - Windows x64 & Windows ARM64 (native `windows-2022` & `windows-11-arm` runners + SLSA provenance)
+#    - Linux x64 & Linux ARM64 (native `ubuntu-24.04` & `ubuntu-24.04-arm` runners, zero cross-compile)
+# 3. Single-writer `publish` job verifies tag SHA integrity, generates `SHA256SUMS`, uploads all
+#    assets to a staging draft, and atomically flips `draft: false` so push-to-release goes live
+#    only when 100% of platform packages pass verification.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'v*.*.*-*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing v* tag to build/retry (leave empty to dry-build selected ref)'
+        type: string
+        default: ''
+      draft:
+        description: 'Keep GitHub Release as draft instead of publishing immediately'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Re-dispatch in tag context
+    if: inputs.release_tag != '' && github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch workflow on tag ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          KEEP_DRAFT: ${{ inputs.draft }}
+        run: |
+          gh workflow run release.yml --ref "refs/tags/${RELEASE_TAG}" -f draft="${KEEP_DRAFT}"
+          echo "Dispatched release.yml on refs/tags/${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+  prepare:
+    name: Prepare & verify shared inputs
+    if: inputs.release_tag == '' || github.ref_type == 'tag'
+    uses: ./.github/workflows/release-prepare.yml
+    with:
+      release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+  macos-universal:
+    name: macOS Universal (arm64 + x64)
+    needs: prepare
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      version: ${{ needs.prepare.outputs.version }}
+    secrets: inherit
+
+  windows-x64:
+    name: Windows x64
+    needs: prepare
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      arch: x64
+    secrets: inherit
+
+  windows-arm64:
+    name: Windows ARM64
+    needs: prepare
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      arch: arm64
+    secrets: inherit
+
+  linux-x64:
+    name: Linux x64
+    needs: prepare
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      arch: x64
+    secrets: inherit
+
+  linux-arm64:
+    name: Linux ARM64
+    needs: prepare
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      arch: arm64
+    secrets: inherit
+
+  publish:
+    name: Assemble & publish GitHub Release
+    needs:
+      - prepare
+      - macos-universal
+      - windows-x64
+      - windows-arm64
+      - linux-x64
+      - linux-arm64
+    if: needs.prepare.outputs.release-tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download all verified platform assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-assets-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS & atomically publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          KEEP_DRAFT: ${{ inputs.draft }}
+        run: |
+          draft_flag=()
+          if [[ "${KEEP_DRAFT}" == "true" ]]; then
+            draft_flag+=(--draft)
+          fi
+          node scripts/release/publish.mjs \
+            --tag "${RELEASE_TAG}" \
+            --version "${RELEASE_VERSION}" \
+            --sha "${SOURCE_SHA}" \
+            --dir release-assets \
+            "${draft_flag[@]}"

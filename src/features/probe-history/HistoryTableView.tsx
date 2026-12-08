@@ -16,6 +16,7 @@ import { VendorIcon } from '@/features/endpoint-lab/ProviderBrandIcon';
 import { protocolShortLabelKey } from '@/features/endpoint-lab/types';
 import { formatDuration, partitionPinnedRuns, passRate } from './historyFormat';
 import { PassBar } from './HistoryRunList';
+import { HistoryRunModelsHoverCard } from './HistoryRunModelsHoverCard';
 
 type TableSortKey = 'time' | 'host' | 'passRate' | 'duration';
 
@@ -214,37 +215,39 @@ export function HistoryTableView({
                   </div>
                 )}
 
-                {/* Host + Brand + Compare/Pin */}
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-background/80 ring-1 ring-border/50">
-                    <VendorIcon
-                      vendorHint={run.vendorHint}
-                      baseUrl={run.baseUrl}
-                      size={13}
-                    />
-                  </span>
-                  <span className="min-w-0 truncate font-semibold tracking-tight text-foreground">
-                    {run.host}
-                  </span>
-                  {compareRole && (
-                    <span
-                      className={cn(
-                        'inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] font-bold',
-                        compareRole === 'A'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-violet-500 text-white',
-                      )}
-                    >
-                      {compareRole}
+                {/* Host + Brand + Compare/Pin (hover previews tested models & results) */}
+                <HistoryRunModelsHoverCard run={run} side="bottom">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-background/80 ring-1 ring-border/50">
+                      <VendorIcon
+                        vendorHint={run.vendorHint}
+                        baseUrl={run.baseUrl}
+                        size={13}
+                      />
                     </span>
-                  )}
-                  {run.pinned && (
-                    <Pin
-                      className="h-3 w-3 shrink-0 fill-primary/80 text-primary"
-                      aria-label={t('history.pinned')}
-                    />
-                  )}
-                </div>
+                    <span className="min-w-0 truncate font-semibold tracking-tight text-foreground">
+                      {run.host}
+                    </span>
+                    {compareRole && (
+                      <span
+                        className={cn(
+                          'inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] font-bold',
+                          compareRole === 'A'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-violet-500 text-white',
+                        )}
+                      >
+                        {compareRole}
+                      </span>
+                    )}
+                    {run.pinned && (
+                      <Pin
+                        className="h-3 w-3 shrink-0 fill-primary/80 text-primary"
+                        aria-label={t('history.pinned')}
+                      />
+                    )}
+                  </div>
+                </HistoryRunModelsHoverCard>
 
                 {/* Protocol · Profile (clean typographic style, matching Cards & Split) */}
                 <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] leading-tight text-muted-foreground">

@@ -25,7 +25,59 @@ pub enum M<'a> {
     SettingsSerialiseFailed(&'a str),
     SettingsWriteFailed(&'a str),
     ClipboardFailed(&'a str),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuAbout,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuCheckUpdates,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuSettings,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuServices,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuHide,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuHideOthers,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuShowAll,
+    MenuQuit,
+
+    MenuSubProbe,
+    MenuNewProbe,
+    MenuClipboardProbe,
+    MenuCommandPalette,
+    MenuToggleTrayPopover,
+    MenuSyncCatalog,
+
+    MenuSubEdit,
+    MenuUndo,
+    MenuRedo,
+    MenuCut,
+    MenuCopy,
+    MenuPaste,
+    MenuSelectAll,
+
+    MenuSubView,
+    MenuNavLab,
+    MenuNavHistory,
+    MenuNavSettings,
+    MenuToggleRail,
+    MenuToggleTheme,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuFullscreen,
+
+    MenuSubWindow,
+    MenuMinimize,
+    MenuZoom,
+    MenuCloseWindow,
+
+    MenuSubHelp,
+    MenuHelpGithub,
+    MenuHelpIssues,
+
+    TrayOpenPopover,
+    TrayTestClipboard,
+    TrayOpenMain,
+    TrayOpenHistory,
 }
 
 pub fn t(lang: Language, m: M<'_>) -> String {
@@ -52,8 +104,122 @@ pub fn t(lang: Language, m: M<'_>) -> String {
         M::ClipboardFailed(e) if zh => format!("无法写入剪贴板：{e}"),
         M::ClipboardFailed(e) => format!("could not write to the clipboard: {e}"),
 
+        M::MenuAbout if zh => "关于 ModelProbe".into(),
+        M::MenuAbout => "About ModelProbe".into(),
+
+        M::MenuCheckUpdates if zh => "检查更新…".into(),
+        M::MenuCheckUpdates => "Check for Updates…".into(),
+
         M::MenuSettings if zh => "设置…".into(),
         M::MenuSettings => "Settings…".into(),
+
+        M::MenuServices if zh => "服务".into(),
+        M::MenuServices => "Services".into(),
+
+        M::MenuHide if zh => "隐藏 ModelProbe".into(),
+        M::MenuHide => "Hide ModelProbe".into(),
+
+        M::MenuHideOthers if zh => "隐藏其他".into(),
+        M::MenuHideOthers => "Hide Others".into(),
+
+        M::MenuShowAll if zh => "全部显示".into(),
+        M::MenuShowAll => "Show All".into(),
+
+        M::MenuQuit if zh => "退出 ModelProbe".into(),
+        M::MenuQuit => "Quit ModelProbe".into(),
+
+        M::MenuSubProbe if zh => "验真".into(),
+        M::MenuSubProbe => "Probe".into(),
+
+        M::MenuNewProbe if zh => "新建接口验真".into(),
+        M::MenuNewProbe => "New Endpoint Test".into(),
+
+        M::MenuClipboardProbe if zh => "读取剪贴板立即探测".into(),
+        M::MenuClipboardProbe => "Detect from Clipboard".into(),
+
+        M::MenuCommandPalette if zh => "命令面板…".into(),
+        M::MenuCommandPalette => "Command Palette…".into(),
+
+        M::MenuToggleTrayPopover if zh => "打开菜单栏快捷面板".into(),
+        M::MenuToggleTrayPopover => "Toggle Menu Bar Popover".into(),
+
+        M::MenuSyncCatalog if zh => "同步 models.dev 模型目录".into(),
+        M::MenuSyncCatalog => "Sync models.dev Catalog".into(),
+
+        M::MenuSubEdit if zh => "编辑".into(),
+        M::MenuSubEdit => "Edit".into(),
+
+        M::MenuUndo if zh => "撤销".into(),
+        M::MenuUndo => "Undo".into(),
+
+        M::MenuRedo if zh => "重做".into(),
+        M::MenuRedo => "Redo".into(),
+
+        M::MenuCut if zh => "剪切".into(),
+        M::MenuCut => "Cut".into(),
+
+        M::MenuCopy if zh => "复制".into(),
+        M::MenuCopy => "Copy".into(),
+
+        M::MenuPaste if zh => "粘贴".into(),
+        M::MenuPaste => "Paste".into(),
+
+        M::MenuSelectAll if zh => "全选".into(),
+        M::MenuSelectAll => "Select All".into(),
+
+        M::MenuSubView if zh => "视图".into(),
+        M::MenuSubView => "View".into(),
+
+        M::MenuNavLab if zh => "接口验真".into(),
+        M::MenuNavLab => "Endpoint Lab".into(),
+
+        M::MenuNavHistory if zh => "验真历史".into(),
+        M::MenuNavHistory => "Verification History".into(),
+
+        M::MenuNavSettings if zh => "设置".into(),
+        M::MenuNavSettings => "Settings".into(),
+
+        M::MenuToggleRail if zh => "切换预设与历史侧栏".into(),
+        M::MenuToggleRail => "Toggle Presets & History Rail".into(),
+
+        M::MenuToggleTheme if zh => "切换明暗外观".into(),
+        M::MenuToggleTheme => "Toggle Light / Dark Mode".into(),
+
+        M::MenuFullscreen if zh => "切换全屏".into(),
+        M::MenuFullscreen => "Toggle Full Screen".into(),
+
+        M::MenuSubWindow if zh => "窗口".into(),
+        M::MenuSubWindow => "Window".into(),
+
+        M::MenuMinimize if zh => "最小化".into(),
+        M::MenuMinimize => "Minimize".into(),
+
+        M::MenuZoom if zh => "缩放".into(),
+        M::MenuZoom => "Zoom".into(),
+
+        M::MenuCloseWindow if zh => "关闭窗口".into(),
+        M::MenuCloseWindow => "Close Window".into(),
+
+        M::MenuSubHelp if zh => "帮助".into(),
+        M::MenuSubHelp => "Help".into(),
+
+        M::MenuHelpGithub if zh => "ModelProbe GitHub 主页".into(),
+        M::MenuHelpGithub => "ModelProbe on GitHub".into(),
+
+        M::MenuHelpIssues if zh => "反馈问题与建议…".into(),
+        M::MenuHelpIssues => "Report an Issue…".into(),
+
+        M::TrayOpenPopover if zh => "打开菜单栏快捷面板".into(),
+        M::TrayOpenPopover => "Open Quick Popover".into(),
+
+        M::TrayTestClipboard if zh => "读取剪贴板并验真".into(),
+        M::TrayTestClipboard => "Test Clipboard Endpoint".into(),
+
+        M::TrayOpenMain if zh => "打开主工作台".into(),
+        M::TrayOpenMain => "Open Main Workbench".into(),
+
+        M::TrayOpenHistory if zh => "查看验真历史".into(),
+        M::TrayOpenHistory => "Verification History".into(),
     }
 }
 

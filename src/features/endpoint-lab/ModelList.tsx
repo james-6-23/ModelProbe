@@ -9,7 +9,11 @@ import {
   ArrowUpDown,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Cpu,
+  FolderTree,
   KeyRound,
   Loader2,
   MessageSquare,
@@ -45,6 +49,7 @@ import type {
   ProtocolKind,
 } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
+import { updateUiPreferences, useUiPreferences } from '@/lib/preferences';
 import { cn } from '@/lib/utils';
 import { CapabilityIcon, CapabilityIconBadge } from './CapabilityIcon';
 import {
@@ -53,6 +58,12 @@ import {
   formatModelCost,
 } from './catalogUtils';
 import { ModelAutocompleteInput } from './ModelAutocompleteInput';
+import {
+  buildModelPrefixGroups,
+  deriveModelPrefix,
+  type ModelGroupMode,
+  type ModelPrefixGroup,
+} from './modelGrouping';
 import {
   capabilityLabelKey,
   DEEP_PROBE_CAPABILITIES,
@@ -94,6 +105,7 @@ interface ModelListProps {
   progress: { completed: number; total: number } | null;
   onRunSelected: () => void;
   onRunSingle: (modelId: string) => void;
+  onRunModels?: (modelIds: string[]) => void;
   onRetryWithProtocol: (modelId: string, protocol: ProtocolKind) => void;
   onCancelProbe: () => void;
   onInspectModel: (modelId: string, tab: 'playground' | 'inspect') => void;
@@ -208,6 +220,17 @@ function mergeCapabilityBadges(
 }
 
 const MODEL_ROW_ESTIMATE = 49;
+const GROUP_ROW_ESTIMATE = 36;
+
+const GROUP_MODES: readonly ModelGroupMode[] = [
+  'subPrefix',
+  'majorPrefix',
+  'flat',
+];
+
+type FlatListEntry =
+  | { kind: 'group'; group: ModelPrefixGroup }
+  | { kind: 'model'; model: DiscoveredModel; grouped: boolean };
 
 interface ModelRowHandlers {
   onToggleModel: (modelId: string) => void;
@@ -220,6 +243,7 @@ interface ModelRowHandlers {
 
 interface ModelRowProps {
   model: DiscoveredModel;
+  grouped?: boolean;
   result: ProbeModelResult | undefined;
   isRunning: boolean;
   checked: boolean;
@@ -233,6 +257,7 @@ interface ModelRowProps {
 
 const ModelRow = memo(function ModelRow({
   model,
+  grouped = false,
   result,
   isRunning,
   checked,
@@ -268,7 +293,8 @@ const ModelRow = memo(function ModelRow({
         onInspectModel(model.id, result ? 'inspect' : 'playground');
       }}
       className={cn(
-        'model-row-density row-hover group flex cursor-pointer items-center gap-x-3 gap-y-1.5 border-b border-border/55 px-4 py-2 text-[12px] transition-colors',
+        'model-row-density row-hover group flex cursor-pointer items-center gap-x-3 gap-y-1.5 border-b border-border/55 py-2 pr-4 text-[12px] transition-colors',
+        grouped ? 'pl-7' : 'pl-4',
         isInspected
           ? 'bg-primary/[0.09] shadow-[inset_2px_0_0_hsl(var(--primary))]'
           : result?.status === 'passed'
@@ -512,6 +538,7 @@ export function ModelList({
   progress,
   onRunSelected,
   onRunSingle,
+  onRunModels,
   onRetryWithProtocol,
   onCancelProbe,
   onInspectModel,
@@ -519,12 +546,20 @@ export function ModelList({
   onVisibleModelsChange,
 }: ModelListProps) {
   const { t } = useTranslation();
+  const { modelGroupMode } = useUiPreferences();
   const [search, setSearch] = useState('');
   const [chip, setChip] = useState<ModelFilterChip>('all');
   const [sortKey, setSortKey] = useState<
     'default' | 'name' | 'status' | 'ttft' | 'tps'
   >('default');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [collapsedInSearch, setCollapsedInSearch] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const autoExpandedModelIdsRef = useRef<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [manualDraft, setManualDraft] = useState('');
   const [showInlineAdd, setShowInlineAdd] = useState(false);
@@ -650,8 +685,94 @@ export function ModelList({
   };
 
   useEffect(() => {
-    onVisibleModelsChange?.(filteredModels.map((m) => m.id));
-  }, [filteredModels, onVisibleModelsChange]);
+    setExpandedGroups(new Set());
+    autoExpandedModelIdsRef.current = new Set();
+  }, [baseUrl]);
+
+  useEffect(() => {
+    autoExpandedModelIdsRef.current = new Set();
+  }, [modelGroupMode]);
+
+  useEffect(() => {
+    setCollapsedInSearch(new Set());
+  }, [search]);
+
+  useEffect(() => {
+    if (modelGroupMode === 'flat') return;
+    const newlyActiveGroupKeys: string[] = [];
+    for (const id of manualModelIds) {
+      const token = `manual:${id}`;
+      if (!autoExpandedModelIdsRef.current.has(token)) {
+        autoExpandedModelIdsRef.current.add(token);
+        newlyActiveGroupKeys.push(deriveModelPrefix(id, modelGroupMode).key);
+      }
+    }
+    for (const id of runningModels) {
+      const token = `probe:${id}`;
+      if (!autoExpandedModelIdsRef.current.has(token)) {
+        autoExpandedModelIdsRef.current.add(token);
+        newlyActiveGroupKeys.push(deriveModelPrefix(id, modelGroupMode).key);
+      }
+    }
+    for (const id of Object.keys(results)) {
+      const token = `probe:${id}`;
+      if (!autoExpandedModelIdsRef.current.has(token)) {
+        autoExpandedModelIdsRef.current.add(token);
+        newlyActiveGroupKeys.push(deriveModelPrefix(id, modelGroupMode).key);
+      }
+    }
+    if (newlyActiveGroupKeys.length > 0) {
+      setExpandedGroups((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const key of newlyActiveGroupKeys) {
+          if (!next.has(key)) {
+            next.add(key);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [manualModelIds, runningModels, results, modelGroupMode]);
+
+  const isSearchActive = search.trim().length > 0;
+  const isGroupExpanded = useCallback(
+    (groupKey: string) =>
+      isSearchActive
+        ? !collapsedInSearch.has(groupKey)
+        : expandedGroups.has(groupKey),
+    [isSearchActive, collapsedInSearch, expandedGroups],
+  );
+
+  const groups = useMemo<ModelPrefixGroup[]>(() => {
+    if (modelGroupMode === 'flat') return [];
+    return buildModelPrefixGroups(
+      filteredModels,
+      modelGroupMode,
+      sortKey !== 'default',
+    );
+  }, [filteredModels, modelGroupMode, sortKey]);
+
+  const orderedModels = useMemo<DiscoveredModel[]>(
+    () =>
+      modelGroupMode === 'flat'
+        ? filteredModels
+        : groups.flatMap((g) => g.models),
+    [modelGroupMode, filteredModels, groups],
+  );
+
+  const visibleOrderedModels = useMemo<DiscoveredModel[]>(
+    () =>
+      modelGroupMode === 'flat'
+        ? filteredModels
+        : groups.flatMap((g) => (isGroupExpanded(g.key) ? g.models : [])),
+    [modelGroupMode, filteredModels, groups, isGroupExpanded],
+  );
+
+  useEffect(() => {
+    onVisibleModelsChange?.(visibleOrderedModels.map((m) => m.id));
+  }, [visibleOrderedModels, onVisibleModelsChange]);
 
   const counts = useMemo(() => {
     let passed = 0;
@@ -664,19 +785,141 @@ export function ModelList({
     return { total: models.length, passed, failed };
   }, [models, results]);
 
+  const allFilteredIds = useMemo(
+    () => orderedModels.map((m) => m.id),
+    [orderedModels],
+  );
+  const chatFilteredIds = useMemo(
+    () => orderedModels.filter((m) => !m.skipBatchByDefault).map((m) => m.id),
+    [orderedModels],
+  );
+  const hasSkippedInFiltered =
+    chatFilteredIds.length > 0 &&
+    chatFilteredIds.length < allFilteredIds.length;
+
+  const selectedFilteredCount = useMemo(
+    () => allFilteredIds.filter((id) => selectedModels.has(id)).length,
+    [allFilteredIds, selectedModels],
+  );
+
+  const allFilteredSelected =
+    allFilteredIds.length > 0 &&
+    selectedFilteredCount === allFilteredIds.length;
+  const someFilteredSelected =
+    selectedFilteredCount > 0 && selectedFilteredCount < allFilteredIds.length;
+  const exactChatSelected =
+    hasSkippedInFiltered &&
+    selectedFilteredCount === chatFilteredIds.length &&
+    chatFilteredIds.every((id) => selectedModels.has(id));
+
   const selectTop5 = () => {
-    const eligible = filteredModels
-      .filter((m) => !m.skipBatchByDefault)
-      .slice(0, 5)
-      .map((m) => m.id);
-    onSelectModels(eligible);
+    const pool = chatFilteredIds.length > 0 ? chatFilteredIds : allFilteredIds;
+    onSelectModels(pool.slice(0, 5));
   };
 
-  const selectAllFiltered = () => {
-    const eligible = filteredModels
-      .filter((m) => !m.skipBatchByDefault)
-      .map((m) => m.id);
-    onSelectModels(eligible);
+  const handleToggleChatOnly = () => {
+    if (exactChatSelected) {
+      const chatSet = new Set(chatFilteredIds);
+      onSelectModels([...selectedModels].filter((id) => !chatSet.has(id)));
+    } else {
+      const filteredSet = new Set(allFilteredIds);
+      const next = new Set(
+        [...selectedModels].filter((id) => !filteredSet.has(id)),
+      );
+      for (const id of chatFilteredIds) {
+        next.add(id);
+      }
+      onSelectModels([...next]);
+    }
+  };
+
+  const handleToggleAllFiltered = () => {
+    if (allFilteredSelected) {
+      if (!isSearchActive && chip === 'all') {
+        onSelectModels([]);
+      } else {
+        const filteredSet = new Set(allFilteredIds);
+        onSelectModels(
+          [...selectedModels].filter((id) => !filteredSet.has(id)),
+        );
+      }
+    } else {
+      const next = new Set(selectedModels);
+      for (const id of allFilteredIds) {
+        next.add(id);
+      }
+      onSelectModels([...next]);
+    }
+  };
+
+  const toggleGroupExpanded = useCallback(
+    (groupKey: string) => {
+      if (isSearchActive) {
+        setCollapsedInSearch((prev) => {
+          const next = new Set(prev);
+          if (next.has(groupKey)) next.delete(groupKey);
+          else next.add(groupKey);
+          return next;
+        });
+      } else {
+        setExpandedGroups((prev) => {
+          const next = new Set(prev);
+          if (next.has(groupKey)) next.delete(groupKey);
+          else next.add(groupKey);
+          return next;
+        });
+      }
+    },
+    [isSearchActive],
+  );
+
+  const toggleGroupSelection = useCallback(
+    (group: ModelPrefixGroup) => {
+      const allGroupIds = group.models.map((m) => m.id);
+      const allGroupChecked =
+        allGroupIds.length > 0 &&
+        allGroupIds.every((id) => selectedModels.has(id));
+      const hasMixedSkipped =
+        group.eligibleIds.length > 0 &&
+        group.eligibleIds.length < allGroupIds.length;
+      const allEligibleChecked = group.eligibleIds.every((id) =>
+        selectedModels.has(id),
+      );
+
+      const next = new Set(selectedModels);
+      if (allGroupChecked) {
+        for (const id of allGroupIds) {
+          next.delete(id);
+        }
+      } else if (hasMixedSkipped && !allEligibleChecked) {
+        for (const id of group.eligibleIds) {
+          next.add(id);
+        }
+      } else {
+        for (const id of allGroupIds) {
+          next.add(id);
+        }
+      }
+      onSelectModels([...next]);
+    },
+    [selectedModels, onSelectModels],
+  );
+
+  const allGroupsExpanded =
+    groups.length > 0 && groups.every((g) => isGroupExpanded(g.key));
+
+  const toggleExpandCollapseAll = () => {
+    if (allGroupsExpanded) {
+      if (isSearchActive) {
+        setCollapsedInSearch(new Set(groups.map((g) => g.key)));
+      } else {
+        setExpandedGroups(new Set());
+      }
+    } else if (isSearchActive) {
+      setCollapsedInSearch(new Set());
+    } else {
+      setExpandedGroups(new Set(groups.map((g) => g.key)));
+    }
   };
 
   const submitManualModels = (autoProbe: boolean) => {
@@ -726,29 +969,59 @@ export function ModelList({
     [],
   );
 
+  const flatEntries = useMemo<FlatListEntry[]>(() => {
+    if (modelGroupMode === 'flat') {
+      return filteredModels.map((model) => ({
+        kind: 'model',
+        model,
+        grouped: false,
+      }));
+    }
+    const entries: FlatListEntry[] = [];
+    for (const group of groups) {
+      entries.push({ kind: 'group', group });
+      if (isGroupExpanded(group.key)) {
+        for (const model of group.models) {
+          entries.push({ kind: 'model', model, grouped: true });
+        }
+      }
+    }
+    return entries;
+  }, [modelGroupMode, filteredModels, groups, isGroupExpanded]);
+
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const rowVirtualizer = useVirtualizer({
-    count: filteredModels.length,
+    count: flatEntries.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => MODEL_ROW_ESTIMATE,
-    getItemKey: (index) => filteredModels[index]?.id ?? index,
-    overscan: 10,
+    estimateSize: (index) =>
+      flatEntries[index]?.kind === 'group'
+        ? GROUP_ROW_ESTIMATE
+        : MODEL_ROW_ESTIMATE,
+    getItemKey: (index) => {
+      const entry = flatEntries[index];
+      if (!entry) return index;
+      return entry.kind === 'group'
+        ? `group:${entry.group.key}`
+        : `model:${entry.model.id}`;
+    },
+    overscan: 12,
     initialRect: { width: 1000, height: 600 },
   });
   const virtualItems = rowVirtualizer.getVirtualItems();
   // jsdom / first paint before the scroll element is measured: fall back to
   // a bounded slice laid out at estimated offsets.
+  let fallbackTotalSize = 0;
   const renderedRows =
     virtualItems.length > 0
       ? virtualItems
-      : filteredModels.slice(0, 40).map((_, index) => ({
-          index,
-          start: index * MODEL_ROW_ESTIMATE,
-        }));
+      : flatEntries.slice(0, 60).map((entry, index) => {
+          const start = fallbackTotalSize;
+          fallbackTotalSize +=
+            entry.kind === 'group' ? GROUP_ROW_ESTIMATE : MODEL_ROW_ESTIMATE;
+          return { index, start };
+        });
   const totalSize =
-    virtualItems.length > 0
-      ? rowVirtualizer.getTotalSize()
-      : renderedRows.length * MODEL_ROW_ESTIMATE;
+    virtualItems.length > 0 ? rowVirtualizer.getTotalSize() : fallbackTotalSize;
 
   const recommendedModels: CatalogModel[] = useMemo(() => {
     if (catalogRec && catalogRec.models.length > 0) {
@@ -989,7 +1262,83 @@ export function ModelList({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 text-[11px]">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 text-[11px]">
+              <div
+                role="group"
+                aria-label={t('lab.models.groupModeAria')}
+                className="inline-flex h-6 items-center rounded-md border border-border/70 bg-muted/55 p-0.5"
+              >
+                <FolderTree
+                  className="ml-1.5 mr-1 h-3 w-3 shrink-0 text-muted-foreground/80"
+                  aria-hidden
+                />
+                {GROUP_MODES.map((mode) => {
+                  const active = modelGroupMode === mode;
+                  const label =
+                    mode === 'subPrefix'
+                      ? t('lab.models.groupSubPrefix')
+                      : mode === 'majorPrefix'
+                        ? t('lab.models.groupMajorPrefix')
+                        : t('lab.models.groupFlat');
+                  const hint =
+                    mode === 'subPrefix'
+                      ? t('lab.models.groupSubPrefixHint')
+                      : mode === 'majorPrefix'
+                        ? t('lab.models.groupMajorPrefixHint')
+                        : undefined;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      title={hint}
+                      aria-pressed={active}
+                      onClick={() =>
+                        updateUiPreferences({ modelGroupMode: mode })
+                      }
+                      className={cn(
+                        'h-5 rounded-[5px] px-1.5 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        active
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {modelGroupMode !== 'flat' && groups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleExpandCollapseAll}
+                  aria-label={
+                    allGroupsExpanded
+                      ? t('lab.models.collapseAllGroups')
+                      : t('lab.models.expandAllGroups')
+                  }
+                  title={
+                    allGroupsExpanded
+                      ? t('lab.models.collapseAllGroups')
+                      : t('lab.models.expandAllGroups')
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {allGroupsExpanded ? (
+                    <ChevronsDownUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronsUpDown className="h-3 w-3" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {allGroupsExpanded
+                      ? t('lab.models.collapseAllGroups')
+                      : t('lab.models.expandAllGroups')}
+                  </span>
+                </button>
+              )}
+
+              <span className="mx-0.5 h-3.5 w-px bg-border/70" aria-hidden />
+
               <button
                 type="button"
                 onClick={() => setShowInlineAdd((v) => !v)}
@@ -1010,20 +1359,45 @@ export function ModelList({
               >
                 {t('lab.models.selectTop5')}
               </button>
+              {hasSkippedInFiltered && (
+                <button
+                  type="button"
+                  onClick={handleToggleChatOnly}
+                  title={t('lab.models.selectChatOnlyHint')}
+                  aria-pressed={exactChatSelected}
+                  className={cn(
+                    'h-6 rounded-md px-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    exactChatSelected
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
+                  )}
+                >
+                  {t('lab.models.selectChatOnly')}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={selectAllFiltered}
-                className="h-6 rounded-md px-2 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={handleToggleAllFiltered}
+                className={cn(
+                  'h-6 rounded-md px-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  allFilteredSelected
+                    ? 'bg-primary/12 text-primary hover:bg-primary/18'
+                    : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
+                )}
               >
-                {t('lab.models.selectFiltered')}
+                {allFilteredSelected
+                  ? t('lab.models.deselectAll')
+                  : isSearchActive || chip !== 'all'
+                    ? t('lab.models.selectFiltered')
+                    : t('lab.models.selectAll')}
               </button>
-              {selectedModels.size > 0 && (
+              {selectedModels.size > 0 && !allFilteredSelected && (
                 <button
                   type="button"
                   onClick={() => onSelectModels([])}
                   className="h-6 rounded-md px-2 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {t('common.clear')}
+                  {t('lab.models.clearSelection')}
                 </button>
               )}
             </div>
@@ -1079,18 +1453,14 @@ export function ModelList({
             <div className="flex shrink-0 select-none items-center gap-x-3 border-b border-border bg-[hsl(var(--surface-subtle))]/75 px-4 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
               <div className="flex min-w-[150px] max-w-[260px] flex-[1.1] items-center gap-2">
                 <Checkbox
-                  checked={
-                    filteredModels.length > 0 &&
-                    filteredModels.every((m) => selectedModels.has(m.id))
+                  checked={allFilteredSelected}
+                  indeterminate={someFilteredSelected}
+                  onCheckedChange={() => handleToggleAllFiltered()}
+                  aria-label={
+                    allFilteredSelected
+                      ? t('lab.models.deselectAll')
+                      : t('lab.models.selectAll')
                   }
-                  onCheckedChange={(checked) => {
-                    if (checked) {
-                      selectAllFiltered();
-                    } else {
-                      onSelectModels([]);
-                    }
-                  }}
-                  aria-label={t('lab.models.selectFiltered')}
                 />
                 <button
                   type="button"
@@ -1408,11 +1778,154 @@ export function ModelList({
             }}
           >
             {renderedRows.map((virtualRow) => {
-              const model = filteredModels[virtualRow.index];
-              if (!model) return null;
+              const entry = flatEntries[virtualRow.index];
+              if (!entry) return null;
+
+              if (entry.kind === 'group') {
+                const { group } = entry;
+                const expanded = isGroupExpanded(group.key);
+                const selectedIdsInGroup: string[] = [];
+                let passedInGroup = 0;
+                let failedInGroup = 0;
+                let runningInGroup = 0;
+                for (const m of group.models) {
+                  if (selectedModels.has(m.id)) selectedIdsInGroup.push(m.id);
+                  if (runningModels.has(m.id)) runningInGroup += 1;
+                  const res = results[m.id];
+                  if (res?.status === 'passed') passedInGroup += 1;
+                  else if (res?.status === 'failed') failedInGroup += 1;
+                }
+                const selectedInGroup = selectedIdsInGroup.length;
+                const allGroupSelected =
+                  group.models.length > 0 &&
+                  selectedInGroup === group.models.length;
+                const someGroupSelected =
+                  selectedInGroup > 0 && selectedInGroup < group.models.length;
+                const groupRunTargets =
+                  selectedIdsInGroup.length > 0
+                    ? selectedIdsInGroup
+                    : group.eligibleIds;
+
+                return (
+                  <div
+                    key={`group:${group.key}`}
+                    data-index={virtualRow.index}
+                    ref={rowVirtualizer.measureElement}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                  >
+                    <div
+                      onClick={(e) => {
+                        if (
+                          e.target instanceof HTMLElement &&
+                          e.target.closest(
+                            'button, input, a, [role="checkbox"]',
+                          )
+                        ) {
+                          return;
+                        }
+                        toggleGroupExpanded(group.key);
+                      }}
+                      className="group/hdr flex h-9 cursor-pointer select-none items-center justify-between gap-3 border-b border-border/60 bg-foreground/[0.032] px-4 transition-colors hover:bg-foreground/[0.055] dark:bg-white/[0.032] dark:hover:bg-white/[0.055]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <Checkbox
+                          checked={allGroupSelected}
+                          indeterminate={someGroupSelected}
+                          onCheckedChange={() => toggleGroupSelection(group)}
+                          aria-label={t('lab.models.selectGroupAria', {
+                            group: group.label,
+                          })}
+                        />
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => toggleGroupExpanded(group.key)}
+                          className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ChevronDown
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                              !expanded && '-rotate-90',
+                            )}
+                          />
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border border-border/70 bg-[hsl(var(--surface-subtle))]">
+                            <ModelFamilyIcon
+                              modelId={group.models[0]?.id ?? group.rootFamily}
+                            />
+                          </span>
+                          <span className="truncate font-mono text-[12px] font-semibold tracking-tight text-foreground">
+                            {group.label}
+                          </span>
+                          <span className="tabular inline-flex h-[18px] min-w-[20px] shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] px-1.5 font-mono text-[10.5px] font-medium text-muted-foreground dark:bg-white/[0.09]">
+                            {group.models.length}
+                          </span>
+                        </button>
+
+                        {group.allSkippedByDefault && (
+                          <span className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            {t('lab.models.skippedBatch')}
+                          </span>
+                        )}
+
+                        {selectedInGroup > 0 && (
+                          <span className="tabular shrink-0 rounded-full border border-primary/30 bg-primary/12 px-1.5 py-px text-[10px] font-medium text-primary">
+                            {t('lab.models.selectedInGroup', {
+                              count: selectedInGroup,
+                            })}
+                          </span>
+                        )}
+
+                        {runningInGroup > 0 && (
+                          <span className="tabular inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-1.5 py-px font-mono text-[10px] font-medium text-primary">
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            {runningInGroup}
+                          </span>
+                        )}
+
+                        {passedInGroup > 0 && (
+                          <span className="tabular inline-flex shrink-0 items-center gap-0.5 rounded-full border border-status-active/25 bg-status-active/10 px-1.5 py-px font-mono text-[10px] font-medium text-status-active">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            {passedInGroup}
+                          </span>
+                        )}
+
+                        {failedInGroup > 0 && (
+                          <span className="tabular inline-flex shrink-0 items-center gap-0.5 rounded-full border border-status-dead/25 bg-status-dead/10 px-1.5 py-px font-mono text-[10px] font-medium text-status-dead">
+                            <XCircle className="h-2.5 w-2.5" />
+                            {failedInGroup}
+                          </span>
+                        )}
+                      </div>
+
+                      {onRunModels && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={isProbing || groupRunTargets.length === 0}
+                          onClick={() => onRunModels(groupRunTargets)}
+                          className="h-6 shrink-0 gap-1 px-2 text-[11px] opacity-80 transition-opacity hover:opacity-100 group-hover/hdr:opacity-100"
+                          title={`${t('lab.models.testGroup')} (${groupRunTargets.length})`}
+                        >
+                          <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
+                          <span>{t('lab.models.testGroup')}</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const { model, grouped } = entry;
               return (
                 <div
-                  key={model.id}
+                  key={`model:${model.id}`}
                   data-index={virtualRow.index}
                   ref={rowVirtualizer.measureElement}
                   style={{
@@ -1425,6 +1938,7 @@ export function ModelList({
                 >
                   <ModelRow
                     model={model}
+                    grouped={grouped}
                     result={results[model.id]}
                     isRunning={runningModels.has(model.id)}
                     checked={selectedModels.has(model.id)}

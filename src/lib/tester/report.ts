@@ -6,6 +6,11 @@ import type {
   ProbeModelResult,
   ProtocolKind,
 } from '@/lib/ipc/types';
+import {
+  formatProviderTierReportLine,
+  formatProviderTierTitle,
+  inferProviderTierFromResults,
+} from './providerTier';
 import { maskApiKey } from './parser';
 
 export const CAPABILITY_EMOJI: Record<CapabilityKey, string> = {
@@ -138,6 +143,17 @@ function formatTelegramReport(opts: EndpointReportOptions): string {
   const keyText = resolveKeyDisplay(opts);
   const testedIds = resolveTestedOrder(opts);
 
+  const lang: Language = isEn ? 'en' : 'zh-CN';
+  const providerTier = inferProviderTierFromResults(
+    Object.values(opts.results),
+    {
+      baseUrl: opts.baseUrl,
+      vendorHint: opts.vendorHint,
+      apiKey: opts.rawKeyOverride,
+      keyMasked: opts.keyMasked,
+    },
+  );
+
   if (opts.vendorHint) {
     lines.push(`${isEn ? 'Vendor' : '供应商'}: ${opts.vendorHint}`);
   }
@@ -148,6 +164,11 @@ function formatTelegramReport(opts: EndpointReportOptions): string {
   lines.push(
     `${isEn ? 'Protocol' : '协议'}: ${protocolDisplayName(opts.protocol)}`,
   );
+  if (providerTier) {
+    lines.push(
+      `${formatProviderTierTitle(providerTier.provider, lang)}: ${formatProviderTierReportLine(providerTier, lang)}`,
+    );
+  }
 
   if (testedIds.length > 0) {
     lines.push(isEn ? 'Test Order' : '测试顺序');
@@ -223,6 +244,17 @@ function formatMarkdownReport(opts: EndpointReportOptions): string {
   const lines: string[] = [];
   const keyText = resolveKeyDisplay(opts);
 
+  const lang: Language = isEn ? 'en' : 'zh-CN';
+  const providerTier = inferProviderTierFromResults(
+    Object.values(opts.results),
+    {
+      baseUrl: opts.baseUrl,
+      vendorHint: opts.vendorHint,
+      apiKey: opts.rawKeyOverride,
+      keyMasked: opts.keyMasked,
+    },
+  );
+
   lines.push(
     `### ${opts.vendorHint ? `${opts.vendorHint} — ` : ''}${isEn ? 'Endpoint Verification Report' : '接口验真报告'}`,
   );
@@ -234,6 +266,11 @@ function formatMarkdownReport(opts: EndpointReportOptions): string {
   lines.push(
     `- **${isEn ? 'Protocol' : '协议'}**: ${protocolDisplayName(opts.protocol)}`,
   );
+  if (providerTier) {
+    lines.push(
+      `- **${formatProviderTierTitle(providerTier.provider, lang)}**: ${formatProviderTierReportLine(providerTier, lang)}`,
+    );
+  }
   lines.push('');
 
   const listModels = opts.testedOnly

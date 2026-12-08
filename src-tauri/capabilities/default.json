@@ -3,18 +3,22 @@
   "identifier": "default",
   "description": "What the main window is allowed to do. Custom commands need no entry here; these cover the plugin and core APIs the UI calls.",
   "windows": [
-    "main"
+    "main",
+    "tray-popover"
   ],
   "permissions": [
     "core:default",
     "core:event:default",
     "core:window:allow-show",
     "core:window:allow-hide",
+    "core:window:allow-close",
     "core:window:allow-set-focus",
     "core:window:allow-set-theme",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "log:default",
-    "opener:default"
+    "opener:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

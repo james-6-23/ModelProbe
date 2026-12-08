@@ -21,5 +21,7 @@ for s in 256 512 1024; do
   sips -z "$s" "$s" "$tmp/master.png" --out "$icons/${s}x${s}.png" >/dev/null
 done
 cp "$tmp/master.png" "$icons/icon-master.png"
+swift "$root/scripts/render-icon.swift" "$icons/tray-template.png" 22 --tray-template
+swift "$root/scripts/render-icon.swift" "$icons/tray-template@2x.png" 44 --tray-template
 
 echo "icons written to $icons and src/assets/brand-logo.png"

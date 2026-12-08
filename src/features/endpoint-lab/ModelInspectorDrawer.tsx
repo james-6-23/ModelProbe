@@ -44,9 +44,14 @@ import type {
   ReasoningEffort,
 } from '@/lib/ipc/types';
 import { copyClientSnippetViaBackend } from '@/lib/tester/clientSnippets';
+import {
+  formatProviderTierMetrics,
+  inferProviderTierFromResult,
+} from '@/lib/tester/providerTier';
 import { useTranslation } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { CapabilityIcon } from './CapabilityIcon';
+import { ProviderTierBadge } from './ProviderTierBadge';
 import {
   catalogModelToCapabilities,
   formatContextWindow,
@@ -1068,6 +1073,35 @@ export function ModelInspectorDrawer({
                       : ''}
                   </span>
                 </div>
+                {(() => {
+                  const tierInfo = inferProviderTierFromResult(probeResult, {
+                    baseUrl,
+                    vendorHint,
+                    apiKey: ephemeralApiKey,
+                    keyMasked,
+                  });
+                  if (!tierInfo) return null;
+                  const metrics = formatProviderTierMetrics(tierInfo);
+                  return (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="text-muted-foreground">
+                        {t(
+                          tierInfo.provider === 'anthropic'
+                            ? 'lab.providerTier.anthropicTitle'
+                            : 'lab.providerTier.openaiTitle',
+                        )}
+                      </span>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <ProviderTierBadge info={tierInfo} size="sm" />
+                        {metrics && (
+                          <span className="tabular font-mono text-[10.5px] text-muted-foreground">
+                            {metrics}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Full reply or error detail */}

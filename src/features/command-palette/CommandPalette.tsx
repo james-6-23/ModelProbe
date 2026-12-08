@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ClipboardPaste,
+  DownloadCloud,
   FlaskConical,
   History,
   Languages,
@@ -19,6 +20,7 @@ import {
   isLocalEndpointUrl,
   parseEndpointInput,
 } from '@/lib/tester/parser';
+import { checkForAppUpdates } from '@/lib/updater';
 import { useWorkbench, type ScreenId } from '@/stores/workbenchStore';
 import { cn } from '@/lib/utils';
 
@@ -148,6 +150,19 @@ export function CommandPalette() {
         squircleClass: 'bg-gradient-to-b from-[#FFB938] to-[#EA580C]',
         run: () => {
           wb.openLabWithAction({ kind: 'consumeClipboard' });
+          close();
+        },
+      },
+      {
+        id: 'act:check-updates',
+        group: 'actions',
+        label: t('updater.commandCheckUpdates'),
+        keywords: 'update upgrade version release 检查更新 升级 新版本',
+        icon: <DownloadCloud className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#059669]',
+        run: () => {
+          wb.openSettingsSection('about');
+          void checkForAppUpdates();
           close();
         },
       },

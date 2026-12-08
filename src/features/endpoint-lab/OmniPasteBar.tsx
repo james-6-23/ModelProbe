@@ -15,6 +15,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Gauge,
   Hash,
   KeyRound,
   Layers,
@@ -61,6 +62,8 @@ import {
 } from '@/lib/tester/providerCatalog';
 import { useTranslation } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import type { ProviderTierInfo, TierProvider } from '@/lib/tester/providerTier';
+import { ProviderTierBadge } from './ProviderTierBadge';
 import { ProviderBrandIcon, VendorIcon } from './ProviderBrandIcon';
 
 export { VendorIcon } from './ProviderBrandIcon';
@@ -104,6 +107,12 @@ export interface OmniPasteBarProps {
 
   vendorHint: string | null;
   balance: BalanceSnapshot | null;
+  providerTier?: ProviderTierInfo | null;
+  tierProvider?: TierProvider | null;
+  canCheckProviderTier?: boolean;
+  checkingProviderTier?: boolean;
+  tierProbeModel?: string;
+  onCheckProviderTier?: () => void;
   warnings: string[];
   modelsCount: number;
 
@@ -192,6 +201,12 @@ export function OmniPasteBar({
   onLoadPreset,
   vendorHint,
   balance,
+  providerTier = null,
+  tierProvider = null,
+  canCheckProviderTier = false,
+  checkingProviderTier = false,
+  tierProbeModel = 'gpt-6-astra',
+  onCheckProviderTier,
   warnings,
   modelsCount,
   autoTestTop3,
@@ -1063,6 +1078,48 @@ export function OmniPasteBar({
                   </Tooltip>
                 );
               })()}
+
+            {/* Provider Tier badge (or 1-click Check Tier trigger for OpenAI / Anthropic) */}
+            {providerTier ? (
+              <ProviderTierBadge info={providerTier} size="md" />
+            ) : (
+              canCheckProviderTier &&
+              onCheckProviderTier && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={checkingProviderTier || detecting}
+                      onClick={onCheckProviderTier}
+                      className="h-8 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
+                    >
+                      {checkingProviderTier ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                      ) : (
+                        <Gauge className="h-3.5 w-3.5 text-primary" />
+                      )}
+                      <span>
+                        {checkingProviderTier
+                          ? t('lab.providerTier.checking')
+                          : t('lab.providerTier.checkBtn')}
+                      </span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="max-w-xs">
+                    {t(
+                      tierProvider === 'anthropic'
+                        ? 'lab.providerTier.checkHelpAnthropic'
+                        : 'lab.providerTier.checkHelpOpenAi',
+                      {
+                        model: tierProbeModel,
+                      },
+                    )}
+                  </TooltipContent>
+                </Tooltip>
+              )
+            )}
 
             {/* Actions: Detect + compact Paste New icon button */}
             <div className="flex shrink-0 items-center gap-1">

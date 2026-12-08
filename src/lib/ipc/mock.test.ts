@@ -18,12 +18,21 @@ describe('mock ipc', () => {
       const handler = vi.fn();
       const unlisten = await ipc.listen('settings:updated', handler);
 
-      expect(await ipc.settingsGet()).toEqual({ language: 'zh-CN' });
+      expect(await ipc.settingsGet()).toEqual({
+        language: 'zh-CN',
+        showInMenuBar: true,
+      });
       const next = await ipc.settingsUpdate({ language: 'en' });
 
-      expect(next).toEqual({ language: 'en' });
-      expect(await ipc.settingsGet()).toEqual({ language: 'en' });
-      expect(handler).toHaveBeenCalledWith({ language: 'en' });
+      expect(next).toEqual({ language: 'en', showInMenuBar: true });
+      expect(await ipc.settingsGet()).toEqual({
+        language: 'en',
+        showInMenuBar: true,
+      });
+      expect(handler).toHaveBeenCalledWith({
+        language: 'en',
+        showInMenuBar: true,
+      });
 
       unlisten();
       await ipc.settingsUpdate({ language: 'zh-CN' });
@@ -34,7 +43,10 @@ describe('mock ipc', () => {
       await expect(
         ipc.settingsUpdate({ language: 'fr' as never }),
       ).rejects.toBeTruthy();
-      expect(await ipc.settingsGet()).toEqual({ language: 'zh-CN' });
+      expect(await ipc.settingsGet()).toEqual({
+        language: 'zh-CN',
+        showInMenuBar: true,
+      });
     });
   });
 

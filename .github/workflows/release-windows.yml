@@ -1,0 +1,176 @@
+name: Release · Windows
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      arch:
+        description: x64 or arm64
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    name: Build & verify Windows (${{ inputs.arch }})
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: 0
+      ARCH: ${{ inputs.arch }}
+      VERSION: ${{ inputs.version }}
+      PLATFORM: windows-${{ inputs.arch }}
+      TARGET: ${{ inputs.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      # WiX v3 supports x64 MSI; NSIS supports both x64 and ARM64 native installers
+      BUNDLES: ${{ inputs.arch == 'arm64' && 'nsis' || 'nsis,msi' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+
+      - name: Validate architecture
+        run: '[[ "$ARCH" == arm64 || "$ARCH" == x64 ]]'
+
+      - name: Download verified frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-${{ inputs.arch }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Import optional Windows Authenticode certificate
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) {
+            Write-Host "WINDOWS_CERTIFICATE not set; building unsigned Windows packages."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $secure = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          Remove-Item $pfx -Force
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Generate release Tauri config
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          args=(--version "$VERSION" --output "$RUNNER_TEMP/tauri.release.conf.json")
+          if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then
+            args+=(--windows-thumbprint "$WINDOWS_CERTIFICATE_THUMBPRINT")
+          fi
+          node scripts/release/tauri-config.mjs "${args[@]}"
+
+      - name: Build Windows Tauri installers & headless CLI
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          pnpm tauri build \
+            --target "$TARGET" \
+            --bundles "$BUNDLES" \
+            --config "$RUNNER_TEMP/tauri.release.conf.json" \
+            -- --locked
+          cargo build --release --locked --target "$TARGET" -p modelprobe-cli
+
+      - name: Assemble Windows portable archive & verify PE / signatures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $relRoot = "target/$env:TARGET/release"
+          $appExe = "$relRoot/modelprobe-app.exe"
+          $cliExe = "$relRoot/modelprobe.exe"
+
+          foreach ($bin in @($appExe, $cliExe)) {
+            if (-not (Test-Path $bin)) {
+              throw "Expected executable missing: $bin"
+            }
+            $header = [System.IO.File]::ReadAllBytes((Resolve-Path $bin))[0..1]
+            if ([char]$header[0] -ne 'M' -or [char]$header[1] -ne 'Z') {
+              throw "Invalid PE header on $bin"
+            }
+          }
+
+          # Native CLI execution smoke test
+          & $cliExe --help | Out-Null
+
+          # Package Portable ZIP (Desktop GUI + Headless CLI)
+          $portDir = Join-Path $env:RUNNER_TEMP "portable-stage"
+          New-Item -ItemType Directory -Force -Path $portDir | Out-Null
+          Copy-Item $appExe (Join-Path $portDir "ModelProbe.exe") -Force
+          Copy-Item $cliExe (Join-Path $portDir "modelprobe.exe") -Force
+          $portZip = Join-Path $env:RUNNER_TEMP "ModelProbe-portable.zip"
+          if (Test-Path $portZip) { Remove-Item $portZip -Force }
+          Compress-Archive -Path "$portDir/*" -DestinationPath $portZip
+
+          # Verify Authenticode signatures when a certificate was provided
+          if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) {
+            $signedTargets = @($appExe)
+            $signedTargets += Get-ChildItem "$relRoot/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            if ($env:ARCH -eq 'x64') {
+              $signedTargets += Get-ChildItem "$relRoot/bundle/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            }
+            foreach ($file in $signedTargets) {
+              $sig = Get-AuthenticodeSignature -FilePath $file
+              if ($sig.Status -ne 'Valid') {
+                throw "Invalid Authenticode signature on $file : $($sig.Status)"
+              }
+              Write-Host "Verified signature: $file"
+            }
+          }
+
+      - name: Stage standardized release assets
+        run: |
+          node scripts/release/collect-assets.mjs \
+            --platform "$PLATFORM" \
+            --version "$VERSION" \
+            --bundle "target/$TARGET/release/bundle" \
+            --portable "$RUNNER_TEMP/ModelProbe-portable.zip" \
+            --out "$RUNNER_TEMP/release-assets"
+
+      - name: Attest Windows SLSA build provenance
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ runner.temp }}/release-assets/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows-${{ inputs.arch }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true

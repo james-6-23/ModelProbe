@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowUpRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Database,
+  DownloadCloud,
   FlaskConical,
+  Loader2,
   Moon,
   Palette,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -15,6 +20,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BrandLogo } from '@/components/BrandLogo';
+import { MarkdownContent } from '@/components/MarkdownContent';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -56,9 +62,17 @@ import {
 } from '@/lib/preferences';
 import type { Language } from '@/lib/ipc';
 import type { ReportFormat } from '@/lib/tester/report';
+import {
+  checkForAppUpdates,
+  installAppUpdate,
+  openReleaseDownloadPage,
+  restartToApplyUpdate,
+  useAppUpdater,
+} from '@/lib/updater';
 import { cn } from '@/lib/utils';
+import { useWorkbench, type SettingsSectionId } from '@/stores/workbenchStore';
 
-type SettingsSection = 'desktop' | 'lab' | 'data';
+type SettingsSection = SettingsSectionId;
 
 const LAB_CONCURRENCY_OPTIONS = [1, 2, 3, 5, 8] as const;
 
@@ -391,8 +405,17 @@ export function SettingsScreen() {
   const updateSettings = useUpdateSettings();
   const historySummary = useProbeHistory({ limit: 1 });
   const clearProbeHistory = useClearProbeHistory();
+  const updater = useAppUpdater();
+  const wb = useWorkbench('settingsFocusSection');
 
   const [section, setSection] = useState<SettingsSection>('desktop');
+
+  useEffect(() => {
+    if (wb.settingsFocusSection) {
+      setSection(wb.settingsFocusSection);
+      wb.setSettingsFocusSection(null);
+    }
+  }, [wb]);
   const [searchQuery, setSearchQuery] = useState('');
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [themeFilter, setThemeFilter] = useState('');
@@ -459,7 +482,7 @@ export function SettingsScreen() {
       icon: Palette,
       squircleClass: 'bg-gradient-to-b from-[#6C72FF] to-[#4338CA]',
       keywords:
-        'appearance liquid glass frosted crisp theme dark light auto system accent color vibrancy density sidebar topbar language 外观 液态玻璃 磨砂 纯色 主题 深色 浅色 跟随系统 强调色 透底 导航 侧栏 顶栏 密度 语言',
+        'appearance liquid glass frosted crisp theme dark light auto system accent color vibrancy density sidebar topbar language menu bar tray status bar popover 外观 液态玻璃 磨砂 纯色 主题 深色 浅色 跟随系统 强调色 透底 导航 侧栏 顶栏 密度 语言 菜单栏 状态栏 常驻图标 极速小窗',
     },
     {
       id: 'lab',
@@ -478,6 +501,15 @@ export function SettingsScreen() {
       squircleClass: 'bg-gradient-to-b from-[#7C8594] to-[#48505E]',
       keywords:
         'data clear history reset defaults shortcuts keyboard hotkey 数据 清理 历史 重置 快捷键',
+    },
+    {
+      id: 'about',
+      label: t('updater.navTitle'),
+      subtitle: t('updater.navSubtitle'),
+      icon: DownloadCloud,
+      squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#059669]',
+      keywords:
+        'about update upgrade version release changelog check github 关于 更新 升级 版本 新版本 检查更新',
     },
   ];
 
@@ -507,6 +539,7 @@ export function SettingsScreen() {
 
   const shortcuts: ReadonlyArray<{ keys: string[]; label: string }> = [
     { keys: ['⌘', 'K'], label: t('settings.shortcuts.commandPalette') },
+    { keys: ['⌘', '⇧', 'M'], label: t('settings.shortcuts.menuBarPopover') },
     { keys: ['⌘', 'T'], label: t('settings.shortcuts.endpointLab') },
     { keys: ['⌘', '⇧', 'V'], label: t('settings.shortcuts.labClipboard') },
     { keys: ['⌘', 'B'], label: t('lab.topbar.history') },
@@ -555,9 +588,14 @@ export function SettingsScreen() {
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/[0.08] bg-white/75 shadow-sm dark:border-white/[0.1] dark:bg-white/[0.07]">
               <BrandLogo className="h-5 w-5" />
             </div>
-            <div className="min-w-0">
-              <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
-                ModelProbe
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[12.5px] font-medium leading-tight text-foreground">
+                  ModelProbe
+                </span>
+                <span className="rounded bg-black/[0.06] px-1.5 py-px font-mono text-[10px] text-muted-foreground dark:bg-white/[0.08]">
+                  v{updater.currentVersion}
+                </span>
               </div>
               <div className="truncate text-[11px] text-muted-foreground">
                 {t('settings.instantApply')}
@@ -593,6 +631,14 @@ export function SettingsScreen() {
                   <span className="truncate text-[13px] font-medium">
                     {s.label}
                   </span>
+                  {s.id === 'about' &&
+                    (updater.phase === 'available' ||
+                      updater.phase === 'readyToRestart') && (
+                      <span
+                        className="ml-auto h-2 w-2 shrink-0 rounded-full bg-status-active shadow-[0_0_8px_hsl(var(--status-active)/0.8)]"
+                        aria-hidden
+                      />
+                    )}
                 </button>
               );
             })}
@@ -1228,6 +1274,41 @@ export function SettingsScreen() {
                         </SelectContent>
                       </Select>
                     </div>
+                    <div className="rc-row">
+                      <div className="min-w-0 pr-3">
+                        <div className="text-[13px] font-medium text-foreground">
+                          {t('appearanceStudio.showInMenuBar')}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {t('appearanceStudio.showInMenuBarHelp')}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            window.dispatchEvent(
+                              new CustomEvent('modelprobe:preview-menubar'),
+                            );
+                          }}
+                          className="h-7 rounded-lg px-2.5 text-[11.5px]"
+                        >
+                          {t('appearanceStudio.previewMenuBarPopover')}
+                        </Button>
+                        <Switch
+                          aria-label={t('appearanceStudio.showInMenuBar')}
+                          checked={settings.data?.showInMenuBar ?? true}
+                          onCheckedChange={(checked) =>
+                            updateSettings.mutate(
+                              { showInMenuBar: checked },
+                              { onError: (err) => toast.error(err.message) },
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1444,6 +1525,256 @@ export function SettingsScreen() {
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* ── SECTION 4: ABOUT & IN-APP SOFTWARE UPDATES ── */}
+              <section
+                className={
+                  section === 'about' ? 'flex flex-col gap-6' : 'hidden'
+                }
+              >
+                <div>
+                  <h3 className="rc-section-label">
+                    {t('updater.sectionTitle')}
+                  </h3>
+                  <div className="rc-group">
+                    {/* Hero App Version & Update Action Row */}
+                    <div className="rc-row flex-col items-stretch gap-3.5 py-4">
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-black/[0.08] bg-white/90 shadow-sm dark:border-white/[0.12] dark:bg-white/[0.07]">
+                            <BrandLogo className="h-8 w-8" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[14px] font-semibold tracking-tight text-foreground">
+                                ModelProbe
+                              </span>
+                              <span className="rounded-md border border-black/[0.08] bg-black/[0.04] px-2 py-0.5 font-mono text-[11px] font-medium text-foreground/85 dark:border-white/[0.1] dark:bg-white/[0.07]">
+                                v{updater.currentVersion}
+                              </span>
+                            </div>
+
+                            <div className="mt-1 flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                              {updater.phase === 'checking' && (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 animate-spin text-primary"
+                                    aria-hidden
+                                  />
+                                  <span>{t('updater.checking')}</span>
+                                </>
+                              )}
+                              {updater.phase === 'upToDate' && (
+                                <>
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5 text-status-active"
+                                    aria-hidden
+                                  />
+                                  <span className="text-foreground/90">
+                                    {t('updater.upToDate', {
+                                      version: updater.currentVersion,
+                                    })}
+                                  </span>
+                                </>
+                              )}
+                              {updater.phase === 'available' &&
+                                updater.latestVersion && (
+                                  <span className="font-medium text-primary">
+                                    {t('updater.newVersionAvailable', {
+                                      version: updater.latestVersion,
+                                    })}
+                                  </span>
+                                )}
+                              {updater.phase === 'downloading' && (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 animate-spin text-primary"
+                                    aria-hidden
+                                  />
+                                  <span>
+                                    {t('updater.downloading')}
+                                    {updater.percent !== null
+                                      ? ` (${updater.percent}%)`
+                                      : ''}
+                                  </span>
+                                </>
+                              )}
+                              {updater.phase === 'readyToRestart' && (
+                                <>
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5 text-status-active"
+                                    aria-hidden
+                                  />
+                                  <span className="font-medium text-status-active">
+                                    {t('updater.readyToRestart', {
+                                      version:
+                                        updater.latestVersion ??
+                                        updater.currentVersion,
+                                    })}
+                                  </span>
+                                </>
+                              )}
+                              {updater.phase === 'error' && (
+                                <span className="text-status-dead">
+                                  {t('updater.checkFailed', {
+                                    error: updater.errorMessage ?? 'Unknown',
+                                  })}
+                                </span>
+                              )}
+                              {updater.phase === 'idle' && (
+                                <span>{t('updater.idleHint')}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          {updater.phase === 'available' &&
+                          updater.latestVersion ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void installAppUpdate()}
+                              className="h-8 gap-1.5 px-3.5 text-[12.5px]"
+                            >
+                              <DownloadCloud
+                                className="h-3.5 w-3.5"
+                                aria-hidden
+                              />
+                              <span>
+                                {updater.mode === 'external'
+                                  ? t('updater.openDownloadPage', {
+                                      version: updater.latestVersion,
+                                    })
+                                  : t('updater.downloadAndInstall', {
+                                      version: updater.latestVersion,
+                                    })}
+                              </span>
+                            </Button>
+                          ) : updater.phase === 'readyToRestart' ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void restartToApplyUpdate()}
+                              className="h-8 gap-1.5 px-3.5 text-[12.5px]"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                              <span>{t('updater.restartNow')}</span>
+                            </Button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={
+                                updater.phase === 'checking' ||
+                                updater.phase === 'downloading'
+                              }
+                              onClick={() => void checkForAppUpdates()}
+                              className="rc-pill-btn h-8 gap-1.5 text-[12.5px] disabled:pointer-events-none disabled:opacity-45"
+                            >
+                              <RefreshCw
+                                className={cn(
+                                  'h-3.5 w-3.5 opacity-80',
+                                  updater.phase === 'checking' &&
+                                    'animate-spin',
+                                )}
+                                aria-hidden
+                              />
+                              <span>{t('updater.checkNow')}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Download Progress Bar */}
+                      {updater.phase === 'downloading' && (
+                        <div className="space-y-1">
+                          <div
+                            role="progressbar"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={updater.percent ?? undefined}
+                            className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]"
+                          >
+                            <div
+                              className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+                              style={{
+                                width: `${Math.max(6, updater.percent ?? 25)}%`,
+                              }}
+                            />
+                          </div>
+                          {updater.totalBytes && updater.totalBytes > 0 && (
+                            <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+                              <span>
+                                {(updater.downloadedBytes / 1048576).toFixed(1)}{' '}
+                                MB / {(updater.totalBytes / 1048576).toFixed(1)}{' '}
+                                MB
+                              </span>
+                              <span>{updater.percent ?? 0}%</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Release Notes Preview */}
+                      {(updater.phase === 'available' ||
+                        updater.phase === 'downloading' ||
+                        updater.phase === 'readyToRestart') &&
+                        updater.releaseNotes && (
+                          <div className="rounded-[10px] border border-black/[0.06] bg-black/[0.025] p-3.5 dark:border-white/[0.07] dark:bg-black/25">
+                            <div className="mb-1.5 text-[11.5px] font-semibold text-foreground/85">
+                              {t('updater.releaseNotesLabel')}
+                            </div>
+                            <div className="max-h-52 overflow-y-auto text-[12px] leading-relaxed text-muted-foreground">
+                              <MarkdownContent content={updater.releaseNotes} />
+                            </div>
+                          </div>
+                        )}
+                    </div>
+
+                    {/* Auto-check on startup switch */}
+                    <div className="rc-row">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-foreground">
+                          {t('updater.autoCheckLabel')}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {t('updater.autoCheckHelp')}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={uiPrefs.autoCheckUpdates}
+                        aria-label={t('updater.autoCheckLabel')}
+                        onCheckedChange={(checked) =>
+                          updateUiPreferences({ autoCheckUpdates: checked })
+                        }
+                      />
+                    </div>
+
+                    {/* View GitHub Releases link */}
+                    <div className="rc-row">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-foreground">
+                          {t('updater.viewReleasesLabel')}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {t('updater.viewReleasesHelp')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void openReleaseDownloadPage()}
+                        className="rc-pill-btn h-8 shrink-0 gap-1.5 text-[12px]"
+                      >
+                        <span>{t('updater.viewReleasesBtn')}</span>
+                        <ArrowUpRight
+                          className="h-3.5 w-3.5 opacity-75"
+                          aria-hidden
+                        />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>

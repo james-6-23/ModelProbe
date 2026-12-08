@@ -18,6 +18,7 @@ import type {
   IpcEventName,
   ModelsCatalogMeta,
   ModelsCatalogRecommendations,
+  OpenMainWindowArgs,
   ParsedEndpointInput,
   ProbeRunSummary,
   Settings,
@@ -54,6 +55,10 @@ export function createRealIpc(): IpcApi {
     // setting.
     settingsUpdate: (patch: Partial<Settings>) =>
       invoke<Settings>('settings_update', { patch }),
+    appOpenMainWindow: (input?: OpenMainWindowArgs) =>
+      invoke<{ ok: true }>('app_open_main_window', { input: input ?? {} }),
+    appHideTrayPopover: () => invoke<{ ok: true }>('app_hide_tray_popover'),
+    appToggleTrayPopover: () => invoke<{ ok: true }>('app_toggle_tray_popover'),
 
     // Endpoint Lab — CONTRACT.md §3.4.2 (all parameterized commands wrap `{ input }`)
     testerParseInput: (input: TesterParseInputArgs) =>

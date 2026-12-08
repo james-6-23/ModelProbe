@@ -20,6 +20,7 @@ import {
   partitionPinnedRuns,
   type HistoryGroupMode,
 } from './historyFormat';
+import { HistoryRunModelsHoverCard } from './HistoryRunModelsHoverCard';
 
 /** Pass / fail proportion bar; grey when nothing was recorded. */
 export function PassBar({
@@ -120,149 +121,153 @@ const RunRow = memo(function RunRow({
           </div>
         )}
 
-        <button
-          type="button"
-          role="option"
-          aria-selected={selected}
-          data-run-id={run.id}
-          onClick={() => (batchMode ? onToggleBatch(run.id) : onSelect(run.id))}
-          className="min-w-0 flex-1 text-left focus-visible:outline-none"
-        >
-          <div className="flex items-center gap-2">
-            {!hideHostTitle && (
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-background/70 ring-1 ring-border/50">
-                <VendorIcon
-                  vendorHint={run.vendorHint}
-                  baseUrl={run.baseUrl}
-                  size={13}
-                />
-              </span>
-            )}
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-tight text-foreground">
-              {hideHostTitle
-                ? (run.keyMasked ?? t('history.detail.noKey'))
-                : run.host}
-            </span>
-            {compareRole && (
-              <span
-                className={cn(
-                  'inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] font-bold',
-                  compareRole === 'A'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-violet-500 text-white',
-                )}
-              >
-                {compareRole}
-              </span>
-            )}
-            <span
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 transition-opacity duration-150',
-                !batchMode &&
-                  (onQuickPin || onQuickCompare) &&
-                  'group-focus-within:opacity-0 group-hover:opacity-0',
-              )}
-            >
-              {run.pinned && (
-                <Pin
-                  className="h-3 w-3 shrink-0 fill-primary/80 text-primary"
-                  aria-label={t('history.pinned')}
-                />
-              )}
-              <span className="tabular font-mono text-[10.5px] text-muted-foreground/85">
-                {formatClock(run.createdAt).slice(0, 5)}
-              </span>
-            </span>
-          </div>
-
-          {/* Clean typographic subtitle: protocol · profile · masked key (no pill soup) */}
-          <div
-            className={cn(
-              'mt-1 flex items-center gap-1.5 overflow-hidden text-[11px] leading-tight text-muted-foreground',
-              !hideHostTitle && 'pl-7',
-            )}
+        <HistoryRunModelsHoverCard run={run} side="right">
+          <button
+            type="button"
+            role="option"
+            aria-selected={selected}
+            data-run-id={run.id}
+            onClick={() =>
+              batchMode ? onToggleBatch(run.id) : onSelect(run.id)
+            }
+            className="min-w-0 flex-1 text-left focus-visible:outline-none"
           >
-            <span className="shrink-0 font-medium text-foreground/75">
-              {t(protocolShortLabelKey(run.protocol))}
-            </span>
-            {run.profile && (
-              <>
-                <span className="shrink-0 opacity-35" aria-hidden>
-                  ·
-                </span>
-                <span className="shrink-0 font-medium text-primary/90">
-                  {t(`lab.profile.${run.profile}`)}
-                </span>
-              </>
-            )}
-            {!hideHostTitle && run.keyMasked && (
-              <>
-                <span className="shrink-0 opacity-35" aria-hidden>
-                  ·
-                </span>
-                <span className="min-w-0 truncate font-mono text-[10.5px] opacity-75">
-                  {run.keyMasked}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Metric & status footer: hairline pass bar + anomaly badge + counts */}
-          <div
-            className={cn(
-              'mt-2 flex items-center gap-2',
-              !hideHostTitle && 'pl-7',
-            )}
-          >
-            <PassBar
-              passed={run.modelsPassed}
-              failed={run.modelsFailed}
-              total={run.modelsTotal}
-              className="flex-1"
-            />
-            <div className="flex shrink-0 items-center gap-1.5">
-              {run.modelsMismatch > 0 && (
-                <span
-                  title={t('history.mismatchCount', {
-                    count: run.modelsMismatch,
-                  })}
-                  className="inline-flex items-center gap-0.5 rounded-full bg-status-cooling/15 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-status-cooling"
-                >
-                  <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
-                  <span>{run.modelsMismatch}</span>
+            <div className="flex items-center gap-2">
+              {!hideHostTitle && (
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-background/70 ring-1 ring-border/50">
+                  <VendorIcon
+                    vendorHint={run.vendorHint}
+                    baseUrl={run.baseUrl}
+                    size={13}
+                  />
                 </span>
               )}
-              {run.cancelled && (
-                <span
-                  title={t('history.cancelled')}
-                  className="inline-flex items-center text-muted-foreground/80"
-                >
-                  <Ban className="h-3 w-3" aria-hidden />
-                </span>
-              )}
-              <span className="tabular font-mono text-[10.5px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-tight text-foreground">
+                {hideHostTitle
+                  ? (run.keyMasked ?? t('history.detail.noKey'))
+                  : run.host}
+              </span>
+              {compareRole && (
                 <span
                   className={cn(
-                    'font-semibold',
-                    run.modelsFailed === 0 && run.modelsPassed > 0
-                      ? 'text-status-active'
-                      : run.modelsPassed === 0 && run.modelsFailed > 0
-                        ? 'text-status-dead'
-                        : 'text-foreground/85',
+                    'inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] font-bold',
+                    compareRole === 'A'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-violet-500 text-white',
                   )}
                 >
-                  {run.modelsPassed}
+                  {compareRole}
                 </span>
-                /{run.modelsTotal}
-                {run.durationMs !== null && (
-                  <span className="ml-1 opacity-70">
-                    · {formatDuration(run.durationMs)}
-                  </span>
+              )}
+              <span
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 transition-opacity duration-150',
+                  !batchMode &&
+                    (onQuickPin || onQuickCompare) &&
+                    'group-focus-within:opacity-0 group-hover:opacity-0',
                 )}
+              >
+                {run.pinned && (
+                  <Pin
+                    className="h-3 w-3 shrink-0 fill-primary/80 text-primary"
+                    aria-label={t('history.pinned')}
+                  />
+                )}
+                <span className="tabular font-mono text-[10.5px] text-muted-foreground/85">
+                  {formatClock(run.createdAt).slice(0, 5)}
+                </span>
               </span>
             </div>
-          </div>
-        </button>
+
+            {/* Clean typographic subtitle: protocol · profile · masked key (no pill soup) */}
+            <div
+              className={cn(
+                'mt-1 flex items-center gap-1.5 overflow-hidden text-[11px] leading-tight text-muted-foreground',
+                !hideHostTitle && 'pl-7',
+              )}
+            >
+              <span className="shrink-0 font-medium text-foreground/75">
+                {t(protocolShortLabelKey(run.protocol))}
+              </span>
+              {run.profile && (
+                <>
+                  <span className="shrink-0 opacity-35" aria-hidden>
+                    ·
+                  </span>
+                  <span className="shrink-0 font-medium text-primary/90">
+                    {t(`lab.profile.${run.profile}`)}
+                  </span>
+                </>
+              )}
+              {!hideHostTitle && run.keyMasked && (
+                <>
+                  <span className="shrink-0 opacity-35" aria-hidden>
+                    ·
+                  </span>
+                  <span className="min-w-0 truncate font-mono text-[10.5px] opacity-75">
+                    {run.keyMasked}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* Metric & status footer: hairline pass bar + anomaly badge + counts */}
+            <div
+              className={cn(
+                'mt-2 flex items-center gap-2',
+                !hideHostTitle && 'pl-7',
+              )}
+            >
+              <PassBar
+                passed={run.modelsPassed}
+                failed={run.modelsFailed}
+                total={run.modelsTotal}
+                className="flex-1"
+              />
+              <div className="flex shrink-0 items-center gap-1.5">
+                {run.modelsMismatch > 0 && (
+                  <span
+                    title={t('history.mismatchCount', {
+                      count: run.modelsMismatch,
+                    })}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-status-cooling/15 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-status-cooling"
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                    <span>{run.modelsMismatch}</span>
+                  </span>
+                )}
+                {run.cancelled && (
+                  <span
+                    title={t('history.cancelled')}
+                    className="inline-flex items-center text-muted-foreground/80"
+                  >
+                    <Ban className="h-3 w-3" aria-hidden />
+                  </span>
+                )}
+                <span className="tabular font-mono text-[10.5px] text-muted-foreground">
+                  <span
+                    className={cn(
+                      'font-semibold',
+                      run.modelsFailed === 0 && run.modelsPassed > 0
+                        ? 'text-status-active'
+                        : run.modelsPassed === 0 && run.modelsFailed > 0
+                          ? 'text-status-dead'
+                          : 'text-foreground/85',
+                    )}
+                  >
+                    {run.modelsPassed}
+                  </span>
+                  /{run.modelsTotal}
+                  {run.durationMs !== null && (
+                    <span className="ml-1 opacity-70">
+                      · {formatDuration(run.durationMs)}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+          </button>
+        </HistoryRunModelsHoverCard>
       </div>
 
       {/* Hover quick actions (clean swap over right timestamp cluster) */}
@@ -373,52 +378,58 @@ export function HistoryRunList({
               key={group.host}
               className="overflow-hidden rounded-xl border border-border/55 bg-background/35"
             >
-              <button
-                type="button"
-                onClick={() =>
-                  setCollapsedHosts((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(group.host)) next.delete(group.host);
-                    else next.add(group.host);
-                    return next;
-                  })
-                }
-                className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.035]"
+              <HistoryRunModelsHoverCard
+                run={group.runs[0]!}
+                side="right"
+                isLatestHostHint={group.runs.length > 1}
               >
-                {isCollapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                )}
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-background/80 ring-1 ring-border/50">
-                  <VendorIcon
-                    vendorHint={group.vendorHint}
-                    baseUrl={group.baseUrl}
-                    size={13}
-                  />
-                </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-foreground">
-                  {group.host}
-                </span>
-                {/* Trend dots (oldest -> newest) */}
-                <span
-                  className="flex shrink-0 items-center gap-0.5"
-                  aria-hidden
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedHosts((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(group.host)) next.delete(group.host);
+                      else next.add(group.host);
+                      return next;
+                    })
+                  }
+                  className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.035]"
                 >
-                  {group.trend.map((rate, i) => (
-                    <span
-                      key={i}
-                      className={cn(
-                        'h-1.5 w-1.5 rounded-full',
-                        trendDotClass(rate),
-                      )}
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-background/80 ring-1 ring-border/50">
+                    <VendorIcon
+                      vendorHint={group.vendorHint}
+                      baseUrl={group.baseUrl}
+                      size={13}
                     />
-                  ))}
-                </span>
-                <span className="tabular shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10px] font-medium text-muted-foreground">
-                  {t('history.runsCount', { count: group.runs.length })}
-                </span>
-              </button>
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-foreground">
+                    {group.host}
+                  </span>
+                  {/* Trend dots (oldest -> newest) */}
+                  <span
+                    className="flex shrink-0 items-center gap-0.5"
+                    aria-hidden
+                  >
+                    {group.trend.map((rate, i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          'h-1.5 w-1.5 rounded-full',
+                          trendDotClass(rate),
+                        )}
+                      />
+                    ))}
+                  </span>
+                  <span className="tabular shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10px] font-medium text-muted-foreground">
+                    {t('history.runsCount', { count: group.runs.length })}
+                  </span>
+                </button>
+              </HistoryRunModelsHoverCard>
 
               {!isCollapsed && (
                 <div className="space-y-1 border-t border-border/45 p-1.5">
@@ -459,12 +470,16 @@ export function HistoryRunList({
     >
       {separatePinned && (
         <section className="space-y-1">
-          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-background px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-primary">
-            <span className="inline-flex items-center gap-1">
+          <h3 className="flex select-none items-center gap-2 px-2.5 pb-0.5 pt-1 text-[10.5px] font-semibold tracking-wide text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1">
               <Pin className="h-2.5 w-2.5 fill-current" aria-hidden />
               {t('history.pinnedSection')}
             </span>
-            <span className="tabular text-muted-foreground/75">
+            <span
+              aria-hidden
+              className="h-px flex-1 bg-gradient-to-r from-primary/25 to-transparent"
+            />
+            <span className="tabular shrink-0 rounded-full bg-primary/10 px-1.5 py-px font-mono text-[10px] font-medium text-primary/85">
               {t('history.runsCount', { count: pinned.length })}
             </span>
           </h3>
@@ -487,15 +502,19 @@ export function HistoryRunList({
 
       {dayGroups.map((group) => (
         <section key={group.day} className="space-y-1">
-          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-background px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-muted-foreground">
-            <span>
+          <h3 className="flex select-none items-center gap-2 px-2.5 pb-0.5 pt-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground/85">
+            <span className="shrink-0">
               {group.kind === 'today'
                 ? t('history.today')
                 : group.kind === 'yesterday'
                   ? t('history.yesterday')
                   : dateFormatter.format(new Date(`${group.day}T00:00:00`))}
             </span>
-            <span className="tabular">
+            <span
+              aria-hidden
+              className="h-px flex-1 bg-gradient-to-r from-foreground/[0.09] to-transparent dark:from-white/[0.1]"
+            />
+            <span className="tabular shrink-0 rounded-full bg-foreground/[0.055] px-1.5 py-px font-mono text-[10px] font-medium text-muted-foreground/85 dark:bg-white/[0.06]">
               {t('history.runsCount', { count: group.runs.length })}
             </span>
           </h3>

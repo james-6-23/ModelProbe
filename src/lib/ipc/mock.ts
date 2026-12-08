@@ -58,6 +58,7 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const DEFAULT_SETTINGS: Settings = {
   language: 'zh-CN',
+  showInMenuBar: true,
 };
 
 // ---------------------------------------------------------------------------
@@ -434,6 +435,23 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       }),
     ],
   });
+  const buildCompactSummaryJson = (items: ProbeModelResult[]): string =>
+    JSON.stringify({
+      models: items.map((r) => r.modelId),
+      results: items.map((r) => ({
+        modelId: r.modelId,
+        protocol: r.protocol,
+        status: r.status,
+        ttftMs: r.ttftMs,
+        totalMs: r.totalMs,
+        tokensPerSec: r.tokensPerSec,
+        modelMismatch: r.modelMismatch,
+        returnedModel: r.returnedModel,
+        httpStatus: r.httpStatus,
+        errorCategory: r.errorCategory,
+      })),
+    });
+
   let testerHistory: ProbeRunSummary[] = [
     {
       ...seedRunBase,
@@ -448,9 +466,9 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       modelsTotal: 3,
       modelsPassed: 2,
       modelsFailed: 1,
-      summaryJson: JSON.stringify({
-        models: ['gpt-6-astra', 'gpt-5.6-sol', 'codex-auto-review'],
-      }),
+      summaryJson: buildCompactSummaryJson(
+        testerHistoryDetails.get('run-seed-2')!.results,
+      ),
       createdAt: new Date(now - 1_800_000).toISOString(),
       profile: 'deep',
       language: 'zh-CN',
@@ -475,7 +493,9 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       modelsTotal: 1,
       modelsPassed: 1,
       modelsFailed: 0,
-      summaryJson: JSON.stringify({ models: ['claude-sonnet-4-5'] }),
+      summaryJson: buildCompactSummaryJson(
+        testerHistoryDetails.get('run-seed-3')!.results,
+      ),
       createdAt: new Date(now - 26 * 3_600_000).toISOString(),
       profile: 'identity',
       language: 'zh-CN',
@@ -552,6 +572,27 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       settings = { ...settings, ...patch };
       emit('settings:updated', { ...settings });
       return { ...settings };
+    },
+
+    async appOpenMainWindow(input) {
+      if (input) {
+        emit('ui:navigate', {
+          screen: input.screen ?? undefined,
+          action: input.action ?? null,
+          text: input.text ?? null,
+          historyRunId: input.historyRunId ?? null,
+        });
+      }
+      return { ok: true };
+    },
+
+    async appHideTrayPopover() {
+      return { ok: true };
+    },
+
+    async appToggleTrayPopover() {
+      emit('tray:shown', {});
+      return { ok: true };
     },
 
     async testerParseInput(input) {
@@ -635,37 +676,42 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       }
 
       const isLocal = isLocalEndpointUrl(base);
-      const balance = isLocal
-        ? null
-        : {
-            source: lower.includes('openrouter')
-              ? 'openrouter'
-              : lower.includes('deepseek')
-                ? 'deepseek'
-                : 'new-api',
-            totalUsd: 50,
-            usedUsd: 7.2,
-            remainingUsd: 42.8,
-            currency: 'USD',
-            rawText: '$42.80 / $50.00',
-          };
+      const isOpenAi = lower.includes('openai.com');
+      const isAnthropic = lower.includes('anthropic.com');
+      const balance =
+        isLocal || isOpenAi || isAnthropic
+          ? null
+          : {
+              source: lower.includes('openrouter')
+                ? 'openrouter'
+                : lower.includes('deepseek')
+                  ? 'deepseek'
+                  : 'new-api',
+              totalUsd: 50,
+              usedUsd: 7.2,
+              remainingUsd: 42.8,
+              currency: 'USD',
+              rawText: '$42.80 / $50.00',
+            };
 
       return {
         normalizedBaseUrl: base,
         rawUrlMode: input.rawUrlMode,
         vendorHint:
           input.vendorHint ??
-          (lower.includes('openrouter')
-            ? 'OpenRouter'
-            : lower.includes('deepseek')
-              ? 'DeepSeek'
-              : lower.includes('anthropic')
-                ? 'Anthropic'
-                : lower.includes('googleapis')
-                  ? 'Google Gemini'
-                  : isLocal
-                    ? 'Ollama'
-                    : 'New API'),
+          (isOpenAi
+            ? 'OpenAI'
+            : lower.includes('openrouter')
+              ? 'OpenRouter'
+              : lower.includes('deepseek')
+                ? 'DeepSeek'
+                : lower.includes('anthropic')
+                  ? 'Anthropic'
+                  : lower.includes('googleapis')
+                    ? 'Google Gemini'
+                    : isLocal
+                      ? 'Ollama'
+                      : 'New API'),
         preferredProtocol: preferred,
         protocols,
         models,
@@ -840,6 +886,39 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
                   }))
                 : [];
 
+            const isOpenAiTarget =
+              input.baseUrl.toLowerCase().includes('openai.com') ||
+              (input.auth.kind === 'ephemeral' &&
+                (input.auth.apiKey.startsWith('sk-proj-') ||
+                  input.auth.apiKey.startsWith('sk-svcacct-')));
+
+            const isAnthropicTarget =
+              input.baseUrl.toLowerCase().includes('anthropic.com') ||
+              (input.auth.kind === 'ephemeral' &&
+                input.auth.apiKey.startsWith('sk-ant-'));
+
+            const responseHeaders: Record<string, string> = {
+              'content-type': 'text/event-stream',
+              'x-request-id': `req_${runId}_${i}`,
+              ...(isOpenAiTarget
+                ? {
+                    'openai-organization': 'org-mock-openai',
+                    'openai-version': '2020-10-01',
+                    'x-ratelimit-limit-requests': '10000',
+                    'x-ratelimit-limit-tokens': '4000000',
+                  }
+                : {}),
+              ...(isAnthropicTarget
+                ? {
+                    'anthropic-organization-id': 'org-mock-anthropic',
+                    'anthropic-ratelimit-requests-limit': '13000',
+                    'anthropic-ratelimit-input-tokens-limit': '10000000',
+                    'anthropic-ratelimit-output-tokens-limit': '2000000',
+                    'anthropic-ratelimit-tokens-limit': '12000000',
+                  }
+                : {}),
+            };
+
             result = {
               modelId,
               protocol: input.protocol,
@@ -859,10 +938,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
               errorDetail: null,
               suggestedProtocol: null,
               activeProbes,
-              responseHeaders: {
-                'content-type': 'text/event-stream',
-                'x-request-id': `req_${runId}_${i}`,
-              },
+              responseHeaders,
               requestUrl:
                 input.protocol === 'anthropicMessages'
                   ? `POST ${input.baseUrl.replace(/\/+$/, '')}/v1/messages`
@@ -1002,9 +1078,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           modelsTotal: results.length,
           modelsPassed: results.filter((r) => r.status === 'passed').length,
           modelsFailed: results.filter((r) => r.status === 'failed').length,
-          summaryJson: JSON.stringify({
-            models: results.map((r) => r.modelId),
-          }),
+          summaryJson: buildCompactSummaryJson(results),
           createdAt: new Date().toISOString(),
           profile: input.profile,
           customPrompt:
@@ -1271,19 +1345,60 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
 
     async testerHistoryQuery(input): Promise<ProbeHistoryPage> {
       await lag();
+      const getRunModelIds = (run: ProbeRunSummary): string[] => {
+        const detailed = testerHistoryDetails
+          .get(run.id)
+          ?.results.map((r) => r.modelId);
+        if (detailed && detailed.length > 0) return detailed;
+        try {
+          const parsed = JSON.parse(run.summaryJson) as {
+            models?: unknown;
+            results?: Array<{ modelId?: unknown }>;
+          };
+          if (Array.isArray(parsed.models)) {
+            return parsed.models.filter(
+              (m): m is string => typeof m === 'string',
+            );
+          }
+          if (Array.isArray(parsed.results)) {
+            return parsed.results
+              .map((r) => r.modelId)
+              .filter((m): m is string => typeof m === 'string');
+          }
+        } catch {
+          /* ignore */
+        }
+        return [];
+      };
+
+      const modelCounts = new Map<string, number>();
+      for (const r of testerHistory) {
+        for (const id of getRunModelIds(r)) {
+          const trimmed = id.trim();
+          if (trimmed) {
+            modelCounts.set(trimmed, (modelCounts.get(trimmed) ?? 0) + 1);
+          }
+        }
+      }
+      const availableModels = [...modelCounts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([id]) => id);
+
       const term = input.search?.trim().toLowerCase() ?? '';
+      const exactModel = input.model?.trim() ?? '';
       const since = input.since ? Date.parse(input.since) : null;
       const matches = testerHistory.filter((run) => {
+        const runModels = getRunModelIds(run);
+        if (exactModel && !runModels.includes(exactModel)) {
+          return false;
+        }
         if (term) {
-          const models = testerHistoryDetails
-            .get(run.id)
-            ?.results.map((r) => r.modelId) ?? [run.summaryJson];
           const haystack = [
             run.host,
             run.baseUrl,
             run.vendorHint ?? '',
             run.keyMasked ?? '',
-            ...models,
+            ...runModels,
           ];
           if (!haystack.some((v) => v.toLowerCase().includes(term))) {
             return false;
@@ -1319,6 +1434,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           modelsFailed: matches.reduce((n, r) => n + r.modelsFailed, 0),
           modelsMismatch: matches.reduce((n, r) => n + r.modelsMismatch, 0),
         },
+        availableModels,
       };
     },
 

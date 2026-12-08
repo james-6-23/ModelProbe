@@ -14,7 +14,20 @@ import './index.css';
 bootTheme();
 applyAppearanceAttributes();
 
+const isTrayWindow =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('window') === 'tray';
+
+if (isTrayWindow) {
+  document.documentElement.classList.add('tray-popover-window');
+}
+
 const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
+const MenuBarPopoverApp = lazy(() =>
+  import('./features/menubar-popover/MenuBarPopoverApp').then((m) => ({
+    default: m.MenuBarPopoverApp,
+  })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,7 +40,7 @@ const queryClient = new QueryClient({
 });
 
 // Mark macOS Tauri runtime so the unified topbar reserves traffic-light inset.
-if (isTauri() && /Mac/i.test(navigator.userAgent)) {
+if (!isTrayWindow && isTauri() && /Mac/i.test(navigator.userAgent)) {
   document.documentElement.classList.add('tauri-mac');
 }
 
@@ -42,7 +55,7 @@ ReactDOM.createRoot(root).render(
     >
       <QueryClientProvider client={queryClient}>
         <Suspense fallback={null}>
-          <App />
+          {isTrayWindow ? <MenuBarPopoverApp /> : <App />}
         </Suspense>
       </QueryClientProvider>
     </ErrorBoundary>

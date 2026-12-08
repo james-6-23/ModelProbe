@@ -117,7 +117,7 @@ describe('App workbench shell', () => {
     ).toBeInTheDocument();
     await user.keyboard('{Enter}');
 
-    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
   });
 
   it('preserves Endpoint Lab session when switching to History and back until explicitly closed', async () => {
@@ -143,6 +143,8 @@ describe('App workbench shell', () => {
       'https://jojocode.com/v1\nsk-z8kGcmFwTESTmockKEY0000000000000000000000hmlc',
     );
     await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     // Switch away to History via sidebar navigation

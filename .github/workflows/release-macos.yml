@@ -1,0 +1,165 @@
+name: Release · macOS Universal
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & verify macOS Universal
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      VERSION: ${{ inputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+
+      - name: Download verified frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos-universal
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Configure optional Apple code-signing keychain
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_CERTIFICATE:-}" || -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]]; then
+            echo "APPLE_CERTIFICATE not configured; using ad-hoc signing (-)."
+            echo "RESOLVED_MACOS_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            echo "RESOLVED_MACOS_IDENTITY=${APPLE_SIGNING_IDENTITY}" >> "$GITHUB_ENV"
+          else
+            detected="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            echo "RESOLVED_MACOS_IDENTITY=${detected:--}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Generate release Tauri config
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/release/tauri-config.mjs \
+            --version "$VERSION" \
+            --macos-identity "${RESOLVED_MACOS_IDENTITY:--}" \
+            --output "$RUNNER_TEMP/tauri.release.conf.json"
+
+      - name: Build Universal macOS .app & .dmg
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # Unset notarization env vars when running ad-hoc so Tauri bundler never fails on empty secrets
+          if [[ "${RESOLVED_MACOS_IDENTITY:--}" == "-" || -z "${APPLE_ID:-}" ]]; then
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          pnpm tauri build \
+            --target universal-apple-darwin \
+            --bundles app,dmg \
+            --config "$RUNNER_TEMP/tauri.release.conf.json" \
+            -- --locked
+
+      - name: Build Universal macOS headless CLI
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target aarch64-apple-darwin -p modelprobe-cli
+          cargo build --release --locked --target x86_64-apple-darwin -p modelprobe-cli
+          mkdir -p "$RUNNER_TEMP/cli-universal"
+          lipo -create \
+            target/aarch64-apple-darwin/release/modelprobe \
+            target/x86_64-apple-darwin/release/modelprobe \
+            -output "$RUNNER_TEMP/cli-universal/modelprobe"
+          chmod +x "$RUNNER_TEMP/cli-universal/modelprobe"
+
+      - name: Verify Universal Mach-O slices & DMG container
+        run: |
+          set -euo pipefail
+          app_bin="target/universal-apple-darwin/release/bundle/macos/ModelProbe.app/Contents/MacOS/modelprobe-app"
+          cli_bin="$RUNNER_TEMP/cli-universal/modelprobe"
+
+          for bin in "$app_bin" "$cli_bin"; do
+            archs="$(lipo -archs "$bin")"
+            echo "$bin architectures: $archs"
+            [[ "$archs" == *x86_64* && "$archs" == *arm64* ]] || {
+              echo "::error::$bin is missing universal slices ($archs)"
+              exit 1
+            }
+          done
+
+          "$cli_bin" --help > /dev/null
+          shopt -s nullglob
+          dmgs=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          ((${#dmgs[@]} == 1)) || { echo "::error::Expected 1 DMG, found ${#dmgs[@]}"; exit 1; }
+          hdiutil imageinfo "${dmgs[0]}" > /dev/null
+
+      - name: Stage standardized release assets
+        run: |
+          node scripts/release/collect-assets.mjs \
+            --platform macos-universal \
+            --version "$VERSION" \
+            --bundle target/universal-apple-darwin/release/bundle \
+            --cli "$RUNNER_TEMP/cli-universal/modelprobe" \
+            --out "$RUNNER_TEMP/release-assets"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos-universal
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true

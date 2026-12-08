@@ -153,6 +153,22 @@ impl Store {
                 args.push(SqlValue::Text(pattern.clone()));
             }
         }
+        if let Some(model_id) = query
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let json_token_pattern = format!("%\"{}\"%", escape_like(model_id));
+            clauses.push(
+                "(EXISTS (SELECT 1 FROM probe_run_models m
+                          WHERE m.run_id = probe_runs.id AND m.model_id = ?)
+                  OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                      AND summary_json LIKE ? ESCAPE '\\'))",
+            );
+            args.push(SqlValue::Text(model_id.to_owned()));
+            args.push(SqlValue::Text(json_token_pattern));
+        }
         match query.outcome {
             ProbeHistoryOutcome::All => {}
             ProbeHistoryOutcome::AllPassed => {
@@ -216,10 +232,13 @@ impl Store {
             .query_map(params_from_iter(page_args.iter()), row_to_probe_run)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let available_models = collect_available_history_models(&conn)?;
+
         Ok(ProbeHistoryPage {
             items,
             total: stats.runs,
             stats,
+            available_models,
         })
     }
 
@@ -500,6 +519,10 @@ struct LegacyModelSummary {
     #[serde(default)]
     tokens_per_sec: Option<f64>,
     #[serde(default)]
+    model_mismatch: bool,
+    #[serde(default)]
+    returned_model: Option<String>,
+    #[serde(default)]
     http_status: Option<u16>,
     #[serde(default)]
     error_category: Option<ProbeErrorCategory>,
@@ -508,7 +531,58 @@ struct LegacyModelSummary {
 #[derive(Deserialize)]
 struct LegacySummaryDoc {
     #[serde(default)]
+    models: Vec<String>,
+    #[serde(default)]
     results: Vec<LegacyModelSummary>,
+}
+
+fn collect_available_history_models(conn: &rusqlite::Connection) -> Result<Vec<String>> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    {
+        let mut stmt =
+            conn.prepare("SELECT model_id, COUNT(*) FROM probe_run_models GROUP BY model_id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
+        })?;
+        for row in rows {
+            let (id, cnt) = row?;
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                *counts.entry(trimmed.to_owned()).or_insert(0) += cnt;
+            }
+        }
+    }
+    {
+        let mut legacy_stmt = conn.prepare(
+            "SELECT summary_json FROM probe_runs
+             WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+             LIMIT 200",
+        )?;
+        let rows = legacy_stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for raw in rows {
+            if let Ok(doc) = serde_json::from_str::<LegacySummaryDoc>(&raw?) {
+                if !doc.models.is_empty() {
+                    for id in doc.models {
+                        let trimmed = id.trim();
+                        if !trimmed.is_empty() {
+                            *counts.entry(trimmed.to_owned()).or_insert(0) += 1;
+                        }
+                    }
+                } else {
+                    for res in doc.results {
+                        let trimmed = res.model_id.trim();
+                        if !trimmed.is_empty() {
+                            *counts.entry(trimmed.to_owned()).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut pairs: Vec<(String, usize)> = counts.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    pairs.truncate(300);
+    Ok(pairs.into_iter().map(|(id, _)| id).collect())
 }
 
 fn legacy_results_from_summary(summary_json: &str) -> Vec<ProbeModelResult> {
@@ -528,8 +602,8 @@ fn legacy_results_from_summary(summary_json: &str) -> Vec<ProbeModelResult> {
             tokens_per_sec: m.tokens_per_sec,
             reply_preview: None,
             full_reply: None,
-            returned_model: None,
-            model_mismatch: false,
+            returned_model: m.returned_model,
+            model_mismatch: m.model_mismatch,
             repetition_warning: false,
             http_status: m.http_status,
             error_category: m.error_category,
@@ -807,6 +881,20 @@ mod tests {
         assert_eq!(paged.total, 2);
         assert_eq!(paged.items.len(), 1);
         assert_eq!(paged.items[0].id, a.id);
+        assert_eq!(
+            all.available_models,
+            vec!["deepseek-chat", "gpt-4o", "x_y"],
+            "available_models collects distinct tested model IDs"
+        );
+
+        let exact_model = store
+            .query_probe_runs(&ProbeHistoryQuery {
+                model: Some("gpt-4o".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(exact_model.total, 1);
+        assert_eq!(exact_model.items[0].id, a.id);
     }
 
     #[test]

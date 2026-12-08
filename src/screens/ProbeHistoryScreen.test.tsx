@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { __setIpcForTests } from '@/lib/ipc';
+import { __setIpcForTests, type IpcApi } from '@/lib/ipc';
 import { createMockIpc } from '@/lib/ipc/mock';
 import { setLanguage } from '@/lib/i18n';
 import { getUiPreferences, resetUiPreferences } from '@/lib/preferences';
@@ -29,10 +35,12 @@ function renderScreen(store: WorkbenchStore) {
 }
 
 describe('ProbeHistoryScreen', () => {
+  let ipc: IpcApi;
+
   beforeEach(async () => {
     setLanguage('en');
     resetUiPreferences();
-    const ipc = createMockIpc({ latency: 0, liveEvents: false });
+    ipc = createMockIpc({ latency: 0, liveEvents: false });
     await ipc.settingsUpdate({ language: 'en' });
     __setIpcForTests(ipc);
   });
@@ -209,5 +217,68 @@ describe('ProbeHistoryScreen', () => {
     expect(
       await screen.findByRole('listbox', { name: 'Verification runs' }),
     ).toBeInTheDocument();
+  });
+
+  it('copies the full stored API key directly from the inline Copy Key button on the summary card', async () => {
+    const copyReportSpy = vi.spyOn(ipc, 'testerCopyReport');
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+
+    const copyKeyBtn = await screen.findByRole('button', {
+      name: /Copy Full Key/i,
+    });
+    fireEvent.click(copyKeyBtn);
+
+    await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(1));
+    expect(copyReportSpy.mock.calls[0]![0]).toMatchObject({
+      includeFullKey: true,
+      reportTemplateWithKeyPlaceholder: '{{API_KEY}}',
+      auth: { kind: 'historyRun', runId: 'run-seed-2' },
+    });
+  });
+
+  it('filters history runs by tested model and shows per-model results card on channel hover', async () => {
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+
+    const list = await screen.findByRole('listbox', {
+      name: 'Verification runs',
+    });
+    const initialOptions = within(list).getAllByRole('option');
+    expect(initialOptions).toHaveLength(3);
+
+    // 1) Hover over a channel run item -> opens tested models & outcomes preview card
+    fireEvent.pointerEnter(initialOptions[0]!);
+    const previewCard = await screen.findByTestId(
+      'history-channel-models-preview',
+    );
+    expect(previewCard).toHaveTextContent('jojocode.com');
+    expect(previewCard).toHaveTextContent('2/3 passed');
+    expect(previewCard).toHaveTextContent('gpt-6-astra');
+    expect(previewCard).toHaveTextContent('Returned: gpt-6-astra-mini');
+    expect(previewCard).toHaveTextContent('codex-auto-review');
+    expect(previewCard).toHaveTextContent('403 · Quota exhausted or forbidden');
+    fireEvent.pointerLeave(initialOptions[0]!);
+
+    // 2) Filter runs by tested model via searchable Model Filter Picker
+    const modelFilterBtn = screen.getByRole('button', {
+      name: 'Filter by model',
+    });
+    fireEvent.click(modelFilterBtn);
+    const modelListbox = await screen.findByRole('listbox', {
+      name: 'Filter by model',
+    });
+    fireEvent.click(
+      within(modelListbox).getByRole('option', { name: /claude-sonnet-4-5/i }),
+    );
+
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')).toHaveLength(1),
+    );
+    expect(within(list).getByText('api.anthropic.com')).toBeInTheDocument();
+
+    // Clear the model filter via inline clear button -> restores all 3 runs
+    fireEvent.click(screen.getByRole('button', { name: /^Clear$/i }));
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')).toHaveLength(3),
+    );
   });
 });

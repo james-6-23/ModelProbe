@@ -363,6 +363,8 @@ fn build_probe_history_summary_json(results: &[ProbeModelResult]) -> String {
         ttft_ms: Option<u64>,
         total_ms: u64,
         tokens_per_sec: Option<f64>,
+        model_mismatch: bool,
+        returned_model: Option<&'a str>,
         http_status: Option<u16>,
         error_category: Option<modelprobe_core::tester::ProbeErrorCategory>,
     }
@@ -385,6 +387,8 @@ fn build_probe_history_summary_json(results: &[ProbeModelResult]) -> String {
                 ttft_ms: r.ttft_ms,
                 total_ms: r.total_ms,
                 tokens_per_sec: r.tokens_per_sec,
+                model_mismatch: r.model_mismatch,
+                returned_model: r.returned_model.as_deref(),
                 http_status: r.http_status,
                 error_category: r.error_category,
             })

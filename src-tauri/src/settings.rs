@@ -15,12 +15,28 @@ use crate::i18n::{t, M};
 /// Every field needs `#[serde(default)]`: a settings file written before a
 /// field existed must still parse, or `load` would fall back to defaults and
 /// silently reset everything else along with it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+fn default_show_in_menu_bar() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     /// UI language. Backend error sentences follow it too (see `i18n.rs`).
     #[serde(default)]
     pub language: Language,
+    /// Show the ModelProbe status icon & quick-probe popover in the system menu bar.
+    #[serde(default = "default_show_in_menu_bar")]
+    pub show_in_menu_bar: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            show_in_menu_bar: true,
+        }
+    }
 }
 
 pub fn settings_path(data_dir: &Path) -> PathBuf {
@@ -115,7 +131,14 @@ mod tests {
     fn en() -> Settings {
         Settings {
             language: Language::En,
+            show_in_menu_bar: true,
         }
+    }
+
+    #[test]
+    fn patch_toggles_menu_bar_visibility() {
+        let got = apply_patch(&en(), &serde_json::json!({ "showInMenuBar": false })).unwrap();
+        assert!(!got.show_in_menu_bar);
     }
 
     #[test]

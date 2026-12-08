@@ -14,6 +14,7 @@ import {
   Loader2,
   Play,
   Plus,
+  ShieldCheck,
   Square,
   Trash2,
   X,
@@ -28,12 +29,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { copyTextViaBackend } from '@/hooks/useIpc';
 import { getIpc } from '@/lib/ipc';
 import type {
   BalanceSnapshot,
   DetectedEndpoint,
   DiscoveredModel,
+  Language,
+  ProbeModelResult,
   ProtocolKind,
 } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
@@ -43,7 +51,15 @@ import {
   parseEndpointInput,
 } from '@/lib/tester/parser';
 import { copyFullKeyViaBackend } from '@/lib/tester/clientSnippets';
+import {
+  detectTierProvider,
+  formatProviderTierReportLine,
+  inferProviderTierFromResult,
+  pickTierProbeModel,
+  type ProviderTierInfo,
+} from '@/lib/tester/providerTier';
 import { cn } from '@/lib/utils';
+import { ProviderTierBadge } from './ProviderTierBadge';
 import { formatLatencyMs } from './types';
 
 export type KeyCheckStatus =
@@ -59,11 +75,13 @@ export type KeyCheckStatus =
 export interface KeyProbeEntry {
   status: KeyCheckStatus;
   balance: BalanceSnapshot | null;
+  providerTier: ProviderTierInfo | null;
   modelsCount: number;
   latencyMs: number | null;
   testedModel: string | null;
   detail: string | null;
   detectedSnapshot: DetectedEndpoint | null;
+  probeResult: ProbeModelResult | null;
 }
 
 interface KeyPoolPanelProps {
@@ -78,6 +96,7 @@ interface KeyPoolPanelProps {
   onSelectActiveKey: (
     index: number,
     detectedSnapshot?: DetectedEndpoint | null,
+    probeResult?: ProbeModelResult | null,
   ) => void;
   onUpdateKeys: (nextKeys: string[], nextActiveIndex?: number) => void;
   availableModels: DiscoveredModel[];
@@ -267,11 +286,13 @@ export function KeyPoolPanel({
             return {
               status: cls,
               balance: det.balance,
+              providerTier: null,
               modelsCount: 0,
               latencyMs: Math.round(performance.now() - started),
               testedModel: null,
               detail: authDetail,
               detectedSnapshot: det,
+              probeResult: null,
             };
           }
         }
@@ -284,21 +305,33 @@ export function KeyPoolPanel({
                 ? 'reachable'
                 : 'error',
             balance: det.balance,
+            providerTier: null,
             modelsCount: det.models.length,
             latencyMs: Math.round(performance.now() - started),
             testedModel: null,
             detail: authDetail,
             detectedSnapshot: det,
+            probeResult: null,
           };
         }
 
         // Live 1-token ping mode
+        const tierProv = detectTierProvider({
+          baseUrl: det.normalizedBaseUrl || baseUrl,
+          vendorHint: det.vendorHint ?? vendorHint,
+          apiKey: key,
+        });
         const targetModel =
           benchmarkModel !== 'auto'
             ? benchmarkModel
-            : (det.models.find((m) => !m.skipBatchByDefault)?.id ??
-              availableModels.find((m) => !m.skipBatchByDefault)?.id ??
-              FALLBACK_PING_MODEL[det.preferredProtocol ?? protocol]);
+            : tierProv
+              ? pickTierProbeModel(
+                  tierProv,
+                  det.models.length > 0 ? det.models : availableModels,
+                )
+              : (det.models.find((m) => !m.skipBatchByDefault)?.id ??
+                availableModels.find((m) => !m.skipBatchByDefault)?.id ??
+                FALLBACK_PING_MODEL[det.preferredProtocol ?? protocol]);
 
         const langCode = i18n.language.startsWith('zh') ? 'zh-CN' : 'en';
         const probeOut = await ipc.testerProbeModels({
@@ -317,16 +350,25 @@ export function KeyPoolPanel({
           saveHistory: false,
         });
 
-        const first = probeOut.results[0];
+        const first = probeOut.results[0] ?? null;
+        const providerTier = first
+          ? inferProviderTierFromResult(first, {
+              baseUrl: det.normalizedBaseUrl || baseUrl,
+              vendorHint: det.vendorHint ?? vendorHint,
+              apiKey: key,
+            })
+          : null;
         if (first && first.status === 'passed') {
           return {
             status: exhaustedBalance ? 'quota' : 'active',
             balance: det.balance,
+            providerTier,
             modelsCount: det.models.length,
             latencyMs: first.ttftMs ?? first.totalMs,
             testedModel: targetModel,
             detail: first.replyPreview ?? null,
             detectedSnapshot: det,
+            probeResult: first,
           };
         }
 
@@ -338,22 +380,26 @@ export function KeyPoolPanel({
         return {
           status: failureStatus,
           balance: det.balance,
+          providerTier,
           modelsCount: det.models.length,
           latencyMs: first?.totalMs ?? Math.round(performance.now() - started),
           testedModel: targetModel,
           detail: first?.errorDetail ?? authDetail,
           detectedSnapshot: det,
+          probeResult: first,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
           status: classifyFailure(null, null, msg),
           balance: null,
+          providerTier: null,
           modelsCount: 0,
           latencyMs: Math.round(performance.now() - started),
           testedModel: null,
           detail: msg,
           detectedSnapshot: null,
+          probeResult: null,
         };
       }
     },
@@ -380,11 +426,13 @@ export function KeyPoolPanel({
         next[k] = {
           status: 'testing',
           balance: prev[k]?.balance ?? null,
+          providerTier: prev[k]?.providerTier ?? null,
           modelsCount: prev[k]?.modelsCount ?? 0,
           latencyMs: null,
           testedModel: null,
           detail: null,
           detectedSnapshot: prev[k]?.detectedSnapshot ?? null,
+          probeResult: prev[k]?.probeResult ?? null,
         };
       }
       return next;
@@ -458,6 +506,7 @@ export function KeyPoolPanel({
   };
 
   const handleCopySummary = () => {
+    const langCode: Language = i18n.language.startsWith('zh') ? 'zh-CN' : 'en';
     const lines = [
       `# ${t('keyPool.title')} · ${baseUrl}`,
       t('keyPool.summaryCounts', {
@@ -479,8 +528,11 @@ export function KeyPoolPanel({
               ? '∞'
               : `${e.balance.currency === 'CNY' ? '¥' : '$'}${e.balance.remainingUsd.toFixed(2)}`
             : '—';
+        const tierPart = e?.providerTier
+          ? ` · ${formatProviderTierReportLine(e.providerTier, langCode)}`
+          : '';
         const lat = e?.latencyMs != null ? formatLatencyMs(e.latencyMs) : '—';
-        return `${idx + 1}. \`${maskApiKey(k)}\` · ${st} · ${bal} · ${lat}`;
+        return `${idx + 1}. \`${maskApiKey(k)}\` · ${st}${tierPart} · ${bal} · ${lat}`;
       }),
     ];
     void copyTextViaBackend(lines.join('\n'))
@@ -538,27 +590,48 @@ export function KeyPoolPanel({
         {/* Mode toggle + Benchmark model + Batch Actions */}
         <div className="flex flex-wrap items-center gap-1.5">
           <div role="tablist" className="seg-track">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'ping'}
-              data-active={mode === 'ping'}
-              onClick={() => setMode('ping')}
-              className="seg-item px-2 text-[11px]"
-            >
-              <Zap className="h-3 w-3 text-primary" />
-              <span>{t('keyPool.modePing')}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'zeroCost'}
-              data-active={mode === 'zeroCost'}
-              onClick={() => setMode('zeroCost')}
-              className="seg-item px-2 text-[11px]"
-            >
-              <span>{t('keyPool.modeZeroCost')}</span>
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'ping'}
+                  data-active={mode === 'ping'}
+                  onClick={() => setMode('ping')}
+                  className="seg-item px-2.5 text-[11px]"
+                >
+                  <Zap className="h-3 w-3 text-primary" />
+                  <span>{t('keyPool.modePing')}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                className="max-w-[260px] text-[11px]"
+              >
+                {t('keyPool.modePingHint')}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'zeroCost'}
+                  data-active={mode === 'zeroCost'}
+                  onClick={() => setMode('zeroCost')}
+                  className="seg-item px-2.5 text-[11px]"
+                >
+                  <ShieldCheck className="h-3 w-3 text-muted-foreground" />
+                  <span>{t('keyPool.modeZeroCost')}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                className="max-w-[260px] text-[11px]"
+              >
+                {t('keyPool.modeZeroCostHint')}
+              </TooltipContent>
+            </Tooltip>
           </div>
 
           {mode === 'ping' && availableModels.length > 0 && (
@@ -778,7 +851,11 @@ export function KeyPoolPanel({
                   ) {
                     return;
                   }
-                  onSelectActiveKey(idx, entry?.detectedSnapshot);
+                  onSelectActiveKey(
+                    idx,
+                    entry?.detectedSnapshot,
+                    entry?.probeResult,
+                  );
                 }}
                 className={cn(
                   'group flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11.5px] transition-all',
@@ -839,6 +916,12 @@ export function KeyPoolPanel({
                         </span>
                       )}
 
+                      {entry?.providerTier && (
+                        <ProviderTierBadge
+                          info={entry.providerTier}
+                          size="sm"
+                        />
+                      )}
                       {balanceLabel && (
                         <span className="font-mono font-medium text-status-active">
                           · {balanceLabel}

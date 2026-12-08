@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Toaster } from 'sonner';
+import { toast, Toaster } from 'sonner';
 import {
   Languages,
   Loader2,
@@ -28,9 +28,10 @@ import {
 } from '@/components/layout/TopBar';
 import { CommandPalette } from '@/features/command-palette/CommandPalette';
 import { useUpdateSettings } from '@/hooks/useIpc';
-import { isTauri } from '@/lib/ipc';
-import type { Language } from '@/lib/ipc/types';
+import { getIpc, isTauri } from '@/lib/ipc';
+import type { Language, OpenMainWindowArgs } from '@/lib/ipc/types';
 import { useUiPreferences } from '@/lib/preferences';
+import { checkForAppUpdates } from '@/lib/updater';
 import { cn } from '@/lib/utils';
 import { setLanguage, useTranslation } from '@/lib/i18n';
 import { useTheme } from '@/hooks/useTheme';
@@ -58,6 +59,11 @@ const ProbeHistoryScreen = lazy(() =>
 const SettingsScreen = lazy(() =>
   import('@/screens/SettingsScreen').then((m) => ({
     default: m.SettingsScreen,
+  })),
+);
+const MenuBarPopoverPanel = lazy(() =>
+  import('@/features/menubar-popover/MenuBarPopoverApp').then((m) => ({
+    default: m.MenuBarPopoverPanel,
   })),
 );
 
@@ -294,9 +300,50 @@ function AppShell() {
   }, [wb.screen]);
 
   const [theme, toggleTheme] = useTheme();
+  const [menubarPreviewOpen, setMenubarPreviewOpen] = useState(false);
 
   useIpcEventBridge();
   useLanguageSync();
+
+  const toggleMenuBarPopover = () => {
+    if (isTauri()) {
+      void getIpc().appToggleTrayPopover();
+    } else {
+      setMenubarPreviewOpen((open) => !open);
+    }
+  };
+
+  const handlePreviewHandoff = (args: OpenMainWindowArgs) => {
+    setMenubarPreviewOpen(false);
+    if (args.text) {
+      actions.openLabWithAction({ kind: 'pasteText', text: args.text });
+      return;
+    }
+    if (args.historyRunId) {
+      actions.openHistoryRun(args.historyRunId);
+      return;
+    }
+    if (args.action === 'consumeClipboard') {
+      actions.openLabWithAction({ kind: 'consumeClipboard' });
+      return;
+    }
+    if (args.screen) {
+      actions.navigate(args.screen);
+    }
+  };
+
+  useEffect(() => {
+    const onToggleEvent = () => {
+      if (isTauri()) {
+        void getIpc().appToggleTrayPopover();
+      } else {
+        setMenubarPreviewOpen((open) => !open);
+      }
+    };
+    window.addEventListener('modelprobe:preview-menubar', onToggleEvent);
+    return () =>
+      window.removeEventListener('modelprobe:preview-menubar', onToggleEvent);
+  }, []);
 
   const actionsRef = useLatest(actions);
   const screenRef = useLatest(wb.screen);
@@ -304,9 +351,19 @@ function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       const wbActions = actionsRef.current;
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey) {
-        if (e.key.toLowerCase() === 'v' && !isEditableTarget(e.target)) {
+        const lowerShift = e.key.toLowerCase();
+        if (lowerShift === 'v' && !isEditableTarget(e.target)) {
           e.preventDefault();
           wbActions.openLabWithAction({ kind: 'consumeClipboard' });
+          return;
+        }
+        if (lowerShift === 'm') {
+          e.preventDefault();
+          if (isTauri()) {
+            void getIpc().appToggleTrayPopover();
+          } else {
+            setMenubarPreviewOpen((open) => !open);
+          }
           return;
         }
       }
@@ -343,15 +400,81 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [actionsRef, screenRef]);
 
-  useTauriEvent('ui:navigate', ({ screen, action }) => {
-    if (screen === 'lab' && action === 'consumeClipboard') {
+  useTauriEvent('ui:navigate', ({ screen, action, text, historyRunId }) => {
+    if (text) {
+      actions.openLabWithAction({ kind: 'pasteText', text });
+      return;
+    }
+    if (historyRunId) {
+      actions.openHistoryRun(historyRunId);
+      return;
+    }
+    if (action === 'consumeClipboard') {
       actions.openLabWithAction({ kind: 'consumeClipboard' });
+      return;
+    }
+    if (action === 'newSession') {
+      actions.navigate('lab');
+      actions.triggerLabReset();
+      return;
+    }
+    if (action === 'commandPalette') {
+      actions.setCommandPaletteOpen((open) => !open);
+      return;
+    }
+    if (action === 'toggleRail') {
+      actions.navigate('lab');
+      actions.setLabHistoryOpen((open) => !open);
+      return;
+    }
+    if (action === 'toggleTheme') {
+      toggleTheme();
+      return;
+    }
+    if (action === 'syncCatalog') {
+      void getIpc()
+        .testerModelsCatalogRefresh({ force: true })
+        .then((meta) => {
+          toast.success(t('menubar.catalogSynced', { count: meta.modelCount }));
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : String(err));
+        });
+      return;
+    }
+    if (action === 'checkUpdates') {
+      actions.openSettingsSection('about');
+      void checkForAppUpdates();
       return;
     }
     if (screen) {
       actions.navigate(screen);
     }
   });
+
+  // Silent background update check on desktop startup when enabled
+  const autoCheckedRef = useRef(false);
+  useEffect(() => {
+    if (autoCheckedRef.current) return;
+    if (!isTauri() || !uiPrefs.autoCheckUpdates) return;
+    autoCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void checkForAppUpdates().then((snap) => {
+        if (snap.phase === 'available' && snap.latestVersion) {
+          toast.info(
+            t('updater.toastAvailable', { version: snap.latestVersion }),
+            {
+              action: {
+                label: t('updater.toastViewAction'),
+                onClick: () => actionsRef.current.openSettingsSection('about'),
+              },
+            },
+          );
+        }
+      });
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [uiPrefs.autoCheckUpdates, actionsRef, t]);
 
   const isFloatingSidebar = uiPrefs.navLayout === 'floatingSidebar';
   const isCrispOpaque = uiPrefs.visualStyle === 'crispStudio';
@@ -377,6 +500,8 @@ function AppShell() {
           <TopBar
             theme={theme}
             onToggleTheme={toggleTheme}
+            onToggleMenuBarPopover={toggleMenuBarPopover}
+            menuBarPopoverOpen={menubarPreviewOpen}
             navLayout={uiPrefs.navLayout}
           />
 
@@ -423,6 +548,28 @@ function AppShell() {
         </div>
 
         {/* Global overlays */}
+        {menubarPreviewOpen && (
+          <div className="fixed inset-0 z-50">
+            <div
+              aria-hidden
+              onClick={() => setMenubarPreviewOpen(false)}
+              className="absolute inset-0 bg-black/15 backdrop-blur-[1px] dark:bg-black/30"
+            />
+            <div
+              role="dialog"
+              aria-label={t('menubar.badge')}
+              className="workbench-canvas glass-elevated animate-in fade-in zoom-in-95 slide-in-from-top-2 absolute right-3.5 top-[56px] flex h-[516px] w-[384px] max-w-[calc(100vw-1.75rem)] flex-col overflow-hidden rounded-[16px] border border-border/80 shadow-2xl duration-150"
+            >
+              {/* macOS Popover subtle top-right pointer caret */}
+              <Suspense fallback={<ScreenFallback />}>
+                <MenuBarPopoverPanel
+                  onHandoffToMain={handlePreviewHandoff}
+                  onDismiss={() => setMenubarPreviewOpen(false)}
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
         <CommandPalette />
         <ConfirmDialog
           open={wb.unsavedPrompt !== null}

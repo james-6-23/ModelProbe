@@ -66,7 +66,12 @@ import type { EndpointAuth } from '@/lib/ipc/types';
 import { cn, formatDateTime } from '@/lib/utils';
 import { CapabilityIcon } from '@/features/endpoint-lab/CapabilityIcon';
 import { HttpExchangeViewer } from '@/features/endpoint-lab/HttpExchangeViewer';
+import { ProviderTierBadge } from '@/features/endpoint-lab/ProviderTierBadge';
 import { VendorIcon } from '@/features/endpoint-lab/ProviderBrandIcon';
+import {
+  formatProviderTierReportLine,
+  inferProviderTierFromResults,
+} from '@/lib/tester/providerTier';
 import {
   capabilityLabelKey,
   errorCategoryLabelKey,
@@ -546,6 +551,11 @@ export function HistoryRunDetail({
   const [paramsExpanded, setParamsExpanded] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  useEffect(() => {
+    setCopiedKey(false);
+  }, [run.id]);
 
   const visible = useMemo(
     () => queryModelResults(results, filter, modelSearch, sortBy),
@@ -580,6 +590,15 @@ export function HistoryRunDetail({
     () =>
       passedResults.reduce((max, r) => Math.max(max, r.ttftMs ?? r.totalMs), 0),
     [passedResults],
+  );
+  const providerTier = useMemo(
+    () =>
+      inferProviderTierFromResults(results, {
+        baseUrl: run.baseUrl,
+        vendorHint: run.vendorHint,
+        keyMasked: run.keyMasked,
+      }),
+    [results, run.baseUrl, run.vendorHint, run.keyMasked],
   );
 
   const rowKey = (r: ProbeModelResult) => `${r.modelId}|${results.indexOf(r)}`;
@@ -629,6 +648,8 @@ export function HistoryRunDetail({
       .catch(() => toast.error(t('common.copyFailed')));
   };
 
+  const canCopyFullKey = run.hasKey || run.presetId !== null;
+
   const handleCopyFullKey = () => {
     const auth = resolveRunAuth();
     if (auth.kind === 'none') {
@@ -636,7 +657,11 @@ export function HistoryRunDetail({
       return;
     }
     void copyFullKeyViaBackend(auth, run.keyMasked)
-      .then(() => toast.success(t('keyCopy.copiedFullKey')))
+      .then(() => {
+        setCopiedKey(true);
+        window.setTimeout(() => setCopiedKey(false), 1400);
+        toast.success(t('keyCopy.copiedFullKey'));
+      })
       .catch(() => toast.error(t('common.copyFailed')));
   };
 
@@ -1112,16 +1137,50 @@ export function HistoryRunDetail({
               </span>
             )}
 
-            <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.045] px-2 py-[2px] font-mono text-muted-foreground">
-              <KeyRound className="h-3 w-3 opacity-65" aria-hidden />
-              {run.keyMasked ?? t('history.detail.noKey')}
-            </span>
+            {canCopyFullKey ? (
+              <span className="inline-flex items-center overflow-hidden rounded-md border border-border/60 bg-foreground/[0.045]">
+                <span className="inline-flex items-center gap-1 px-2 py-[2px] font-mono text-muted-foreground">
+                  <KeyRound className="h-3 w-3 opacity-65" aria-hidden />
+                  {run.keyMasked ?? t('history.detail.noKey')}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyFullKey}
+                  title={t('keyCopy.copyFullKey')}
+                  aria-label={t('keyCopy.copyFullKey')}
+                  className={cn(
+                    'inline-flex items-center gap-1 border-l border-border/60 px-2 py-[2px] font-sans text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    copiedKey
+                      ? 'bg-status-active/12 text-status-active'
+                      : 'text-foreground/80 hover:bg-primary/12 hover:text-primary',
+                  )}
+                >
+                  {copiedKey ? (
+                    <Check className="h-2.5 w-2.5 shrink-0" aria-hidden />
+                  ) : (
+                    <Copy className="h-2.5 w-2.5 shrink-0" aria-hidden />
+                  )}
+                  <span>
+                    {copiedKey ? t('common.copied') : t('keyCopy.copyKeyShort')}
+                  </span>
+                </button>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.045] px-2 py-[2px] font-mono text-muted-foreground">
+                <KeyRound className="h-3 w-3 opacity-65" aria-hidden />
+                {run.keyMasked ?? t('history.detail.noKey')}
+              </span>
+            )}
 
             {balance && (
               <span className="tabular inline-flex items-center gap-1 rounded-md bg-status-active/10 px-2 py-[2px] font-medium text-status-active">
                 <Coins className="h-3 w-3 shrink-0" aria-hidden />
                 {formatBalanceSummary(balance, t)}
               </span>
+            )}
+
+            {providerTier && (
+              <ProviderTierBadge info={providerTier} size="sm" />
             )}
 
             <span className="tabular inline-flex items-center gap-1 text-muted-foreground">
@@ -1166,9 +1225,35 @@ export function HistoryRunDetail({
               )}
             </MetaItem>
             <MetaItem label={t('history.detail.key')}>
-              <code className="font-mono text-[11.5px]">
-                {run.keyMasked ?? t('history.detail.noKey')}
-              </code>
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <code className="font-mono text-[11.5px]">
+                  {run.keyMasked ?? t('history.detail.noKey')}
+                </code>
+                {canCopyFullKey && (
+                  <button
+                    type="button"
+                    onClick={handleCopyFullKey}
+                    title={t('keyCopy.copyFullKey')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border border-border/65 bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium transition-colors',
+                      copiedKey
+                        ? 'border-status-active/35 text-status-active'
+                        : 'text-muted-foreground hover:border-primary/40 hover:text-primary',
+                    )}
+                  >
+                    {copiedKey ? (
+                      <Check className="h-2.5 w-2.5" aria-hidden />
+                    ) : (
+                      <Copy className="h-2.5 w-2.5" aria-hidden />
+                    )}
+                    <span>
+                      {copiedKey
+                        ? t('common.copied')
+                        : t('keyCopy.copyFullKey')}
+                    </span>
+                  </button>
+                )}
+              </span>
             </MetaItem>
             <MetaItem label={t('history.detail.startedAt')}>
               <span className="tabular">
@@ -1211,6 +1296,20 @@ export function HistoryRunDetail({
                   <span className="ml-1 text-muted-foreground">
                     ({balance.source})
                   </span>
+                </span>
+              </MetaItem>
+            )}
+            {providerTier && (
+              <MetaItem
+                label={t(
+                  providerTier.provider === 'anthropic'
+                    ? 'lab.providerTier.anthropicTitle'
+                    : 'lab.providerTier.openaiTitle',
+                )}
+                wide
+              >
+                <span className="tabular font-mono text-[11.5px]">
+                  {formatProviderTierReportLine(providerTier, language)}
                 </span>
               </MetaItem>
             )}

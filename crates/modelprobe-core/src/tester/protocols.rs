@@ -451,6 +451,7 @@ pub(crate) fn collect_sanitized_headers(
                 | "request-id"
                 | "openai-version"
                 | "openai-organization"
+                | "openai-project"
                 | "openai-processing-ms"
                 | "anthropic-organization-id"
         ) || key.starts_with("x-ratelimit-")

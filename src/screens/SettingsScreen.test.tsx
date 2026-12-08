@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +7,7 @@ import { __setIpcForTests, type IpcApi } from '@/lib/ipc';
 import { createMockIpc } from '@/lib/ipc/mock';
 import { setLanguage } from '@/lib/i18n';
 import { getUiPreferences, resetUiPreferences } from '@/lib/preferences';
+import { __setUpdaterDriverForTests, isNewerSemver } from '@/lib/updater';
 import { WorkbenchProvider } from '@/stores/workbenchStore';
 import { SettingsScreen } from './SettingsScreen';
 
@@ -38,6 +39,7 @@ describe('SettingsScreen', () => {
 
   afterEach(() => {
     __setIpcForTests(null);
+    __setUpdaterDriverForTests(null);
     resetUiPreferences();
   });
 
@@ -156,5 +158,71 @@ describe('SettingsScreen', () => {
     expect(getUiPreferences().colorTheme).toBe('midnight');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.dataset.colorTheme).toBe('midnight');
+  });
+
+  it('checks, downloads, installs, and relaunches in-app software updates end-to-end', async () => {
+    expect(isNewerSemver('0.2.0', '0.1.0')).toBe(true);
+    expect(isNewerSemver('0.1.0', '0.1.0')).toBe(false);
+    expect(isNewerSemver('0.2.0', '0.2.0-beta.1')).toBe(true);
+
+    const relaunchSpy = vi.fn().mockResolvedValue(undefined);
+    __setUpdaterDriverForTests({
+      getVersion: () => '0.1.0',
+      relaunch: relaunchSpy,
+      check: async () => ({
+        version: '0.2.0',
+        body: '- Signed hot-update support\n- Faster probe concurrency',
+        downloadAndInstall: async (onEvent) => {
+          onEvent?.({ event: 'Started', data: { contentLength: 10_485_760 } });
+          onEvent?.({ event: 'Progress', data: { chunkLength: 5_242_880 } });
+          onEvent?.({ event: 'Finished' });
+        },
+        close: async () => {},
+      }),
+    });
+
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(
+      await screen.findByRole('tab', { name: /About & Updates/i }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /Check for Updates/i }),
+    );
+
+    expect(
+      await screen.findByText(/Update v0\.2\.0 is available/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Signed hot-update support/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: /Download & Install v0\.2\.0/i }),
+    );
+    expect(
+      await screen.findByText(/v0\.2\.0 is installed — restart to finish/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Restart & Apply/i }));
+    expect(relaunchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggles Show in Menu Bar setting and persists via settingsUpdate IPC', async () => {
+    const updateSpy = vi.spyOn(ipc, 'settingsUpdate');
+    const user = userEvent.setup();
+    renderSettings();
+
+    const menuBarSwitch = await screen.findByRole('switch', {
+      name: /Show in Menu Bar/i,
+    });
+    await waitFor(() => {
+      expect(menuBarSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+
+    await user.click(menuBarSwitch);
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({ showInMenuBar: false });
+      expect(menuBarSwitch).toHaveAttribute('aria-checked', 'false');
+    });
   });
 });

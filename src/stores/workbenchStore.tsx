@@ -11,6 +11,7 @@ import type { ProbeRunSummary } from '@/lib/ipc/types';
 import { getUiPreferences } from '@/lib/preferences';
 
 export type ScreenId = 'lab' | 'history' | 'settings';
+export type SettingsSectionId = 'desktop' | 'lab' | 'data' | 'about';
 
 export type PendingLabAction =
   | { kind: 'consumeClipboard' }
@@ -54,6 +55,9 @@ export interface WorkbenchState {
   // Verification history: the run to select when the screen opens.
   historyFocusRunId: string | null;
 
+  // Settings deep-link target section (e.g. 'about' for Check for Updates).
+  settingsFocusSection: SettingsSectionId | null;
+
   // Settings unsaved-changes guard
   unsavedPrompt: UnsavedNavPrompt | null;
 }
@@ -72,6 +76,8 @@ export interface WorkbenchActions {
   setLabStatus: Dispatch<LabSessionStatus>;
   openHistoryRun: (runId: string | null) => void;
   setHistoryFocusRunId: (runId: string | null) => void;
+  openSettingsSection: (section: SettingsSectionId) => void;
+  setSettingsFocusSection: (section: SettingsSectionId | null) => void;
 
   registerDirtyGuard: (isDirtyFn: () => boolean) => () => void;
   dismissUnsavedPrompt: () => void;
@@ -92,6 +98,7 @@ const INITIAL_STATE: WorkbenchState = {
     host: null,
   },
   historyFocusRunId: null,
+  settingsFocusSection: null,
   unsavedPrompt: null,
 };
 
@@ -180,6 +187,13 @@ export function createWorkbenchStore(
     },
     setHistoryFocusRunId: (historyFocusRunId) =>
       setState({ historyFocusRunId }),
+    openSettingsSection: (section) => {
+      navigateWithGuard('settings', () => {
+        setState({ settingsFocusSection: section });
+      });
+    },
+    setSettingsFocusSection: (settingsFocusSection) =>
+      setState({ settingsFocusSection }),
     registerDirtyGuard: (isDirtyFn) => {
       dirtyGuard = isDirtyFn;
       return () => {

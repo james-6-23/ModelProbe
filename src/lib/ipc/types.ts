@@ -15,6 +15,7 @@ export type Language = 'zh-CN' | 'en';
 /** Mirrors `src-tauri/src/settings.rs::Settings`. */
 export interface Settings {
   language: Language;
+  showInMenuBar?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -23,11 +24,27 @@ export interface Settings {
 
 export type AppScreenId = 'lab' | 'history' | 'settings';
 
-export type UiNavigateAction = 'consumeClipboard';
+export type UiNavigateAction =
+  | 'consumeClipboard'
+  | 'checkUpdates'
+  | 'newSession'
+  | 'commandPalette'
+  | 'toggleRail'
+  | 'toggleTheme'
+  | 'syncCatalog';
 
 export interface UiNavigatePayload {
   screen?: AppScreenId;
   action?: UiNavigateAction | null;
+  text?: string | null;
+  historyRunId?: string | null;
+}
+
+export interface OpenMainWindowArgs {
+  screen?: AppScreenId | null;
+  action?: UiNavigateAction | null;
+  text?: string | null;
+  historyRunId?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -224,6 +241,8 @@ export type ProbeHistoryOutcome =
 export interface ProbeHistoryQuery {
   /** Host, base URL, vendor, masked key or any tested model ID. */
   search?: string | null;
+  /** Exact tested model ID filter. */
+  model?: string | null;
   outcome?: ProbeHistoryOutcome;
   protocol?: ProtocolKind | null;
   /** RFC 3339; only runs recorded at or after this instant. */
@@ -246,6 +265,8 @@ export interface ProbeHistoryPage {
   /** Runs matching the filter (all pages). */
   total: number;
   stats: ProbeHistoryStats;
+  /** Distinct model IDs recorded across history (ordered by frequency desc). */
+  availableModels?: string[];
 }
 
 export interface ChatMessage {
@@ -473,6 +494,7 @@ export type TesterModelsCatalogRefreshArgs = {
 export interface IpcEventMap {
   'settings:updated': Settings;
   'ui:navigate': UiNavigatePayload;
+  'tray:shown': Record<string, never>;
   'tester:probe-progress': TesterProbeProgress;
 }
 
@@ -488,6 +510,9 @@ export type UnlistenFn = () => void;
 export interface IpcApi {
   settingsGet(): Promise<Settings>;
   settingsUpdate(patch: Partial<Settings>): Promise<Settings>;
+  appOpenMainWindow(input?: OpenMainWindowArgs): Promise<{ ok: true }>;
+  appHideTrayPopover(): Promise<{ ok: true }>;
+  appToggleTrayPopover(): Promise<{ ok: true }>;
 
   /** Endpoint Lab (CONTRACT.md §3.4.2). */
   testerParseInput(input: TesterParseInputArgs): Promise<ParsedEndpointInput>;

@@ -23,6 +23,7 @@ export type AccentColorPref =
 export type GlassIntensityPref = 'airy' | 'balanced' | 'deep';
 export type NavLayoutPref = 'topCapsules' | 'floatingSidebar';
 export type UiDensityPref = 'comfortable' | 'compact';
+export type ModelGroupModePref = 'subPrefix' | 'majorPrefix' | 'flat';
 
 export const COLOR_THEME_MODE: Record<ColorThemePref, 'dark' | 'light'> = {
   raycastDark: 'dark',
@@ -89,6 +90,8 @@ export interface UiPreferences {
   desktopVibrancy: boolean;
   navLayout: NavLayoutPref;
   uiDensity: UiDensityPref;
+  autoCheckUpdates: boolean;
+  modelGroupMode: ModelGroupModePref;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -110,6 +113,8 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   desktopVibrancy: true,
   navLayout: 'topCapsules',
   uiDensity: 'comfortable',
+  autoCheckUpdates: true,
+  modelGroupMode: 'subPrefix',
 };
 
 const STORAGE_KEY = 'modelprobe:ui-preferences:v1';
@@ -163,6 +168,11 @@ const VALID_NAV_LAYOUTS = new Set<NavLayoutPref>([
   'floatingSidebar',
 ]);
 const VALID_DENSITIES = new Set<UiDensityPref>(['comfortable', 'compact']);
+const VALID_MODEL_GROUP_MODES = new Set<ModelGroupModePref>([
+  'subPrefix',
+  'majorPrefix',
+  'flat',
+]);
 
 function normalizePreferences(raw: unknown): UiPreferences {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_UI_PREFERENCES };
@@ -242,6 +252,15 @@ function normalizePreferences(raw: unknown): UiPreferences {
     uiDensity: VALID_DENSITIES.has(obj.uiDensity as UiDensityPref)
       ? (obj.uiDensity as UiDensityPref)
       : DEFAULT_UI_PREFERENCES.uiDensity,
+    autoCheckUpdates:
+      typeof obj.autoCheckUpdates === 'boolean'
+        ? obj.autoCheckUpdates
+        : DEFAULT_UI_PREFERENCES.autoCheckUpdates,
+    modelGroupMode: VALID_MODEL_GROUP_MODES.has(
+      obj.modelGroupMode as ModelGroupModePref,
+    )
+      ? (obj.modelGroupMode as ModelGroupModePref)
+      : DEFAULT_UI_PREFERENCES.modelGroupMode,
   };
 }
 

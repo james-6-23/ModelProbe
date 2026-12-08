@@ -19,11 +19,13 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 modelprobe-core = { workspace = true }
 
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 log = "0.4"
 tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 
 tokio = { workspace = true }

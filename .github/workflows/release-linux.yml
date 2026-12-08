@@ -1,0 +1,161 @@
+name: Release · Linux
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      arch:
+        description: x64 or arm64
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & verify Linux (${{ inputs.arch }})
+    # Native runners per architecture (zero cross-compilation, following DEEIX-AI/Winc)
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      ARCH: ${{ inputs.arch }}
+      VERSION: ${{ inputs.version }}
+      PLATFORM: linux-${{ inputs.arch }}
+      TARGET: ${{ inputs.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }}
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+      NO_STRIP: 'true'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+
+      - name: Validate architecture
+        run: '[[ "$ARCH" == arm64 || "$ARCH" == x64 ]]'
+
+      - name: Download verified frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Install Ubuntu 24.04 WebKitGTK & native packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libxdo-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            librsvg2-common \
+            libgdk-pixbuf-2.0-dev \
+            patchelf \
+            rpm \
+            xdg-utils \
+            desktop-file-utils \
+            squashfs-tools
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-linux-${{ inputs.arch }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Generate release Tauri config
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/release/tauri-config.mjs \
+            --version "$VERSION" \
+            --output "$RUNNER_TEMP/tauri.release.conf.json"
+
+      - name: Build Linux deb, rpm, AppImage & headless CLI
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          pnpm tauri build \
+            --target "$TARGET" \
+            --bundles deb,rpm,appimage \
+            --config "$RUNNER_TEMP/tauri.release.conf.json" \
+            -- --locked
+          cargo build --release --locked --target "$TARGET" -p modelprobe-cli
+
+      - name: Verify ELF binaries, Debian package & AppImage
+        run: |
+          set -euo pipefail
+          expected_elf="${ARCH}"
+          if [[ "$ARCH" == "x64" ]]; then
+            expected_elf="x86-64"
+          else
+            expected_elf="ARM aarch64"
+          fi
+
+          for bin in "target/$TARGET/release/modelprobe-app" "target/$TARGET/release/modelprobe"; do
+            info="$(file -b "$bin")"
+            echo "$bin -> $info"
+            grep -q "$expected_elf" <<< "$info"
+          done
+
+          # Native CLI smoke test
+          "target/$TARGET/release/modelprobe" --help > /dev/null
+
+          # Verify .deb contents
+          shopt -s nullglob
+          debs=(target/"$TARGET"/release/bundle/deb/*.deb)
+          ((${#debs[@]} == 1)) || { echo "::error::Expected 1 .deb, found ${#debs[@]}"; exit 1; }
+          dpkg-deb --info "${debs[0]}"
+          dpkg-deb --contents "${debs[0]}" | grep -q '/usr/bin/modelprobe-app'
+
+          # Verify .AppImage extraction
+          images=(target/"$TARGET"/release/bundle/appimage/*.AppImage)
+          ((${#images[@]} == 1)) || { echo "::error::Expected 1 .AppImage, found ${#images[@]}"; exit 1; }
+          chmod +x "${images[0]}"
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          (cd "$workdir" && "$GITHUB_WORKSPACE/${images[0]}" --appimage-extract > /dev/null 2>&1)
+          test -x "$workdir/squashfs-root/usr/bin/modelprobe-app"
+
+      - name: Stage standardized release assets
+        run: |
+          node scripts/release/collect-assets.mjs \
+            --platform "$PLATFORM" \
+            --version "$VERSION" \
+            --bundle "target/$TARGET/release/bundle" \
+            --cli "target/$TARGET/release/modelprobe" \
+            --out "$RUNNER_TEMP/release-assets"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-linux-${{ inputs.arch }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true

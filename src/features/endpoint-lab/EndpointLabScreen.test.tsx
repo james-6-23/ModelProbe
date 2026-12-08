@@ -16,6 +16,7 @@ import {
 } from '@/lib/ipc';
 import { createMockIpc } from '@/lib/ipc/mock';
 import { setLanguage } from '@/lib/i18n';
+import { resetUiPreferences } from '@/lib/preferences';
 import { EndpointLabScreen } from '@/screens/EndpointLabScreen';
 import { WorkbenchProvider, useWorkbench } from '@/stores/workbenchStore';
 
@@ -55,6 +56,7 @@ describe('EndpointLabScreen', () => {
   let ipc: IpcApi;
 
   beforeEach(async () => {
+    resetUiPreferences();
     setLanguage('en');
     ipc = createMockIpc({
       latency: 0,
@@ -87,8 +89,10 @@ describe('EndpointLabScreen', () => {
     // Default zero token spend: auto-test top 3 is OFF
     expect(probeSpy).not.toHaveBeenCalled();
 
-    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
-    expect(screen.getByText('gpt-5.6-sol')).toBeInTheDocument();
+    // Groups start collapsed by default; prefix headers are shown
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    expect(screen.getByText('gpt-5-*')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
     expect(screen.getByText('$42.80 / $50.00')).toBeInTheDocument();
   });
 
@@ -107,11 +111,23 @@ describe('EndpointLabScreen', () => {
     );
     await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
 
-    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
 
-    // Run Test Selected (top 3 selected by default)
+    // No models are pre-selected initially after detection, and groups start collapsed
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(0\)/i }),
+    ).toBeDisabled();
+
+    // Select gpt-6-* and gpt-5-* prefix groups and run Test Selected
     await user.click(
-      screen.getByRole('button', { name: /Test Selected \(3\)/i }),
+      screen.getByRole('checkbox', { name: /Select group gpt-6-\*/i }),
+    );
+    await user.click(
+      screen.getByRole('checkbox', { name: /Select group gpt-5-\*/i }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: /Test Selected \(2\)/i }),
     );
 
     // Verify spoofed model mismatch badge appears for gpt-6-astra -> codex-gpt-5
@@ -197,11 +213,12 @@ describe('EndpointLabScreen', () => {
       }),
     );
 
-    expect(await screen.findByText('codex-auto-review')).toBeInTheDocument();
+    expect(await screen.findByText('codex-*')).toBeInTheDocument();
 
-    // Filter to codex-auto-review and test it under OpenAI Chat
+    // Filter to codex-auto-review (auto-expands matching prefix group) and test it under OpenAI Chat
     const searchInput = screen.getByPlaceholderText(/Filter models/i);
     await user.type(searchInput, 'codex-auto-review');
+    expect(await screen.findByText('codex-auto-review')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Test$/i }));
 
@@ -235,6 +252,8 @@ describe('EndpointLabScreen', () => {
       }),
     );
 
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     const chatButtons = screen.getAllByRole('button', {
@@ -262,6 +281,8 @@ describe('EndpointLabScreen', () => {
         name: /Clipboard endpoint detected · jojocode\.com/i,
       }),
     );
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     const chatButtons = screen.getAllByRole('button', {
@@ -582,7 +603,7 @@ describe('EndpointLabScreen', () => {
           name: /Clipboard endpoint detected · jojocode\.com/i,
         }),
       );
-      expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+      expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
     }
 
     it('generates a runId up front and ignores progress events from any other run', async () => {
@@ -592,8 +613,9 @@ describe('EndpointLabScreen', () => {
       renderLab();
       await detectFromClipboard(user);
 
+      await user.click(screen.getByRole('button', { name: /^Top 5$/i }));
       await user.click(
-        screen.getByRole('button', { name: /Test Selected \(3\)/i }),
+        screen.getByRole('button', { name: /Test Selected \(5\)/i }),
       );
       await waitFor(() => expect(ctl.probeCalls).toHaveLength(1));
       const runId = ctl.probeCalls[0]!.input.runId;
@@ -647,8 +669,9 @@ describe('EndpointLabScreen', () => {
       renderLab();
       await detectFromClipboard(user);
 
+      await user.click(screen.getByRole('button', { name: /^Top 5$/i }));
       await user.click(
-        screen.getByRole('button', { name: /Test Selected \(3\)/i }),
+        screen.getByRole('button', { name: /Test Selected \(5\)/i }),
       );
       await waitFor(() => expect(ctl.probeCalls).toHaveLength(1));
       const runId = ctl.probeCalls[0]!.input.runId!;
@@ -748,7 +771,7 @@ describe('EndpointLabScreen', () => {
           screen.getByRole('button', { name: /^Detect$/i }),
         ).not.toBeDisabled(),
       );
-      expect(screen.getByText('gpt-6-astra')).toBeInTheDocument();
+      expect(screen.getByText('gpt-6-*')).toBeInTheDocument();
     });
   });
 
@@ -968,7 +991,7 @@ describe('EndpointLabScreen', () => {
       name: /Load preset/i,
     });
     await user.click(loadPresetBtn);
-    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
 
     // 1) Open Copy Config menu -> click Claude Code (.env)
     await user.click(screen.getByRole('button', { name: /Copy Config/i }));
@@ -1068,6 +1091,169 @@ describe('EndpointLabScreen', () => {
     await user.click(pruneBtn);
     await waitFor(() =>
       expect(screen.queryByText(/401 Invalid/i)).not.toBeInTheDocument(),
+    );
+  });
+
+  it('groups models by collapsed-by-default prefix headers and supports full Select All / Deselect All including skipped models', async () => {
+    const user = userEvent.setup();
+    renderLab();
+
+    const bannerBtn = await screen.findByRole('button', {
+      name: /Clipboard endpoint detected · jojocode\.com/i,
+    });
+    await user.click(bannerBtn);
+
+    // Starts collapsed by default with 0 models pre-selected
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    expect(screen.getByText('gpt-5-*')).toBeInTheDocument();
+    expect(screen.getByText('claude-4-*')).toBeInTheDocument();
+    expect(screen.getByText('gpt-image-*')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(0\)/i }),
+    ).toBeDisabled();
+
+    // Expand All reveals child model rows; Collapse All hides them again
+    await user.click(screen.getByRole('button', { name: /Expand All/i }));
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Collapse All/i }));
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+
+    // "Select Chat" picks the 5 chat models (skipping gpt-image-1) -> master checkbox is indeterminate ("mixed")
+    await user.click(screen.getByRole('button', { name: /^Select Chat$/i }));
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(5\)/i }),
+    ).toBeEnabled();
+    const masterCheckbox = screen.getByRole('checkbox', {
+      name: /^Select All$/i,
+    });
+    expect(masterCheckbox).toHaveAttribute('aria-checked', 'mixed');
+
+    // Clicking "Select All" selects ALL 6 models (including skipped gpt-image-1) -> master checkbox is "true"
+    await user.click(screen.getByRole('button', { name: /^Select All$/i }));
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(6\)/i }),
+    ).toBeEnabled();
+    const checkedMaster = screen.getByRole('checkbox', {
+      name: /^Deselect All$/i,
+    });
+    expect(checkedMaster).toHaveAttribute('aria-checked', 'true');
+
+    // Clicking "Deselect All" clears all 6 models cleanly back to 0
+    await user.click(screen.getByRole('button', { name: /^Deselect All$/i }));
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(0\)/i }),
+    ).toBeDisabled();
+
+    // Switch to Family (gpt-*) grouping mode -> progressive 3-step selection on mixed group (2 chat + 1 skipped)
+    await user.click(
+      screen.getByRole('button', { name: /Family \(gpt-\*\)/i }),
+    );
+    const gptGroupCheckbox = await screen.findByRole('checkbox', {
+      name: /Select group gpt-\*/i,
+    });
+    // 1st click -> 2 chat models (mixed)
+    await user.click(gptGroupCheckbox);
+    expect(gptGroupCheckbox).toHaveAttribute('aria-checked', 'mixed');
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(2\)/i }),
+    ).toBeEnabled();
+    // 2nd click -> all 3 GPT models including gpt-image-1 (checked)
+    await user.click(gptGroupCheckbox);
+    expect(gptGroupCheckbox).toHaveAttribute('aria-checked', 'true');
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(3\)/i }),
+    ).toBeEnabled();
+    // 3rd click -> deselects all 3 back to 0
+    await user.click(gptGroupCheckbox);
+    expect(gptGroupCheckbox).toHaveAttribute('aria-checked', 'false');
+    expect(
+      screen.getByRole('button', { name: /Test Selected \(0\)/i }),
+    ).toBeDisabled();
+  });
+
+  it('infers and labels OpenAI Tier from response headers for sk-proj- keys via Check Tier and includes it in reports', async () => {
+    const user = userEvent.setup();
+    const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
+    const copyReportSpy = vi.spyOn(ipc, 'testerCopyReport');
+
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(
+      textarea,
+      'sk-proj-fakeTESTkey0000000000000000000000000000000000000000',
+    );
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+
+    const checkTierBtn = await screen.findByRole('button', {
+      name: /Check Tier/i,
+    });
+    await user.click(checkTierBtn);
+
+    await waitFor(() =>
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          models: ['gpt-6-astra'],
+          profile: 'ping',
+          saveHistory: false,
+        }),
+      ),
+    );
+
+    const tierBadge = await screen.findByTestId('provider-tier-badge');
+    expect(tierBadge).toHaveTextContent('Launch · T3–4');
+
+    await user.click(screen.getByRole('button', { name: /Copy Report/i }));
+    await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(1));
+    expect(copyReportSpy.mock.calls[0]![0].reportMasked).toContain(
+      'OpenAI Tier: Launch (Tier 3–4) (10,000 RPM / 4,000,000 TPM · gpt-6-astra)',
+    );
+  });
+
+  it('infers and labels Anthropic Tier from anthropic-ratelimit-* headers for sk-ant- keys', async () => {
+    const user = userEvent.setup();
+    const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
+    const copyReportSpy = vi.spyOn(ipc, 'testerCopyReport');
+
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(
+      textarea,
+      'sk-ant-api03-fakeTESTkey000000000000000000000000000000000000',
+    );
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    const checkTierBtn = await screen.findByRole('button', {
+      name: /Check Tier/i,
+    });
+    await user.click(checkTierBtn);
+
+    await waitFor(() =>
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          protocol: 'anthropicMessages',
+          models: ['claude-sonnet-4-5'],
+          profile: 'ping',
+          saveHistory: false,
+        }),
+      ),
+    );
+
+    const tierBadge = await screen.findByTestId('provider-tier-badge');
+    expect(tierBadge).toHaveTextContent('Custom');
+
+    await user.click(screen.getByRole('button', { name: /Copy Report/i }));
+    await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(1));
+    expect(copyReportSpy.mock.calls[0]![0].reportMasked).toContain(
+      'Anthropic Tier: Custom (Enterprise) (13,000 RPM / 10,000,000 ITPM / 2,000,000 OTPM · claude-sonnet-4-5)',
     );
   });
 });

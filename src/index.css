@@ -163,49 +163,54 @@
     /* Default Dark Theme Gradient Tokens (Sky — Raycast Ocean-Slate Silk) */
     --theme-frame-bg:
       radial-gradient(
-        78% 70% at 4% 8%,
-        rgba(46, 134, 245, 0.24),
-        transparent 65%
+        78% 70% at 8% 6%,
+        rgba(56, 152, 255, 0.34),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 96% 94%,
-        rgba(37, 99, 235, 0.17),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(37, 99, 235, 0.26),
+        transparent 66%
       ),
-      linear-gradient(135deg, #0f1e30 0%, #141c27 48%, #0f1722 100%);
+      linear-gradient(135deg, #0e223a 0%, #131d2c 48%, #0c1524 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(20, 36, 56, 0.74) 0%,
-      rgba(20, 28, 39, 0.72) 55%,
-      rgba(18, 29, 44, 0.74) 100%
+      rgba(19, 39, 64, 0.72) 0%,
+      rgba(19, 29, 43, 0.7) 52%,
+      rgba(16, 30, 48, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(56, 152, 255, 0.25),
+        rgba(56, 152, 255, 0.3),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(23, 44, 70, 0.66) 0%,
-        rgba(17, 28, 44, 0.62) 100%
+        rgba(22, 46, 74, 0.68) 0%,
+        rgba(15, 27, 44, 0.64) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(56, 148, 255, 0.11),
+        68% 62% at 14% 0%,
+        rgba(56, 152, 255, 0.22),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(37, 99, 235, 0.19),
         transparent 64%
       ),
       radial-gradient(
-        65% 60% at 8% 96%,
-        rgba(37, 99, 235, 0.09),
-        transparent 66%
+        48% 42% at 88% 10%,
+        rgba(14, 165, 233, 0.11),
+        transparent 60%
       ),
       linear-gradient(
         145deg,
-        rgba(19, 28, 40, 0.86) 0%,
-        rgba(21, 26, 34, 0.9) 54%,
-        rgba(17, 24, 34, 0.9) 100%
+        rgba(16, 33, 54, 0.74) 0%,
+        rgba(18, 25, 37, 0.8) 52%,
+        rgba(13, 21, 35, 0.82) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -256,49 +261,54 @@
   html.dark[data-color-theme='sunset'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 68% at 4% 8%,
-        rgba(249, 115, 82, 0.24),
-        transparent 64%
+        78% 68% at 8% 6%,
+        rgba(249, 115, 82, 0.34),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 96% 92%,
-        rgba(192, 68, 140, 0.19),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(192, 68, 140, 0.28),
+        transparent 66%
       ),
-      linear-gradient(135deg, #26151f 0%, #1b1621 50%, #14151e 100%);
+      linear-gradient(135deg, #2d1624 0%, #1c1623 50%, #141520 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(46, 25, 36, 0.74) 0%,
-      rgba(29, 23, 34, 0.72) 55%,
-      rgba(36, 22, 35, 0.74) 100%
+      rgba(50, 26, 39, 0.74) 0%,
+      rgba(29, 23, 35, 0.7) 55%,
+      rgba(38, 22, 37, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(251, 133, 88, 0.24),
+        rgba(251, 133, 88, 0.3),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(52, 27, 39, 0.66) 0%,
-        rgba(27, 21, 32, 0.62) 100%
+        rgba(56, 28, 42, 0.68) 0%,
+        rgba(27, 21, 33, 0.64) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        70% 62% at 94% 6%,
-        rgba(249, 122, 92, 0.12),
+        68% 62% at 14% 0%,
+        rgba(249, 122, 92, 0.24),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(192, 68, 140, 0.21),
         transparent 64%
       ),
       radial-gradient(
-        65% 60% at 8% 96%,
-        rgba(192, 68, 140, 0.1),
-        transparent 66%
+        48% 42% at 88% 10%,
+        rgba(251, 146, 60, 0.11),
+        transparent 60%
       ),
       linear-gradient(
         145deg,
-        rgba(32, 21, 29, 0.86) 0%,
-        rgba(25, 22, 30, 0.9) 55%,
-        rgba(21, 20, 28, 0.91) 100%
+        rgba(38, 21, 33, 0.74) 0%,
+        rgba(25, 21, 32, 0.8) 54%,
+        rgba(20, 19, 29, 0.82) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -311,49 +321,54 @@
   html.dark[data-color-theme='midnight'] {
     --theme-frame-bg:
       radial-gradient(
-        80% 70% at 6% 8%,
-        rgba(139, 92, 246, 0.25),
-        transparent 65%
+        80% 70% at 8% 6%,
+        rgba(139, 92, 246, 0.36),
+        transparent 62%
       ),
       radial-gradient(
-        74% 68% at 94% 92%,
-        rgba(79, 70, 229, 0.2),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(79, 70, 229, 0.28),
+        transparent 66%
       ),
-      linear-gradient(135deg, #1a1432 0%, #151626 50%, #10121e 100%);
+      linear-gradient(135deg, #1f163c 0%, #15172a 50%, #0f1221 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(34, 26, 62, 0.74) 0%,
-      rgba(23, 23, 40, 0.72) 55%,
-      rgba(28, 24, 52, 0.74) 100%
+      rgba(38, 27, 70, 0.74) 0%,
+      rgba(23, 23, 42, 0.7) 55%,
+      rgba(30, 25, 56, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(147, 102, 255, 0.26),
+        rgba(147, 102, 255, 0.31),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(37, 28, 68, 0.66) 0%,
-        rgba(21, 20, 40, 0.62) 100%
+        rgba(41, 30, 74, 0.68) 0%,
+        rgba(21, 20, 42, 0.64) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(139, 92, 246, 0.13),
+        68% 62% at 14% 0%,
+        rgba(139, 92, 246, 0.25),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(79, 70, 229, 0.22),
         transparent 64%
       ),
       radial-gradient(
-        65% 60% at 8% 96%,
-        rgba(79, 70, 229, 0.1),
-        transparent 66%
+        48% 42% at 88% 10%,
+        rgba(167, 139, 250, 0.11),
+        transparent 60%
       ),
       linear-gradient(
         145deg,
-        rgba(24, 21, 42, 0.86) 0%,
-        rgba(21, 22, 36, 0.9) 55%,
-        rgba(17, 19, 31, 0.91) 100%
+        rgba(28, 22, 52, 0.74) 0%,
+        rgba(21, 22, 38, 0.8) 54%,
+        rgba(16, 18, 33, 0.82) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -366,49 +381,54 @@
   html.dark[data-color-theme='aurora'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 68% at 5% 8%,
-        rgba(20, 184, 166, 0.23),
-        transparent 64%
+        78% 68% at 8% 6%,
+        rgba(20, 184, 166, 0.34),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 95% 92%,
-        rgba(56, 189, 248, 0.17),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(56, 189, 248, 0.25),
+        transparent 66%
       ),
-      linear-gradient(135deg, #0d2425 0%, #121c24 50%, #101620 100%);
+      linear-gradient(135deg, #0d2a2b 0%, #121e27 50%, #0e1622 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(17, 43, 45, 0.74) 0%,
-      rgba(19, 29, 37, 0.72) 55%,
-      rgba(17, 34, 44, 0.74) 100%
+      rgba(17, 48, 50, 0.74) 0%,
+      rgba(19, 30, 39, 0.7) 55%,
+      rgba(16, 36, 48, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(45, 212, 191, 0.24),
+        rgba(45, 212, 191, 0.3),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(18, 48, 49, 0.66) 0%,
-        rgba(17, 28, 37, 0.62) 100%
+        rgba(18, 52, 54, 0.68) 0%,
+        rgba(17, 29, 39, 0.64) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(45, 212, 191, 0.11),
+        68% 62% at 14% 0%,
+        rgba(45, 212, 191, 0.22),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(56, 189, 248, 0.19),
         transparent 64%
       ),
       radial-gradient(
-        65% 60% at 8% 96%,
-        rgba(56, 189, 248, 0.09),
-        transparent 66%
+        48% 42% at 88% 10%,
+        rgba(16, 185, 129, 0.11),
+        transparent 60%
       ),
       linear-gradient(
         145deg,
-        rgba(17, 31, 34, 0.86) 0%,
-        rgba(19, 26, 33, 0.9) 55%,
-        rgba(16, 23, 31, 0.91) 100%
+        rgba(15, 36, 40, 0.74) 0%,
+        rgba(18, 27, 36, 0.8) 54%,
+        rgba(14, 22, 32, 0.82) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -421,44 +441,54 @@
   html.dark[data-color-theme='crimson'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 68% at 5% 8%,
-        rgba(244, 63, 94, 0.23),
-        transparent 64%
+        78% 68% at 8% 6%,
+        rgba(244, 63, 94, 0.34),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 95% 92%,
-        rgba(190, 24, 93, 0.16),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(190, 24, 93, 0.25),
+        transparent 66%
       ),
-      linear-gradient(135deg, #26121a 0%, #1b141b 52%, #13131a 100%);
+      linear-gradient(135deg, #2d131e 0%, #1c141d 52%, #13131b 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(46, 20, 31, 0.74) 0%,
-      rgba(28, 21, 29, 0.72) 55%,
-      rgba(35, 19, 29, 0.74) 100%
+      rgba(50, 21, 33, 0.74) 0%,
+      rgba(28, 21, 30, 0.7) 55%,
+      rgba(37, 19, 31, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(251, 75, 108, 0.24),
+        rgba(251, 75, 108, 0.3),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(50, 21, 33, 0.66) 0%,
-        rgba(26, 19, 27, 0.62) 100%
+        rgba(54, 22, 36, 0.68) 0%,
+        rgba(26, 19, 28, 0.64) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(244, 63, 94, 0.11),
+        68% 62% at 14% 0%,
+        rgba(244, 63, 94, 0.23),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(190, 24, 93, 0.19),
         transparent 64%
+      ),
+      radial-gradient(
+        48% 42% at 88% 10%,
+        rgba(251, 113, 133, 0.1),
+        transparent 60%
       ),
       linear-gradient(
         145deg,
-        rgba(31, 19, 26, 0.86) 0%,
-        rgba(24, 20, 27, 0.9) 55%,
-        rgba(20, 19, 25, 0.91) 100%
+        rgba(37, 19, 29, 0.74) 0%,
+        rgba(25, 20, 29, 0.8) 54%,
+        rgba(19, 18, 26, 0.82) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -471,42 +501,47 @@
   html:not(.dark)[data-color-theme='skyLight'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 70% at 4% 6%,
-        rgba(56, 152, 255, 0.2),
-        transparent 64%
+        78% 70% at 6% 6%,
+        rgba(56, 152, 255, 0.28),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 96% 94%,
-        rgba(99, 102, 241, 0.14),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(99, 102, 241, 0.2),
+        transparent 66%
       ),
-      linear-gradient(135deg, #e5f0ff 0%, #eff5fd 50%, #f6f9fe 100%);
+      linear-gradient(135deg, #dfeeff 0%, #edf4fe 50%, #f5f9ff 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(227, 239, 255, 0.76) 0%,
-      rgba(240, 246, 254, 0.74) 100%
+      rgba(224, 238, 255, 0.76) 0%,
+      rgba(239, 246, 254, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(59, 130, 246, 0.16),
+        rgba(59, 130, 246, 0.22),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(216, 233, 255, 0.72) 0%,
-        rgba(233, 242, 254, 0.66) 100%
+        rgba(214, 232, 255, 0.74) 0%,
+        rgba(233, 242, 254, 0.68) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(56, 152, 255, 0.1),
+        68% 62% at 14% 0%,
+        rgba(56, 152, 255, 0.2),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(99, 102, 241, 0.14),
         transparent 64%
       ),
       linear-gradient(
         145deg,
-        rgba(237, 245, 255, 0.86) 0%,
-        rgba(246, 250, 255, 0.91) 100%
+        rgba(233, 243, 255, 0.78) 0%,
+        rgba(245, 249, 255, 0.85) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -519,42 +554,47 @@
   html:not(.dark)[data-color-theme='dawn'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 70% at 4% 6%,
-        rgba(251, 146, 110, 0.22),
-        transparent 64%
+        78% 70% at 6% 6%,
+        rgba(251, 146, 110, 0.3),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 96% 94%,
-        rgba(244, 114, 182, 0.15),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(244, 114, 182, 0.22),
+        transparent 66%
       ),
-      linear-gradient(135deg, #fdebe4 0%, #fbf2ee 50%, #fcf8f6 100%);
+      linear-gradient(135deg, #fde8df 0%, #fbf1ec 50%, #fcf8f5 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(253, 235, 228, 0.76) 0%,
+      rgba(253, 233, 225, 0.76) 0%,
       rgba(252, 244, 241, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(251, 133, 102, 0.16),
+        rgba(251, 133, 102, 0.22),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(253, 229, 220, 0.72) 0%,
-        rgba(251, 240, 236, 0.66) 100%
+        rgba(253, 227, 217, 0.74) 0%,
+        rgba(251, 240, 236, 0.68) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(251, 146, 110, 0.11),
+        68% 62% at 14% 0%,
+        rgba(251, 146, 110, 0.21),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(244, 114, 182, 0.15),
         transparent 64%
       ),
       linear-gradient(
         145deg,
-        rgba(253, 242, 238, 0.86) 0%,
-        rgba(253, 249, 247, 0.91) 100%
+        rgba(253, 239, 234, 0.78) 0%,
+        rgba(253, 248, 246, 0.85) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -567,42 +607,47 @@
   html:not(.dark)[data-color-theme='mintLight'] {
     --theme-frame-bg:
       radial-gradient(
-        78% 70% at 4% 6%,
-        rgba(20, 184, 166, 0.19),
-        transparent 64%
+        78% 70% at 6% 6%,
+        rgba(20, 184, 166, 0.27),
+        transparent 62%
       ),
       radial-gradient(
-        72% 68% at 96% 94%,
-        rgba(56, 189, 248, 0.14),
-        transparent 68%
+        74% 68% at 94% 94%,
+        rgba(56, 189, 248, 0.2),
+        transparent 66%
       ),
-      linear-gradient(135deg, #e3f6f0 0%, #eef9f6 50%, #f6fbfa 100%);
+      linear-gradient(135deg, #dff5ed 0%, #edf8f4 50%, #f6fbfa 100%);
     --theme-topbar-bg: linear-gradient(
       90deg,
-      rgba(226, 246, 240, 0.76) 0%,
+      rgba(224, 246, 239, 0.76) 0%,
       rgba(240, 250, 247, 0.74) 100%
     );
     --theme-sidebar-bg:
       radial-gradient(
         120% 75% at 0% 10%,
-        rgba(20, 184, 166, 0.15),
+        rgba(20, 184, 166, 0.21),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        rgba(214, 244, 235, 0.72) 0%,
-        rgba(233, 248, 244, 0.66) 100%
+        rgba(212, 244, 234, 0.74) 0%,
+        rgba(233, 248, 244, 0.68) 100%
       );
     --theme-canvas-bg:
       radial-gradient(
-        72% 64% at 94% 6%,
-        rgba(20, 184, 166, 0.1),
+        68% 62% at 14% 0%,
+        rgba(20, 184, 166, 0.19),
+        transparent 62%
+      ),
+      radial-gradient(
+        66% 62% at 92% 96%,
+        rgba(56, 189, 248, 0.14),
         transparent 64%
       ),
       linear-gradient(
         145deg,
-        rgba(236, 250, 246, 0.86) 0%,
-        rgba(246, 252, 250, 0.91) 100%
+        rgba(233, 249, 244, 0.78) 0%,
+        rgba(246, 252, 250, 0.85) 100%
       );
     --theme-popover-bg: linear-gradient(
       160deg,
@@ -808,7 +853,10 @@
 
   /* Native macOS desktop wallpaper bleed-through when Desktop Vibrancy is enabled */
   html.tauri-mac[data-vibrancy='true'] body,
-  html.tauri-mac[data-vibrancy='true'] #root {
+  html.tauri-mac[data-vibrancy='true'] #root,
+  html.tray-popover-window,
+  html.tray-popover-window body,
+  html.tray-popover-window #root {
     background: transparent;
   }
 
@@ -863,9 +911,96 @@
     padding-left: 82px;
   }
 
+  /* Responsive TopBar centering & progressive disclosure (zero wrapping at any width) */
+  .topbar-capsules-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .topbar-brand-name,
+  .topbar-action-label,
+  .topbar-search-label,
+  .topbar-lang-label,
+  .topbar-nav-label {
+    display: none;
+  }
+
+  @container workbench (min-width: 580px) {
+    .topbar-nav-label {
+      display: inline;
+    }
+  }
+
+  @container workbench (min-width: 720px) {
+    .topbar-lang-label {
+      display: inline;
+    }
+  }
+
+  @container workbench (min-width: 760px) {
+    .topbar-capsules-header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .topbar-brand-name {
+      display: inline;
+    }
+  }
+
+  @container workbench (min-width: 980px) {
+    .topbar-action-label {
+      display: inline;
+    }
+  }
+
+  @container workbench (min-width: 1180px) {
+    .topbar-search-label {
+      display: inline;
+    }
+  }
+
   /* Topbar navigation pill inside floating glass capsule */
+  .topbar-nav-indicator {
+    @apply pointer-events-none absolute bottom-[3px] left-0 top-[3px] z-0 rounded-full;
+    background: hsl(0 0% 100% / 0.96);
+    box-shadow:
+      0 0 0 0.5px hsl(220 26% 18% / 0.08),
+      inset 0 1px 0 hsl(0 0% 100%),
+      0 1px 3px hsl(220 28% 18% / 0.09);
+    will-change: transform, width;
+  }
+
+  .dark .topbar-nav-indicator {
+    background: hsl(0 0% 100% / 0.13);
+    box-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.18),
+      0 1px 4px hsl(0 0% 0% / 0.36);
+  }
+
+  html[data-style='crispStudio'] .topbar-nav-indicator {
+    @apply rounded-md;
+  }
+
+  .topbar-nav-indicator[data-animated='true'] {
+    transition:
+      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 160ms ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .topbar-nav-indicator[data-animated='true'] {
+      transition: none;
+    }
+  }
+
   .topbar-nav-item {
-    @apply relative inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-muted-foreground transition-all duration-150 ease-apple;
+    @apply relative z-10 inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-muted-foreground transition-colors duration-200 ease-apple active:scale-[0.97];
     @apply hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
   }
 
@@ -883,10 +1018,16 @@
   }
 
   .dark .topbar-nav-item[data-active='true'] {
-    background: hsl(0 0% 100% / 0.115);
+    background: hsl(0 0% 100% / 0.13);
     box-shadow:
-      inset 0 1px 0 hsl(0 0% 100% / 0.14),
-      0 1px 3px hsl(0 0% 0% / 0.34);
+      inset 0 1px 0 hsl(0 0% 100% / 0.18),
+      0 1px 4px hsl(0 0% 0% / 0.36);
+  }
+
+  /* Once the sliding indicator has measured, let it carry the active surface */
+  [data-indicator-ready='true'] .topbar-nav-item[data-active='true'] {
+    background: transparent;
+    box-shadow: none;
   }
 
   /* Raycast Satin Sidebar Navigation Item */
@@ -936,6 +1077,7 @@
     background: var(--theme-canvas-bg);
   }
 
+  html[data-ambient='false'] .rc-canvas,
   html[data-style='crispStudio'] .rc-canvas {
     background: hsl(var(--background));
   }
@@ -1215,16 +1357,6 @@
 
   .page-shell {
     @apply h-full overflow-y-auto;
-  }
-
-  /* Launchpad subtle optical grid */
-  .launchpad-canvas {
-    background-image: radial-gradient(
-      hsl(var(--foreground) / 0.065) 1px,
-      transparent 1px
-    );
-    background-size: 22px 22px;
-    background-position: center top;
   }
 
   /* Container-query root for the main workbench canvas */

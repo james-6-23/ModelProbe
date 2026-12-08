@@ -8,6 +8,7 @@ pub mod capabilities;
 pub mod models_catalog;
 pub mod parser;
 pub mod protocols;
+pub mod provider_tier;
 pub mod runner;
 
 use std::collections::BTreeMap;
@@ -30,6 +31,12 @@ pub use parser::{
 pub use protocols::{
     build_tester_http_client, chat_stream, detect_endpoint, probe_model, ChatStreamRequest,
     DetectEndpointRequest, ProbeModelRequest,
+};
+pub use provider_tier::{
+    format_u64_commas, infer_anthropic_tier_from_result, infer_openai_tier_from_result,
+    infer_provider_tier_from_result, infer_provider_tier_from_results, is_anthropic_context,
+    is_flagship_openai_model, is_openai_context, is_standard_anthropic_model, ProviderTierInfo,
+    ProviderTierKind, ProviderTierWarning, TierProvider,
 };
 pub use runner::{
     run_probe_batch, BatchProbeOptions, NoopProbeProgressObserver, ProbeProgressObserver,
@@ -520,6 +527,9 @@ pub struct ProbeHistoryQuery {
     /// Matches host, base URL, vendor, masked key or any tested model ID.
     #[serde(default)]
     pub search: Option<String>,
+    /// Exact tested model ID filter (`probe_run_models.model_id`).
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub outcome: ProbeHistoryOutcome,
     #[serde(default)]
@@ -552,6 +562,9 @@ pub struct ProbeHistoryPage {
     pub items: Vec<ProbeRunSummary>,
     pub total: usize,
     pub stats: ProbeHistoryStats,
+    /// Distinct model IDs recorded across history (ordered by frequency desc).
+    #[serde(default)]
+    pub available_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

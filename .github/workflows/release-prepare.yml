@@ -1,0 +1,104 @@
+name: Release · Prepare
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        type: string
+        default: ''
+    outputs:
+      source-sha:
+        value: ${{ jobs.prepare.outputs.source-sha }}
+      release-tag:
+        value: ${{ jobs.prepare.outputs.release-tag }}
+      version:
+        value: ${{ jobs.prepare.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Verify source, tests & build shared frontend
+    runs-on: ubuntu-24.04
+    outputs:
+      source-sha: ${{ steps.source.outputs.sha }}
+      release-tag: ${{ steps.source.outputs.release-tag }}
+      version: ${{ steps.source.outputs.version }}
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-prepare-core
+
+      - name: Resolve immutable source SHA & release version
+        id: source
+        env:
+          INPUT_TAG: ${{ inputs.release-tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { checkVersionsInSync } from './scripts/release/version.mjs';
+
+          const manifestVersion = checkVersionsInSync();
+          const sha = process.env.COMMIT_SHA;
+          const rawTag =
+            process.env.INPUT_TAG ||
+            (process.env.REF_TYPE === 'tag' ? process.env.REF_NAME : '');
+          const version = rawTag ? rawTag.replace(/^v/, '') : manifestVersion;
+
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+            throw new Error(`Invalid release version resolved from tag "${rawTag}": "${version}"`);
+          }
+
+          const channel = version.includes('-') ? 'beta' : 'stable';
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `sha=${sha}\nrelease-tag=${rawTag}\nversion=${version}\n`,
+          );
+          appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `### Release Source Verified\n- **Commit**: \`${sha}\`\n- **Tag**: \`${rawTag || '(dry build)'}\`\n- **Version**: \`${version}\` (\`${channel}\`)\n`,
+          );
+          JS
+
+      - name: Verify Cargo.lock is locked & consistent
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Run Rust core & CLI tests
+        run: cargo test --locked -p modelprobe-core -p modelprobe-cli
+
+      - name: Install frontend dependencies & run verification gates
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm format:check
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Upload verified frontend dist bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          overwrite: true

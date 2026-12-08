@@ -1,6 +1,6 @@
 // Renders the ModelProbe app icon with CoreGraphics.
 //
-//   swift scripts/render-icon.swift <out.png> <size> [--full-bleed]
+//   swift scripts/render-icon.swift <out.png> <size> [--full-bleed | --tray-template]
 //
 // Without --full-bleed the squircle sits on the macOS icon grid (824/1024 of
 // the canvas, with a soft drop shadow) for the Dock / Finder icon. With it the
@@ -19,6 +19,7 @@ guard args.count >= 3, let size = Double(args[2]) else {
 }
 let outPath = args[1]
 let fullBleed = args.contains("--full-bleed")
+let trayTemplate = args.contains("--tray-template")
 
 let S = CGFloat(size)
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -38,6 +39,62 @@ func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
 // Work in a 1024-unit design space; flip so y grows downward like a canvas.
 ctx.translateBy(x: 0, y: S)
 ctx.scaleBy(x: S / 1024, y: -S / 1024)
+
+if trayTemplate {
+    // macOS Menu Bar Template Icon: pure black (#000000) + alpha only.
+    // AppKit tints template images automatically for light/dark menu bars.
+    ctx.setLineJoin(.round)
+    ctx.setLineCap(.round)
+
+    // Outer rounded radar frame with a clean break on the right for the probe dot
+    let frameRect = CGRect(x: 96, y: 116, width: 792, height: 792)
+    let frameRadius: CGFloat = 210
+    let framePath = CGPath(
+        roundedRect: frameRect,
+        cornerWidth: frameRadius,
+        cornerHeight: frameRadius,
+        transform: nil
+    )
+    ctx.saveGState()
+    // Clip out a clean breathing halo around the right-side probe tip so the waveform exits cleanly
+    ctx.addRect(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    ctx.addEllipse(in: CGRect(x: 785, y: 425, width: 220, height: 220))
+    ctx.clip(using: .evenOdd)
+    ctx.addPath(framePath)
+    ctx.setStrokeColor(rgb(0x000000, 0.88))
+    ctx.setLineWidth(72)
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    // Signature ModelProbe pulse waveform (bold stroke legible at 18-22pt)
+    let trayPulse = CGMutablePath()
+    let trayPts: [CGPoint] = [
+        CGPoint(x: 215, y: 545),
+        CGPoint(x: 335, y: 545),
+        CGPoint(x: 388, y: 635),
+        CGPoint(x: 478, y: 295),
+        CGPoint(x: 566, y: 725),
+        CGPoint(x: 640, y: 475),
+        CGPoint(x: 688, y: 545),
+        CGPoint(x: 765, y: 545),
+    ]
+    trayPulse.addLines(between: trayPts)
+    ctx.addPath(trayPulse)
+    ctx.setStrokeColor(rgb(0x000000, 1.0))
+    ctx.setLineWidth(76)
+    ctx.strokePath()
+
+    // Glowing probe endpoint dot on the right
+    let trayTip = CGPoint(x: 892, y: 535)
+    ctx.setFillColor(rgb(0x000000, 1.0))
+    ctx.fillEllipse(in: CGRect(x: trayTip.x - 68, y: trayTip.y - 68, width: 136, height: 136))
+
+    guard let image = ctx.makeImage() else { exit(1) }
+    let rep = NSBitmapImageRep(cgImage: image)
+    guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+    try png.write(to: URL(fileURLWithPath: outPath))
+    exit(0)
+}
 
 let inset: CGFloat = fullBleed ? 0 : 100
 let body = CGRect(x: inset, y: inset, width: 1024 - inset * 2, height: 1024 - inset * 2)

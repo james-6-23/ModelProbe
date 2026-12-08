@@ -16,24 +16,30 @@ concurrency:
 jobs:
   backend:
     name: Rust core + CLI (fmt + clippy + test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-core
 
-      # Only the core and CLI: src-tauri pulls the whole macOS/GTK stack and
-      # is covered by the desktop-shell job below.
-      - name: fmt
+      - name: Check Cargo.lock consistency
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Check formatting
         run: cargo fmt --all --check
-      - name: clippy
-        run: cargo clippy -p modelprobe-core -p modelprobe-cli --all-targets -- -D warnings
-      - name: test
-        run: cargo test -p modelprobe-core -p modelprobe-cli
+      - name: Clippy
+        run: cargo clippy --locked -p modelprobe-core -p modelprobe-cli --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked -p modelprobe-core -p modelprobe-cli
 
   frontend:
-    name: Web (typecheck + test + build)
-    runs-on: ubuntu-latest
+    name: Web (version + format + typecheck + test + build)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -45,15 +51,22 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+      - name: Verify VERSION sync across manifests
+        run: pnpm version:check
+      - name: Check Prettier formatting
+        run: pnpm format:check
+      - name: TypeScript check
+        run: pnpm typecheck
+      - name: Vitest unit tests
+        run: pnpm test
+      - name: Production Vite build
+        run: pnpm build
 
   desktop-shell:
     name: Tauri shell (clippy + test)
-    # src-tauri needs the macOS SDK, and `generate_context!` embeds the built
-    # frontend, so this runs on macOS after `pnpm build`.
     runs-on: macos-latest
+    env:
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -64,12 +77,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-shell
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: clippy
-        run: cargo clippy -p modelprobe-app --all-targets -- -D warnings
-      - name: test
-        run: cargo test -p modelprobe-app
+      - name: Clippy (Tauri shell)
+        run: cargo clippy --locked -p modelprobe-app --all-targets -- -D warnings
+      - name: Unit tests (Tauri shell)
+        run: cargo test --locked -p modelprobe-app

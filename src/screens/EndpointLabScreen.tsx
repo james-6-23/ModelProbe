@@ -37,6 +37,13 @@ import {
   type ClientSnippetTarget,
 } from '@/lib/tester/clientSnippets';
 import {
+  detectTierProvider,
+  inferProviderTierFromResult,
+  inferProviderTierFromResults,
+  pickTierProbeModel,
+  preferredTierProbeProtocol,
+} from '@/lib/tester/providerTier';
+import {
   detectMaskedKeyTokens,
   extractHost,
   maskApiKey,
@@ -257,6 +264,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [presets, setPresets] = useState<EndpointPresetSummary[]>([]);
   const [history, setHistory] = useState<ProbeRunSummary[]>([]);
   const [savingPreset, setSavingPreset] = useState(false);
+  const [checkingTier, setCheckingTier] = useState(false);
 
   // The run whose progress events we accept. Set synchronously, before the
   // probe command is invoked, from a client-generated id — so the very first
@@ -447,15 +455,17 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         presetId?: string | null;
         vendorHint?: string | null;
         balance?: BalanceSnapshot | null;
+        profile?: ProbeProfile;
+        saveHistory?: boolean;
       },
-    ) => {
-      if (modelIds.length === 0) return;
+    ): Promise<ProbeModelResult[] | null> => {
+      if (modelIds.length === 0) return null;
       // One run at a time: every run-starting control is disabled while
       // probing, and this ref check also blocks a second click that lands
       // before React has re-rendered.
-      if (activeRunIdRef.current !== null) return;
+      if (activeRunIdRef.current !== null) return null;
       const targetUrl = (overrides?.baseUrl ?? baseUrl).trim();
-      if (!targetUrl) return;
+      if (!targetUrl) return null;
       const targetRaw = overrides?.rawUrlMode ?? rawUrlMode;
       const targetAuth = overrides?.auth ?? buildAuth();
       const targetProtocol = overrides?.protocol ?? effectiveProtocol;
@@ -463,6 +473,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         overrides?.presetId !== undefined ? overrides.presetId : presetId;
       const targetVendor =
         overrides?.vendorHint !== undefined ? overrides.vendorHint : vendorHint;
+      const targetProfile = overrides?.profile ?? profile;
+      const targetSaveHistory = overrides?.saveHistory ?? true;
 
       const runId = newProbeRunId();
       activeRunIdRef.current = runId;
@@ -478,17 +490,17 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           auth: targetAuth,
           protocol: targetProtocol,
           models: modelIds,
-          profile,
+          profile: targetProfile,
           customPrompt:
-            profile === 'custom' && customPrompt.trim()
+            targetProfile === 'custom' && customPrompt.trim()
               ? customPrompt.trim()
               : null,
           concurrency,
           language: lang,
-          activeCapabilities: profile === 'deep' ? deepCapabilities : [],
+          activeCapabilities: targetProfile === 'deep' ? deepCapabilities : [],
           presetId: targetPresetId,
           vendorHint: targetVendor,
-          saveHistory: true,
+          saveHistory: targetSaveHistory,
           balance:
             overrides?.balance !== undefined
               ? overrides.balance
@@ -499,7 +511,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         // a session the user has already left. History still refreshes.
         if (activeRunIdRef.current !== runId) {
           if (out.historyId) void refreshSavedLists();
-          return;
+          return null;
         }
         const merged: Record<string, ProbeModelResult> = {};
         for (const r of out.results) {
@@ -533,10 +545,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
             },
           );
         }
+        return out.results;
       } catch (err) {
         if (activeRunIdRef.current === runId) {
           toast.error(err instanceof Error ? err.message : String(err));
         }
+        return null;
       } finally {
         // Only tear down state that still belongs to this run.
         if (activeRunIdRef.current === runId) {
@@ -603,7 +617,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         setBaseUrl(res.normalizedBaseUrl);
         setRawUrlMode(res.rawUrlMode);
         setVendorHint(res.vendorHint ?? opts.vendorHint);
-        const defaultSelected = res.models
+        const autoProbeTargets = res.models
           .filter((m) => !m.skipBatchByDefault)
           .slice(0, 3)
           .map((m) => m.id);
@@ -623,11 +637,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           if (extras.length > 0) setManualModels(extras);
           setSelectedModels(new Set(preselect));
         } else {
-          setSelectedModels(new Set(defaultSelected));
+          // Start clean with 0 models pre-selected so users choose by prefix group or model
+          setSelectedModels(new Set());
         }
 
-        if (opts.triggerAutoTest && defaultSelected.length > 0) {
-          void runProbeForModels(defaultSelected, {
+        if (opts.triggerAutoTest && autoProbeTargets.length > 0) {
+          void runProbeForModels(autoProbeTargets, {
             baseUrl: res.normalizedBaseUrl,
             rawUrlMode: res.rawUrlMode,
             auth: opts.auth,
@@ -1296,6 +1311,64 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   ).length;
   const isProbing = runningModels.size > 0 || probeProgress !== null;
 
+  const tierContext = useMemo(
+    () => ({
+      baseUrl: baseUrl || detected?.normalizedBaseUrl || null,
+      vendorHint: vendorHint ?? detected?.vendorHint ?? null,
+      apiKey: activeKey.trim() || null,
+      keyMasked: storedKeyMasked,
+    }),
+    [baseUrl, detected, vendorHint, activeKey, storedKeyMasked],
+  );
+
+  const tierProvider = useMemo(
+    () => detectTierProvider(tierContext),
+    [tierContext],
+  );
+
+  const providerTier = useMemo(
+    () => inferProviderTierFromResults(Object.values(results), tierContext),
+    [results, tierContext],
+  );
+
+  const tierProbeModel = useMemo(
+    () =>
+      tierProvider ? pickTierProbeModel(tierProvider, models) : 'gpt-6-astra',
+    [tierProvider, models],
+  );
+
+  const handleCheckProviderTier = useCallback(async () => {
+    if (!tierProvider || checkingTier || isProbing || !hasAnyAuth) return;
+    setCheckingTier(true);
+    try {
+      const targetProtocol = preferredTierProbeProtocol(
+        tierProvider,
+        effectiveProtocol,
+      );
+      const probed = await runProbeForModels([tierProbeModel], {
+        protocol: targetProtocol,
+        profile: 'ping',
+        saveHistory: false,
+      });
+      const first = probed?.[0];
+      if (first && !inferProviderTierFromResult(first, tierContext)) {
+        toast.info(t('lab.providerTier.noHeaders'));
+      }
+    } finally {
+      setCheckingTier(false);
+    }
+  }, [
+    checkingTier,
+    effectiveProtocol,
+    hasAnyAuth,
+    isProbing,
+    runProbeForModels,
+    t,
+    tierContext,
+    tierProbeModel,
+    tierProvider,
+  ]);
+
   const handleActiveKeyEdit = useCallback(
     (val: string) => {
       setApiKeys((prev) => {
@@ -1364,6 +1437,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     onLoadPreset: handleLoadPreset,
     vendorHint,
     balance: detected?.balance ?? null,
+    providerTier,
+    tierProvider,
+    canCheckProviderTier: Boolean(tierProvider && hasAnyAuth && detected),
+    checkingProviderTier: checkingTier || isProbing,
+    tierProbeModel,
+    onCheckProviderTier: () => void handleCheckProviderTier(),
     warnings: detected?.warnings ?? [],
     modelsCount: models.length,
     autoTestTop3,
@@ -1406,7 +1485,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         )}
       >
         {!hasSession && !detecting ? (
-          <div className="launchpad-canvas min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-6 py-8">
               {/* Centered Smart Paste & Built-in Providers Command Card */}
               <OmniPasteBar {...omniBarProps} />
@@ -1518,8 +1597,15 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
               vendorHint={vendorHint || detected?.vendorHint || null}
               apiKeys={apiKeys}
               activeKeyIndex={activeKeyIndex}
-              onSelectActiveKey={(idx, snapshot) => {
+              onSelectActiveKey={(idx, snapshot, probeResult) => {
                 setActiveKeyIndex(idx);
+                if (probeResult) {
+                  setResults({ [probeResult.modelId]: probeResult });
+                  setTestedOrder([probeResult.modelId]);
+                } else {
+                  setResults({});
+                  setTestedOrder([]);
+                }
                 if (snapshot) {
                   setDetected(snapshot);
                 } else {
@@ -1609,6 +1695,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
                     void runProbeForModels([...selectedModels])
                   }
                   onRunSingle={(id) => void runProbeForModels([id])}
+                  onRunModels={(ids) => void runProbeForModels(ids)}
                   onRetryWithProtocol={handleRetryWithProtocol}
                   onCancelProbe={handleCancelProbe}
                   onInspectModel={(id, tab) => {

@@ -90,6 +90,7 @@ import {
 } from '@/lib/preferences';
 import { HistoryCardsView } from '@/features/probe-history/HistoryCardsView';
 import { HistoryCompareView } from '@/features/probe-history/HistoryCompareView';
+import { HistoryModelFilterPicker } from '@/features/probe-history/HistoryModelFilterPicker';
 import {
   HistoryRunDetail,
   type DetailDrawerNav,
@@ -152,6 +153,7 @@ export function ProbeHistoryScreen() {
   const [range, setRange] = useState<HistoryTimeRange>('all');
   const [outcome, setOutcome] = useState<ProbeHistoryOutcome>('all');
   const [protocol, setProtocol] = useState<ProtocolKind | 'all'>('all');
+  const [modelFilter, setModelFilter] = useState<string | null>(null);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [groupMode, setGroupMode] = useState<HistoryGroupMode>('timeline');
   const [pages, setPages] = useState(1);
@@ -183,6 +185,7 @@ export function ProbeHistoryScreen() {
     range !== 'all' ||
     outcome !== 'all' ||
     protocol !== 'all' ||
+    modelFilter !== null ||
     pinnedOnly;
 
   // A deep link from the Lab ("view this run") wins over any filter.
@@ -194,6 +197,7 @@ export function ProbeHistoryScreen() {
     setRange('all');
     setOutcome('all');
     setProtocol('all');
+    setModelFilter(null);
     setPinnedOnly(false);
     setCompareBaseId(null);
     setCompareTargetId(null);
@@ -205,12 +209,13 @@ export function ProbeHistoryScreen() {
 
   useEffect(() => {
     setPages(1);
-  }, [search, range, outcome, protocol, pinnedOnly]);
+  }, [search, range, outcome, protocol, modelFilter, pinnedOnly]);
 
   const since = useMemo(() => historyRangeSince(range), [range]);
   const query = useMemo<ProbeHistoryQuery>(
     () => ({
       search: search || null,
+      model: modelFilter,
       outcome,
       protocol: protocol === 'all' ? null : protocol,
       since,
@@ -218,7 +223,7 @@ export function ProbeHistoryScreen() {
       limit: PAGE_SIZE * pages,
       offset: 0,
     }),
-    [search, outcome, protocol, since, pinnedOnly, pages],
+    [search, modelFilter, outcome, protocol, since, pinnedOnly, pages],
   );
   const historyQuery = useProbeHistory(query);
   const page = historyQuery.data;
@@ -444,6 +449,7 @@ export function ProbeHistoryScreen() {
     setRange('all');
     setOutcome('all');
     setProtocol('all');
+    setModelFilter(null);
     setPinnedOnly(false);
   };
 
@@ -1128,6 +1134,12 @@ export function ProbeHistoryScreen() {
               ))}
             </SelectContent>
           </Select>
+
+          <HistoryModelFilterPicker
+            value={modelFilter}
+            models={page?.availableModels ?? []}
+            onChange={setModelFilter}
+          />
 
           <Button
             type="button"
