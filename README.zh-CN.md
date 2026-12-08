@@ -221,6 +221,15 @@ pnpm app:build            # 构建当前系统生产安装包
 
 ---
 
+## Links
+
+- [Tauri](https://tauri.app/)
+- [Rust](https://www.rust-lang.org/)
+- [models.dev](https://models.dev/)
+- [LINUX DO](https://linux.do/)
+
+---
+
 <a id="license"></a>
 
 ## 开源协议

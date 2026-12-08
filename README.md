@@ -222,6 +222,15 @@ pnpm app:build            # Package production desktop bundle
 
 ---
 
+## Links
+
+- [Tauri](https://tauri.app/)
+- [Rust](https://www.rust-lang.org/)
+- [models.dev](https://models.dev/)
+- [LINUX DO](https://linux.do/)
+
+---
+
 <a id="license"></a>
 
 ## License
