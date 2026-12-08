@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = ["crates/modelprobe-core", "crates/modelprobe-cli", "src-tauri"]
+# `cargo test -p modelprobe-core` avoids pulling the Tauri toolchain, which
+# keeps the core edit-compile-test loop at seconds.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+authors = ["kyx"]
+
+# All third-party versions live here so member crates say `workspace = true`.
+[workspace.dependencies]
+# runtime
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+async-stream = "0.3"
+bytes = "1"
+
+# mock upstreams in tests
+axum = "0.8"
+
+# http client
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls",
+  "json",
+  "stream",
+  "http2",
+] }
+
+# serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+
+# storage
+rusqlite = { version = "0.31", features = ["bundled", "chrono"] }
+
+# concurrency
+arc-swap = "1"
+
+# errors / logging
+thiserror = "2"
+anyhow = "1"
+tracing = { version = "0.1", features = ["log"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# misc
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+arboard = "3"
+
+# internal
+modelprobe-core = { path = "crates/modelprobe-core" }
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"

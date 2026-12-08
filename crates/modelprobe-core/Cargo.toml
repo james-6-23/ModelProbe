@@ -1,0 +1,33 @@
+[package]
+name = "modelprobe-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "ModelProbe core: AI endpoint verification (protocol discovery, model probing, history). No Tauri dependency."
+
+[dependencies]
+tokio = { workspace = true }
+futures = { workspace = true }
+
+reqwest = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+rusqlite = { workspace = true }
+arc-swap = { workspace = true }
+
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+
+chrono = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+axum = { workspace = true }
+bytes = { workspace = true }
+async-stream = { workspace = true }

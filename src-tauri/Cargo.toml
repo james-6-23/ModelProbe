@@ -1,0 +1,37 @@
+[package]
+name = "modelprobe-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "ModelProbe desktop shell: window and the IPC surface over modelprobe-core"
+
+[lib]
+# `staticlib`/`cdylib` are what Tauri's mobile targets link against; `rlib` is
+# what `main.rs` uses. Harmless on desktop-only, and cheap to keep.
+name = "modelprobe_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+modelprobe-core = { workspace = true }
+
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-log = "2"
+log = "0.4"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+tokio = { workspace = true }
+reqwest = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+arboard = { workspace = true }
+uuid = { workspace = true }

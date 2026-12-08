@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  backend:
+    name: Rust core + CLI (fmt + clippy + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # Only the core and CLI: src-tauri pulls the whole macOS/GTK stack and
+      # is covered by the desktop-shell job below.
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy -p modelprobe-core -p modelprobe-cli --all-targets -- -D warnings
+      - name: test
+        run: cargo test -p modelprobe-core -p modelprobe-cli
+
+  frontend:
+    name: Web (typecheck + test + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  desktop-shell:
+    name: Tauri shell (clippy + test)
+    # src-tauri needs the macOS SDK, and `generate_context!` embeds the built
+    # frontend, so this runs on macOS after `pnpm build`.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-shell
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: clippy
+        run: cargo clippy -p modelprobe-app --all-targets -- -D warnings
+      - name: test
+        run: cargo test -p modelprobe-app

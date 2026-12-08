@@ -1,0 +1,21 @@
+[package]
+name = "modelprobe-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Headless ModelProbe: detect and probe AI API endpoints from the terminal."
+
+[[bin]]
+name = "modelprobe"
+path = "src/main.rs"
+
+[dependencies]
+modelprobe-core = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+tracing-subscriber = { workspace = true }

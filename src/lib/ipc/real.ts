@@ -1,0 +1,125 @@
+/**
+ * Thin wrapper over the Tauri IPC bridge. Every method is a direct mapping to
+ * a Tauri command — no logic lives here, deliberately. If this
+ * file ever grows a conditional, that logic belongs in a hook instead.
+ *
+ * It must stay in sync with `IpcApi`.
+ */
+
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen as tauriListen } from '@tauri-apps/api/event';
+import type {
+  CatalogModel,
+  ChatStreamEvent,
+  DetectedEndpoint,
+  EndpointPresetSummary,
+  IpcApi,
+  IpcEventMap,
+  IpcEventName,
+  ModelsCatalogMeta,
+  ModelsCatalogRecommendations,
+  ParsedEndpointInput,
+  ProbeRunSummary,
+  Settings,
+  TesterCancelProbeArgs,
+  TesterChatStreamArgs,
+  TesterClipboardPeek,
+  TesterCopyReportArgs,
+  TesterDetectEndpointArgs,
+  ProbeHistoryPage,
+  ProbeHistoryQuery,
+  ProbeRunDetail,
+  TesterHistoryClearArgs,
+  TesterHistoryDeleteArgs,
+  TesterHistoryGetArgs,
+  TesterHistoryListArgs,
+  TesterHistorySetPinnedArgs,
+  TesterModelsCatalogLookupArgs,
+  TesterModelsCatalogRecommendArgs,
+  TesterModelsCatalogRefreshArgs,
+  TesterModelsCatalogSearchArgs,
+  TesterParseInputArgs,
+  TesterPresetDeleteArgs,
+  TesterPresetSaveArgs,
+  TesterProbeModelsArgs,
+  TesterProbeModelsResult,
+  UnlistenFn,
+} from './types';
+
+export function createRealIpc(): IpcApi {
+  return {
+    settingsGet: () => invoke<Settings>('settings_get'),
+    // Wrapped in `{ patch }`: an invoke payload's keys map to a command's
+    // parameter names, so a bare partial would need one Rust parameter per
+    // setting.
+    settingsUpdate: (patch: Partial<Settings>) =>
+      invoke<Settings>('settings_update', { patch }),
+
+    // Endpoint Lab — CONTRACT.md §3.4.2 (all parameterized commands wrap `{ input }`)
+    testerParseInput: (input: TesterParseInputArgs) =>
+      invoke<ParsedEndpointInput>('tester_parse_input', { input }),
+    testerDetectEndpoint: (input: TesterDetectEndpointArgs) =>
+      invoke<DetectedEndpoint>('tester_detect_endpoint', { input }),
+    testerProbeModels: (input: TesterProbeModelsArgs) =>
+      invoke<TesterProbeModelsResult>('tester_probe_models', { input }),
+    testerCancelProbe: (input: TesterCancelProbeArgs) =>
+      invoke<{ cancelled: boolean }>('tester_cancel_probe', { input }),
+    testerChatStream: (
+      input: TesterChatStreamArgs,
+      onEvent: (event: ChatStreamEvent) => void,
+    ) => {
+      const channel = new Channel<ChatStreamEvent>();
+      channel.onmessage = onEvent;
+      return invoke<{ runId: string }>('tester_chat_stream', {
+        input,
+        onEvent: channel,
+      });
+    },
+    testerPeekClipboard: () =>
+      invoke<TesterClipboardPeek>('tester_peek_clipboard'),
+    testerConsumeClipboard: () =>
+      invoke<ParsedEndpointInput | null>('tester_consume_clipboard'),
+    testerCopyReport: (input: TesterCopyReportArgs) =>
+      invoke<{ ok: true }>('tester_copy_report', { input }),
+    testerPresetsList: () =>
+      invoke<EndpointPresetSummary[]>('tester_presets_list'),
+    testerPresetsSave: (input: TesterPresetSaveArgs) =>
+      invoke<EndpointPresetSummary>('tester_presets_save', { input }),
+    testerPresetsDelete: (input: TesterPresetDeleteArgs) =>
+      invoke<{ ok: true }>('tester_presets_delete', { input }),
+    testerHistoryList: (input: TesterHistoryListArgs) =>
+      invoke<ProbeRunSummary[]>('tester_history_list', { input }),
+    testerHistoryDelete: (input: TesterHistoryDeleteArgs) =>
+      invoke<{ ok: true }>('tester_history_delete', { input }),
+    testerHistoryQuery: (input: ProbeHistoryQuery) =>
+      invoke<ProbeHistoryPage>('tester_history_query', { input }),
+    testerHistoryGet: (input: TesterHistoryGetArgs) =>
+      invoke<ProbeRunDetail | null>('tester_history_get', { input }),
+    testerHistorySetPinned: (input: TesterHistorySetPinnedArgs) =>
+      invoke<{ ok: boolean }>('tester_history_set_pinned', { input }),
+    testerHistoryClear: (input: TesterHistoryClearArgs) =>
+      invoke<{ deleted: number }>('tester_history_clear', { input }),
+    testerModelsCatalogRecommend: (input: TesterModelsCatalogRecommendArgs) =>
+      invoke<ModelsCatalogRecommendations>('tester_models_catalog_recommend', {
+        input,
+      }),
+    testerModelsCatalogSearch: (input: TesterModelsCatalogSearchArgs) =>
+      invoke<CatalogModel[]>('tester_models_catalog_search', { input }),
+    testerModelsCatalogLookup: (input: TesterModelsCatalogLookupArgs) =>
+      invoke<CatalogModel | null>('tester_models_catalog_lookup', { input }),
+    testerModelsCatalogRefresh: (input?: TesterModelsCatalogRefreshArgs) =>
+      invoke<ModelsCatalogMeta>('tester_models_catalog_refresh', {
+        input: input ?? { force: true },
+      }),
+
+    listen: async <E extends IpcEventName>(
+      event: E,
+      handler: (payload: IpcEventMap[E]) => void,
+    ): Promise<UnlistenFn> => {
+      const unlisten = await tauriListen<IpcEventMap[E]>(event, (e) => {
+        handler(e.payload);
+      });
+      return unlisten;
+    },
+  };
+}
