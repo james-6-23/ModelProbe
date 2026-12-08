@@ -1,165 +1,159 @@
 # ModelProbe
 
 <p align="center">
-  <strong>面向 macOS 的 AI 接口与模型验真工作台</strong><br/>
-  粘贴即测 · 四协议零 Token 发现 · 并发测活与能力探针 · 假模型检测 · 验真历史
+  <strong>Verify AI API endpoints, model authenticity, capabilities, and keys in seconds.</strong><br/>
+  Desktop workbench &amp; headless CLI for macOS, Windows, and Linux.
 </p>
 
 <p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/macOS-13.0%2B-000000?logo=apple&logoColor=white" />
+  <a href="https://github.com/james-6-23/ModelProbe/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/james-6-23/ModelProbe?color=1A82FF&label=release" /></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-1f2937" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white" />
-  <img alt="React" src="https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black" />
-  <img alt="License" src="https://img.shields.io/badge/License-MIT-green" />
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-22c55e" />
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 ---
 
-## 简介
+## Overview
 
-**ModelProbe** 从 [Keypool](https://github.com/james-6-23/Keypool) 中拆分而来，只保留「接口验真」这一件事：
-拿到一个 AI 接口（官方 API、New API 之类的中转站，或本机的 Ollama / LM Studio / vLLM），
-粘贴进来，几秒内告诉你它是什么协议、有哪些模型、哪些模型真的能用、是不是挂羊头卖狗肉。
+**ModelProbe** is a focused desktop tool and CLI for testing AI API endpoints — whether official provider APIs, OpenAI-compatible relays (New API, One API, OpenRouter, LiteLLM), or local servers (Ollama, LM Studio, vLLM).
 
-它由两部分组成：
+Paste an endpoint snippet or URL + key, and ModelProbe tells you which protocol it speaks, lists its models grouped by prefix, verifies which models genuinely respond, flags spoofed or downgraded models, and checks key balances or rate-limit tiers.
 
-- **macOS 桌面应用**：Endpoint Lab（接口验真工作台）+ 验真历史。
-- **无头 CLI**：`modelprobe test`，适合脚本与 CI。
-
-两者共用同一个 Rust 核心 `modelprobe-core`，**明文 Key 永远不离开 Rust 侧**。
+Both the desktop app and the `modelprobe` CLI share the same Rust engine (`modelprobe-core`). Plaintext API keys stay strictly inside Rust and never cross IPC into the frontend WebView.
 
 ---
 
-## 核心特性
+## Download & Install
 
-### Endpoint Lab（接口验真工作台）
+Grab prebuilt binaries from **[GitHub Releases](https://github.com/james-6-23/ModelProbe/releases/latest)**:
 
-- **零摩擦智能粘贴**：直接粘贴群聊消息、`.env`、`curl` 或断行的 URL / Key，自动解析 Base URL、多组 Key、供应商与候选模型。剪贴板只在 Rust 侧嗅探，前端只拿到脱敏摘要（host、Key 数量）。
-- **四协议零 Token 发现**：覆盖 **OpenAI Chat**、**OpenAI Responses**、**Anthropic Messages** 与 **Google Gemini Native**。协议探测、`/models` 目录拉取、能力推断与只读余额查询都不触发计费的生成请求。
-- **并发测活与能力探针**：
-  - 有界并发 `1..=8`，遇到 `429` 自动降并发并遵守 `Retry-After`，可随时中止。
-  - 测量 TTFT / TPS，检测假模型与复读。
-  - 可选主动验证 Vision / Tools / Reasoning / Structured Output。
-- **流式试聊**：基于 Tauri Channel 的多轮流式对话，支持推理强度调节。
-- **预设与报告**：端点预设本地保存，一键复制 Telegram / Markdown 报告。需要带完整 Key 时，由 Rust 直接写入系统剪贴板。
-- **models.dev 目录**：内置模型目录快照，后台按 ETag 增量刷新，用于模型推荐与能力标注。
+| Platform | Packages | Notes |
+| :--- | :--- | :--- |
+| **macOS** (13.0+) | `.dmg` | Universal binary (Apple Silicon M1–M4 + Intel) |
+| **Windows** (x64 / ARM64) | `-setup.exe` · `.msi` · `-portable.zip` | `-portable.zip` includes both GUI and `modelprobe.exe` CLI |
+| **Linux** (x64 / ARM64) | `.deb` · `.AppImage` · `.rpm` | Native `x86_64` and `aarch64` builds |
+| **Headless CLI** | `modelprobe-cli-*.tar.gz` | Standalone binary for macOS and Linux |
 
-### 验真历史
-
-- **完整记录每次测活**：
-  - 测试参数：模式、协议、并发、能力项、自定义提示词、当时余额。
-  - 每个模型的结果：回复全文、实际返回模型、假模型 / 复读标记、能力探针结果、脱敏响应头。
-- **检索与筛选**：按地址 / Key 掩码 / 模型 ID 搜索，按时间、结果、协议、星标筛选。
-- **复测与导出**：一键按原参数回到工作台复测，或复制报告与完整 JSON。
-- **保留策略**：星标记录永久保留，其余自动保留最近 1000 条。
-
-### 安全原则
-
-- 明文 Key 不跨越 IPC。前端通过 `ephemeral` / `preset` / `historyRun` 引用凭证，已保存的 Key 只会发往它自己的主机。
-- 独立的 `tester_http` 客户端：跨主机重定向一律拦截，防止 Key 随 302 泄露。
-- 数据目录 `0700`，数据库与设置文件 `0600`。
+- **In-app updates**: Installed builds can check and apply signed updates directly under **Settings → About & Updates**.
+- **macOS first launch**: Community builds use ad-hoc signing. If Gatekeeper blocks first launch after moving to `/Applications`, run:
+  ```bash
+  sudo xattr -rd com.apple.quarantine /Applications/ModelProbe.app
+  ```
 
 ---
 
-## 安装与运行
+## Features
 
-### 环境要求
+- **Zero-friction paste**: Paste chat messages, `.env` blocks, `curl` commands, or wrapped keys. ModelProbe extracts the base URL, multiple API keys, provider hints, and candidate models automatically (append `#` to a URL to use it verbatim without appending `/v1/...`).
+- **4-protocol zero-token discovery**: Detects **OpenAI Chat**, **OpenAI Responses**, **Anthropic Messages**, and **Google Gemini Native**, fetches `/models`, infers capabilities from `models.dev`, and queries read-only quota/balance endpoints before sending any billable generation request.
+- **Model authenticity & capability probes**:
+  - Bounded concurrency (`1..=8`) with automatic `429` backoff (`Retry-After`) and instant cancellation.
+  - Measures TTFT and streaming throughput (`tok/s`), detects model ID mismatches (spoofed/downgraded models) and repetition loops, and infers official OpenAI / Anthropic account tiers from rate-limit headers.
+  - Optional active micro-probes for **Vision**, **Tool Calling**, **Reasoning**, and **Structured JSON Output**, plus a multi-turn streaming chat playground.
+- **Batch Key Pool**: Paste multiple keys for the same endpoint to test liveness and balances concurrently, prune invalid keys, and copy valid keys in newline or comma-separated format.
+- **Menu bar quick-probe & client export**: Optional menu bar / system tray popover for 1-click clipboard probing and full-key copying from saved presets, plus ready-to-paste client configs (Cherry Studio, Claude Code, Codex, Cursor, `.env`, `curl`).
+- **Verification History & HTTP inspection**: Local SQLite history with model filter, host hover preview, run-to-run diff comparison, and full sanitized HTTP request/response payload inspection.
+- **Outbound proxy**: Built-in `HTTP`, `HTTPS`, `SOCKS5`, and `SOCKS5h` proxy configuration with live connectivity testing in Settings and `--proxy` in the CLI.
 
-- macOS 13.0+
-- Rust stable（见 `rust-toolchain.toml`）
-- Node.js 24+ 与 pnpm 12
+---
 
-### 开发
+## Headless CLI (`modelprobe test`)
+
+Run endpoint verification directly in terminals, servers, or CI pipelines:
 
 ```bash
+# Probe specific models and output a Markdown table
+modelprobe test https://api.example.com/v1 sk-your-key \
+  --models gpt-4o-mini,claude-sonnet-4-5 \
+  --format markdown
+
+# Fail CI exit code if any model is spoofed/mismatched, routing via SOCKS5 proxy
+MODELPROBE_KEY=sk-your-key modelprobe test https://api.example.com/v1 \
+  --profile identity \
+  --proxy socks5h://127.0.0.1:7890 \
+  --strict
+
+# Probe a local keyless server (Ollama / LM Studio / vLLM)
+modelprobe test http://127.0.0.1:11434/v1
+```
+
+### CLI Options
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `<URL>` | *(required)* | Base URL (suffix `#` for raw URL mode without path auto-joining) |
+| `[KEY]` | `MODELPROBE_KEY` | Optional API key (omit for keyless local servers) |
+| `--models` | all chat models | Comma-separated model IDs to probe |
+| `--protocol` | `auto` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
+| `--profile` | `identity` | `identity` · `ping` · `deep` · `custom` (pair with `--custom-prompt`) |
+| `--custom-prompt` | — | Custom user prompt when `--profile custom` is selected |
+| `--concurrency` | `3` | Concurrent model probes (`1..=8`) |
+| `--format` | `telegram` | `telegram` · `markdown` · `json` |
+| `--proxy` | `MODELPROBE_PROXY` | Outbound proxy URL (`http://`, `https://`, `socks5://`, `socks5h://`) |
+| `--language` | `en` | Probe prompt language (`en` or `zh-CN`) |
+| `--full-key` | `false` | Include unmasked API key in report (masked by default) |
+| `--strict` | `false` | Treat model mismatch (suspected fake model) as exit code `1` |
+
+### Exit Codes
+
+- `0`: Every probed model passed.
+- `1`: At least one model failed (or returned a mismatched model under `--strict`).
+- `2`: Probe could not run (invalid arguments, unreachable endpoint, or zero testable models).
+
+---
+
+## Security & Privacy
+
+- **Zero plaintext keys over IPC**: The WebView references saved secrets via opaque handles (`ephemeral`, `preset`, `historyRun`). Stored keys are bound to their normalized host and are never sent to a different host.
+- **Cross-host redirect protection**: Probe HTTP clients block cross-host `30x` redirects so `Authorization` headers cannot leak to third-party origins.
+- **Local-only storage**: Presets, history, and settings live on your machine with owner-only permissions (`0700` directory, `0600` SQLite & settings files on Unix).
+
+---
+
+## Development
+
+### Prerequisites
+
+- **Rust** stable toolchain (see `rust-toolchain.toml`)
+- **Node.js** 24+ and **pnpm** 12+
+- Platform WebView dependencies (Xcode Command Line Tools on macOS; WebView2 on Windows; `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev` on Ubuntu/Debian)
+
+### Commands
+
+```bash
+# Install frontend dependencies
 pnpm install
-```
 
-```bash
+# Launch desktop app in Tauri dev mode
 pnpm app
-```
 
-`pnpm app` 启动 Tauri 开发模式。只想调 UI 时可以用 `pnpm dev`：浏览器里没有 Tauri 后端，会自动切换到内置的 mock IPC（左下角显示「模拟数据」）。
+# Launch browser-only UI preview (uses deterministic mock IPC)
+pnpm dev
 
-### 打包
+# Run checks and unit tests
+cargo test --workspace
+pnpm typecheck
+pnpm test
 
-```bash
+# Build production desktop bundle for current OS
 pnpm app:build
 ```
 
-产物在 `target/release/bundle/`（`.app` 与 `.dmg`）。应用数据保存在 `~/Library/Application Support/com.kyx.modelprobe/`（`modelprobe.sqlite` 与 `settings.json`）。
+### Repository Layout
 
-关闭窗口只会隐藏，点击 Dock 图标恢复，⌘Q 退出。
-
-### 命令行：`modelprobe test`
-
-```bash
-cargo run -p modelprobe-cli -- test https://api.example.com/v1 sk-your-key --models gpt-4o-mini --format markdown
-```
-
-Key 也可以通过环境变量 `MODELPROBE_KEY` 传入（见 `.env.example`）；本机无鉴权的服务可以省略 Key。常用参数：
-
-| 参数 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `--protocol` | `auto` | `auto` / `openai-chat` / `openai-responses` / `anthropic` / `gemini` |
-| `--profile` | `identity` | `identity` / `ping` / `deep` / `custom`（配合 `--custom-prompt`） |
-| `--models` | 全部可测模型 | 逗号分隔的模型 ID |
-| `--concurrency` | `3` | 并发数，范围 `1..=8` |
-| `--format` | `telegram` | `telegram` / `markdown` / `json` |
-| `--full-key` | 关 | 报告中包含完整 Key（默认脱敏） |
-| `--language` | `en` | 探针提示词语言：`en` / `zh-CN` |
-| `--strict` | 关 | 模型不一致（疑似假模型）也计为失败 |
-
-URL 末尾加 `#` 表示原样使用该地址（不自动拼接路径）。日志级别由 `MODELPROBE_LOG` 控制，输出到 stderr。
-
-退出码便于在脚本和 CI 里判断结果：
-
-| 退出码 | 含义 |
+| Path | Purpose |
 | :--- | :--- |
-| `0` | 所有被测模型均通过 |
-| `1` | 至少一个模型失败；加 `--strict` 时，「实际返回模型与请求不一致」也算失败 |
-| `2` | 测试本身无法完成（参数错误、接口不可达、没有可测模型） |
-
----
-
-## 项目结构
-
-| 路径 | 说明 |
-| :--- | :--- |
-| `crates/modelprobe-core` | 验真引擎与本地存储（`tester/`、`store/`），无 Tauri 依赖，可独立测试 |
-| `crates/modelprobe-cli` | `modelprobe` 命令行入口 |
-| `src-tauri` | 桌面壳：窗口、原生菜单、设置与 IPC 命令 |
-| `src` | React 前端：Endpoint Lab、验真历史、设置、命令面板 |
-| `CONTRACT.md` | 前后端 IPC 契约 |
-| `scripts/render-icons.sh` | 用 `scripts/render-icon.swift` 重新生成全部应用图标与侧边栏 logo |
-
-技术栈：Tauri 2 · Rust（tokio / reqwest + rustls / rusqlite）· React 18 · TypeScript · Vite · Tailwind CSS · Radix UI · TanStack Query · i18next（中 / 英）。
-
-### 快捷键
-
-| 快捷键 | 功能 |
-| :--- | :--- |
-| ⌘K | 命令面板（也可直接粘贴 URL + Key 开测） |
-| ⌘T | 跳转到 Endpoint Lab |
-| ⌘⇧V | 验真剪贴板中的接口 |
-| ⌘1 – ⌘3 | 切换 工作台 / 历史 / 设置 |
-| ⌘, | 打开设置 |
-
----
-
-## 测试
-
-```bash
-cargo test --workspace
-```
-
-```bash
-pnpm test
-```
-
-```bash
-pnpm typecheck
-```
+| `crates/modelprobe-core` | Pure-Rust discovery, probing, capability checks, and SQLite store |
+| `crates/modelprobe-cli` | Headless `modelprobe` CLI binary |
+| `src-tauri` | Tauri v2 desktop shell, system tray popover, native menus, and IPC |
+| `src` | React 18 + TypeScript + Tailwind UI (Endpoint Lab, History, Settings, Tray Popover) |
+| `CONTRACT.md` | Frontend–backend IPC contract specification |
 
 ---
 
