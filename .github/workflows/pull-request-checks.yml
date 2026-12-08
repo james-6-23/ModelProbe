@@ -1,0 +1,56 @@
+name: Pull Request Checks
+
+# Fast gatekeeper for release PRs targeting `main` (modeled after DEEIX-AI/Winc):
+# 1. `source`: Only `dev` of this repository merges into `main`.
+# 2. `release-preview`: Verifies manifest version sync and previews the exact `v*` tag
+#    that merging `dev -> main` will publish (manual VERSION bump if new, or auto-incremented patch).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Source branch (dev -> main)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ensure only dev merges into main
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [[ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" || "${HEAD_REF}" != "dev" ]]; then
+            echo "::error::Only ${GITHUB_REPOSITORY}:dev can be merged into main. Target pull requests at dev instead."
+            exit 1
+          fi
+
+  release-preview:
+    name: Release version preview
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify manifest sync & preview release tag
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          node scripts/release/version.mjs --check
+          meta="$(node scripts/release/version.mjs --next-tag --json)"
+          tag="$(node -e 'console.log(JSON.parse(process.argv[1]).tag)' "$meta")"
+          auto_bumped="$(node -e 'console.log(JSON.parse(process.argv[1]).autoBumped)' "$meta")"
+          echo "Merging into main will release ${tag} (auto-incremented patch: ${auto_bumped})"
+          {
+            echo "### Release Preview"
+            echo "- **Target Tag**: \`${tag}\`"
+            echo "- **Auto-incremented Patch**: \`${auto_bumped}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -219,6 +219,11 @@ pnpm app:build            # 构建当前系统生产安装包
 | `src` | React 18 + TypeScript + Tailwind 前端界面 |
 | `CONTRACT.md` | 前后端 IPC 通信契约规范 |
 
+### 分支与发版流程（`dev` → `main`）
+
+- **`dev`（默认开发分支）**：日常开发提交与 Pull Request 均进入 `dev` 分支，仅触发轻量 `CI` 质量门禁，不触发全平台打包。
+- **`main`（稳定发版分支）**：将 `dev` 合并入 `main` 即自动打 `v*` 版本标签（若手动执行过 `pnpm version:set X.Y.Z` 则按新版本发版，否则自动递增补丁号）并构建发布 macOS、Windows 与 Linux 全平台签名安装包。
+
 ---
 
 ## Links

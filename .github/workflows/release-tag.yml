@@ -1,14 +1,13 @@
 name: Release · Tag
 
-# Push-to-Release entry point (inspired by DEEIX-AI/Winc):
-# Every push to `main` (unless pure Markdown docs or `[skip release]` in the commit message)
-# mints a `v<version>` annotated tag and explicitly dispatches `release.yml` in that tag's ref
-# context (since tags pushed with GITHUB_TOKEN do not implicitly trigger downstream workflows).
+# Merge-to-Release entry point (modeled after DEEIX-AI/Winc):
+# - Daily development happens on `dev` (the default branch, checked by `ci.yml`).
+# - `main` is the dedicated release branch: merging `dev` into `main` mints a `v<version>`
+#   annotated tag and explicitly dispatches `release.yml` in that tag's ref context.
 #
 # - If `v<VERSION>` does not exist yet, it tags `v<VERSION>`.
-# - If `v<VERSION>` already exists (direct push to `main` without manually editing VERSION),
-#   it automatically mints the next available patch tag `v<major>.<minor>.<patch+1>` without
-#   pushing dirty bot commits back to `main`.
+# - If `v<VERSION>` already exists (merged without manually editing VERSION),
+#   it automatically mints the next available patch tag `v<major>.<minor>.<patch+1>`.
 
 on:
   push:
@@ -31,7 +30,8 @@ jobs:
   tag:
     name: Create version tag & dispatch Release
     if: >-
-      github.ref == 'refs/heads/main'
+      github.repository == 'james-6-23/ModelProbe'
+      && github.ref == 'refs/heads/main'
       && !contains(github.event.head_commit.message, '[skip release]')
       && !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-24.04

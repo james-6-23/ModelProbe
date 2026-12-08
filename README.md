@@ -220,6 +220,11 @@ pnpm app:build            # Package production desktop bundle
 | `src` | React 18 + TypeScript + Tailwind UI (Endpoint Lab, History, Settings, Quick Bar) |
 | `CONTRACT.md` | Canonical frontend–backend IPC specification |
 
+### Branching &amp; Release Flow (`dev` → `main`)
+
+- **`dev` (default branch)**: All day-to-day commits and pull requests land on `dev` and run fast CI checks (`fmt`, `clippy`, `typecheck`, `vitest`, `vite build`).
+- **`main` (release branch)**: Merging `dev` into `main` automatically mints the next `v*` tag (using `VERSION` if bumped via `pnpm version:set X.Y.Z`, or auto-incrementing the patch version) and publishes signed builds across macOS, Windows, and Linux.
+
 ---
 
 ## Links

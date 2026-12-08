@@ -1,9 +1,18 @@
 name: CI
 
+# Daily development & pull requests target `dev` (the default branch).
+# Pull requests from `dev` into `main` reuse the CI check already recorded on `dev`'s head commit.
 on:
   push:
-    branches: [main]
+    branches: [dev]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
+    branches: [dev]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -11,7 +20,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
   backend:
