@@ -481,7 +481,7 @@ function AppShell() {
             <div
               aria-hidden
               onClick={() => setMenubarPreviewOpen(false)}
-              className="absolute inset-0 bg-black/15 backdrop-blur-[1px] dark:bg-black/30"
+              className="absolute inset-0 bg-black/10 dark:bg-black/20"
             />
             <div
               role="dialog"

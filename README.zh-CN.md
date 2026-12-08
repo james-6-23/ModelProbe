@@ -81,20 +81,23 @@
 
 ## 界面预览
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="./docs/images/verification-history.png" width="100%" alt="验真历史与脱敏 HTTP 报文检视" />
-      <h4 align="center">验真历史与完整 HTTP 报文检视</h4>
-      <p>每次测活完整归档至本地 SQLite，支持按已测模型筛选、站点悬浮预览、双记录横向对比，以及请求/响应原始 JSON 与响应头检视。</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="./docs/images/menubar-and-themes.png" width="100%" alt="菜单栏极速小窗与外观工作室" />
-      <h4 align="center">顶部菜单栏极速小窗与外观工作室</h4>
-      <p>无需唤醒主窗口即可在状态栏小窗内即贴即测或秒拷密钥；内置 10 款丝绸渐变主题与液态玻璃、磨砂水晶、纯色工程三种材质。</p>
-    </td>
-  </tr>
-</table>
+### 验真历史与完整 HTTP 报文检视
+
+每次测活完整归档至本地 SQLite，支持按已测模型搜索筛选、站点悬浮预览、一键复制完整 API Key、双记录横向对比，以及请求/响应原始 JSON 与响应头检视。
+
+<p align="center">
+  <img src="./docs/images/verification-history.png" width="100%" alt="验真历史与脱敏 HTTP 报文检视" />
+</p>
+
+<br/>
+
+### 顶部菜单栏极速小窗与外观工作室
+
+无需唤醒主窗口即可在状态栏小窗内即贴即测或秒拷收藏密钥；内置 10 款丝绸渐变主题与 **液态玻璃**、**柔光磨砂水晶**、**极简纯色工程** 三种视觉材质。
+
+<p align="center">
+  <img src="./docs/images/menubar-and-themes.png" width="100%" alt="菜单栏极速小窗与外观工作室" />
+</p>
 
 ---
 

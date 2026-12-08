@@ -81,20 +81,23 @@ Testing a new AI API endpoint — whether an official provider key, an OpenAI-co
 
 ## Product Tour
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="./docs/images/verification-history.png" width="100%" alt="Verification History & Sanitized HTTP Payload Inspector" />
-      <h4 align="center">Verification History &amp; HTTP Inspector</h4>
-      <p>Every probe run is archived locally in SQLite with model filters, host hover previews, side-by-side run diffing, and full sanitized HTTP request/response payloads.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="./docs/images/menubar-and-themes.png" width="100%" alt="Menu Bar Quick-Probe Popover & Appearance Studio" />
-      <h4 align="center">Menu Bar Quick-Probe &amp; Appearance Studio</h4>
-      <p>Probe clipboard endpoints or copy saved API keys right from the top menu bar, and customize 10 silk gradient themes across Liquid Glass, Frosted Crystal, or Crisp Studio surfaces.</p>
-    </td>
-  </tr>
-</table>
+### Verification History &amp; Full HTTP Inspector
+
+Every probe run is archived locally in SQLite with tested-model filters, host hover previews, side-by-side run diffing, 1-click full-key copying, and complete sanitized HTTP request/response JSON inspection.
+
+<p align="center">
+  <img src="./docs/images/verification-history.png" width="100%" alt="Verification History & Sanitized HTTP Payload Inspector" />
+</p>
+
+<br/>
+
+### Menu Bar Quick-Probe &amp; Appearance Studio
+
+Probe clipboard endpoints or copy saved API keys directly from the persistent menu bar / tray popover without opening the main window, and customize 10 silk gradient themes across **Liquid Glass**, **Frosted Crystal**, and **Crisp Studio** surfaces.
+
+<p align="center">
+  <img src="./docs/images/menubar-and-themes.png" width="100%" alt="Menu Bar Quick-Probe Popover & Appearance Studio" />
+</p>
 
 ---
 
