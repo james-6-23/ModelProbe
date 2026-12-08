@@ -10,25 +10,7 @@ export interface HistoryOverride {
   commits: CommitEntry[];
 }
 
-export interface CategorizedCommitGroups {
-  features: string[];
-  improvements: string[];
-  fixes: string[];
-  maintenance: string[];
-}
-
-export function categorizeCommits(
-  commits: CommitEntry[],
-  repository?: string,
-): CategorizedCommitGroups;
-
-export function formatCategorizedChangelog(options: {
-  commits: CommitEntry[];
-  prevTag?: string | null;
-  tag: string;
-  repository?: string;
-  allowHtmlDetails?: boolean;
-}): string;
+export function formatSimpleCommitList(commits: CommitEntry[]): string[];
 
 export function buildInAppUpdateNotes(
   version: string,

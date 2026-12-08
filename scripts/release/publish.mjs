@@ -65,10 +65,12 @@ export function buildUpdaterManifest({
     platforms['darwin-x86_64'] = macEntry;
     platforms['darwin-universal'] = macEntry;
   }
+  if (winX64Entry) platforms['windows-x64'] = undefined;
   if (winX64Entry) platforms['windows-x86_64'] = winX64Entry;
   if (winArm64Entry) platforms['windows-aarch64'] = winArm64Entry;
   if (linuxX64Entry) platforms['linux-x86_64'] = linuxX64Entry;
   if (linuxArm64Entry) platforms['linux-aarch64'] = linuxArm64Entry;
+  delete platforms['windows-x64'];
 
   if (Object.keys(platforms).length === 0) {
     return null;
@@ -151,72 +153,37 @@ export async function assembleRelease({
 }
 
 /**
- * Parses raw commit entries `{ fullSha, shortSha, subject, body }[]` into
- * structured Conventional Commit groups for readable release notes.
+ * Formats commits into concise, single-line bullet items (filtering out
+ * version-bump / CI noise unless no user-facing commits exist).
  */
-export function categorizeCommits(commits, repository = 'james-6-23/ModelProbe') {
-  const groups = {
-    features: [],
-    improvements: [],
-    fixes: [],
-    maintenance: [],
-  };
+export function formatSimpleCommitList(commits) {
+  if (!commits || commits.length === 0) return [];
+
+  const userFacing = [];
+  const fallback = [];
 
   for (const commit of commits) {
-    const rawSubject = (commit.subject || '').trim();
-    if (!rawSubject) continue;
+    const raw = (commit.subject || '').trim();
+    if (!raw) continue;
 
-    const match = CONVENTIONAL_RE.exec(rawSubject);
-    const type = match?.groups?.type?.toLowerCase() ?? 'other';
-    const scope = match?.groups?.scope?.trim() ?? '';
-    const subject = match?.groups?.subject?.trim() ?? rawSubject;
-    const isReleaseBump =
-      type === 'chore' &&
-      (scope === 'release' || /^bump version\b/i.test(subject));
+    const match = CONVENTIONAL_RE.exec(raw);
+    const type = match?.groups?.type?.toLowerCase() ?? '';
+    const scope = match?.groups?.scope?.toLowerCase() ?? '';
+    const cleanText = (match?.groups?.subject ?? raw).trim();
 
-    // Extract bullet items (`- ...` or `* ...`) from commit body for rich detail
-    const bodyBullets = [];
-    const lines = (commit.body || '')
-      .replace(/\r\n?/g, '\n')
-      .split('\n')
-      .map((l) => l.trim());
-    let currentBullet = '';
-    for (const line of lines) {
-      if (/^(?:signed-off-by|co-authored-by):/i.test(line)) continue;
-      const bulletMatch = /^[-*]\s+(.+)$/.exec(line);
-      if (bulletMatch) {
-        if (currentBullet) bodyBullets.push(currentBullet);
-        currentBullet = bulletMatch[1].trim();
-      } else if (currentBullet && line !== '') {
-        currentBullet = `${currentBullet} ${line}`;
-      } else if (line === '' && currentBullet) {
-        bodyBullets.push(currentBullet);
-        currentBullet = '';
-      }
-    }
-    if (currentBullet) bodyBullets.push(currentBullet);
+    const isInternalNoise =
+      ['ci', 'build', 'test', 'chore'].includes(type) ||
+      scope === 'release' ||
+      /^bump version\b/i.test(cleanText);
 
-    const commitLink = commit.fullSha
-      ? `[\`${commit.shortSha}\`](https://github.com/${repository}/commit/${commit.fullSha})`
-      : `\`${commit.shortSha}\``;
-    const scopePrefix = scope ? `**\`${scope}\`** — ` : '';
-    const formatted = [
-      `- ${scopePrefix}${subject} (${commitLink})`,
-      ...bodyBullets.map((b) => `  - ${b}`),
-    ].join('\n');
-
-    if (isReleaseBump || ['ci', 'build', 'chore', 'test', 'docs'].includes(type)) {
-      groups.maintenance.push(formatted);
-    } else if (type === 'feat') {
-      groups.features.push(formatted);
-    } else if (type === 'fix') {
-      groups.fixes.push(formatted);
-    } else {
-      groups.improvements.push(formatted);
+    const line = `- ${cleanText}`;
+    fallback.push(line);
+    if (!isInternalNoise) {
+      userFacing.push(line);
     }
   }
 
-  return groups;
+  return userFacing.length > 0 ? userFacing : fallback;
 }
 
 function readGitHistoryForTag(tag) {
@@ -234,16 +201,10 @@ function readGitHistoryForTag(tag) {
     const prevTag =
       tagIdx >= 0 ? sortedTags[tagIdx + 1] || null : sortedTags[0] || null;
     const range = prevTag ? `${prevTag}..${tag}` : tag;
+
     const raw = execFileSync(
       'git',
-      [
-        'log',
-        '--no-merges',
-        '--format=%H%x1f%h%x1f%s%x1f%b%x1e',
-        range,
-        '-n',
-        '40',
-      ],
+      ['log', '--no-merges', '--format=%H%x1f%h%x1f%s%x1e', range, '-n', '30'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
     );
 
@@ -252,13 +213,12 @@ function readGitHistoryForTag(tag) {
       .map((record) => record.trim())
       .filter(Boolean)
       .map((record) => {
-        const [fullSha = '', shortSha = '', subject = '', body = ''] =
+        const [fullSha = '', shortSha = '', subject = ''] =
           record.split('\x1f');
         return {
           fullSha: fullSha.trim(),
           shortSha: shortSha.trim(),
           subject: subject.trim(),
-          body: body.trim(),
         };
       });
 
@@ -268,82 +228,18 @@ function readGitHistoryForTag(tag) {
   }
 }
 
-export function formatCategorizedChangelog({
-  commits,
-  prevTag = null,
-  tag,
-  repository = 'james-6-23/ModelProbe',
-  allowHtmlDetails = true,
-}) {
-  if (!commits || commits.length === 0) return '';
-
-  const groups = categorizeCommits(commits, repository);
-  const sections = [];
-
-  if (groups.features.length > 0) {
-    sections.push(`### ✨ 新功能 · Features\n\n${groups.features.join('\n')}`);
-  }
-  if (groups.improvements.length > 0) {
-    sections.push(
-      `### ⚡ 性能与体验 · Performance & UX\n\n${groups.improvements.join('\n')}`,
-    );
-  }
-  if (groups.fixes.length > 0) {
-    sections.push(`### 🐛 问题修复 · Bug Fixes\n\n${groups.fixes.join('\n')}`);
-  }
-
-  if (groups.maintenance.length > 0) {
-    if (
-      allowHtmlDetails &&
-      (groups.features.length > 0 ||
-        groups.improvements.length > 0 ||
-        groups.fixes.length > 0)
-    ) {
-      sections.push(
-        `<details>\n<summary>🔧 构建与维护 · Build & Maintenance (${groups.maintenance.length})</summary>\n\n${groups.maintenance.join('\n')}\n\n</details>`,
-      );
-    } else {
-      sections.push(
-        `### 🔧 构建与维护 · Build & Maintenance\n\n${groups.maintenance.join('\n')}`,
-      );
-    }
-  }
-
-  if (prevTag && tag) {
-    sections.push(
-      `**完整变更对比 · Full Changelog**: [\`${prevTag}...${tag}\`](https://github.com/${repository}/compare/${prevTag}...${tag})`,
-    );
-  }
-
-  return sections.join('\n\n');
-}
-
-/**
- * Pure-Markdown release notes embedded into `latest.json` for the in-app
- * Software Update preview (`SettingsScreen` -> `<MarkdownContent />`).
- */
 export function buildInAppUpdateNotes(
   version,
   tag,
-  repository = 'james-6-23/ModelProbe',
+  _repository = 'james-6-23/ModelProbe',
   historyOverride = null,
 ) {
-  const { prevTag, commits } = historyOverride ?? readGitHistoryForTag(tag);
-  const changelog = formatCategorizedChangelog({
-    commits,
-    prevTag,
-    tag,
-    repository,
-    allowHtmlDetails: false,
-  });
-  if (changelog) return changelog;
-  return `ModelProbe \`v${version}\` 已发布，包含稳定性与体验优化。`;
+  const { commits } = historyOverride ?? readGitHistoryForTag(tag);
+  const items = formatSimpleCommitList(commits);
+  if (items.length > 0) return items.join('\n');
+  return `- ModelProbe v${version} 常规优化与问题修复`;
 }
 
-/**
- * Interactive GitHub Release body with 1-click direct asset links, OS package
- * recommendations, categorized changelog, and collapsible troubleshooting/CLI drawers.
- */
 export function buildReleaseNotes(
   version,
   tag,
@@ -356,79 +252,31 @@ export function buildReleaseNotes(
     `https://github.com/${repository}/releases/download/${tag}/${file}`;
 
   const { prevTag, commits } = historyOverride ?? readGitHistoryForTag(tag);
-  const changelog = formatCategorizedChangelog({
-    commits,
-    prevTag,
-    tag,
-    repository,
-    allowHtmlDetails: true,
-  });
+  const items = formatSimpleCommitList(commits);
 
-  const changelogSection = changelog
-    ? `\n## 🚀 更新内容 · What's Changed${prevTag ? ` (since \`${prevTag}\`)` : ''}\n\n${changelog}\n\n---\n`
-    : '';
+  const changelogBlock =
+    items.length > 0
+      ? `### 更新内容\n\n${items.join('\n')}${
+          prevTag
+            ? `\n\n完整变更对比：[${prevTag}...${tag}](https://github.com/${repository}/compare/${prevTag}...${tag})`
+            : ''
+        }\n\n`
+      : '';
 
-  return `> **ModelProbe \`${tag}\`** — AI 接口协议探测、真假模型验真与密钥批量测活桌面工作台。
-> 已安装旧版本的用户无需手动下载，可直接在应用内 **「设置 → 关于与更新 → 检查更新」** 一键热更新升级。
+  return `${changelogBlock}### 下载安装
 
-## 📥 一键下载安装 · Quick Downloads
+| 系统 | 下载链接 | 说明 |
+| :--- | :--- | :--- |
+| **macOS** | [安装包 (.dmg)](${dl(`${stem}-macos-universal.dmg`)}) | Apple Silicon (M 系列) 与 Intel 通用 |
+| **Windows (64位)** | [安装版 (.exe)](${dl(`${stem}-windows-x64-setup.exe`)}) · [免安装版 (.zip)](${dl(`${stem}-windows-x64-portable.zip`)}) · [MSI](${dl(`${stem}-windows-x64.msi`)}) | Windows 10 / 11 常规 64 位电脑 |
+| **Windows (ARM64)** | [安装版 (.exe)](${dl(`${stem}-windows-arm64-setup.exe`)}) · [免安装版 (.zip)](${dl(`${stem}-windows-arm64-portable.zip`)}) | ARM 架构 Windows 设备 |
+| **Linux (x64)** | [deb](${dl(`${stem}-linux-x64.deb`)}) · [AppImage](${dl(`${stem}-linux-x64.AppImage`)}) · [rpm](${dl(`${stem}-linux-x64.rpm`)}) | 常规 64 位 Linux |
+| **Linux (ARM64)** | [deb](${dl(`${stem}-linux-arm64.deb`)}) · [AppImage](${dl(`${stem}-linux-arm64.AppImage`)}) · [rpm](${dl(`${stem}-linux-arm64.rpm`)}) | ARM64 Linux |
+| **命令行 CLI** | [macOS](${dl(`${cliStem}-macos-universal.tar.gz`)}) · [Linux x64](${dl(`${cliStem}-linux-x64.tar.gz`)}) · [Linux ARM64](${dl(`${cliStem}-linux-arm64.tar.gz`)}) | Windows 版 CLI 已内置于免安装 \`.zip\` 中 |
 
-> [!TIP]
-> **快速选包指南**：
-> - **🍎 macOS**：直接下载 **[macOS 通用安装包 (.dmg)](${dl(`${stem}-macos-universal.dmg`)})**（单包同时原生支持 Apple Silicon M1–M4 与 Intel 芯片）。
-> - **🪟 Windows**：常规 64 位电脑选 **[Windows x64 安装版 (Setup.exe)](${dl(`${stem}-windows-x64-setup.exe`)})**，免安装即开即用选 **[绿色便携版 (.zip)](${dl(`${stem}-windows-x64-portable.zip`)})**。
-> - **🐧 Linux**：Ubuntu / Debian 选 **[.deb](${dl(`${stem}-linux-x64.deb`)})**，Fedora / RHEL 选 **[.rpm](${dl(`${stem}-linux-x64.rpm`)})**，跨发行版免安装选 **[.AppImage](${dl(`${stem}-linux-x64.AppImage`)})**。
-
-| 平台与架构 | 推荐桌面安装包（点击直接下载） | 备选格式 / 免安装版 | Headless CLI 命令行 |
-| :--- | :--- | :--- | :--- |
-| **🍎 macOS · Universal**<br><sub>Apple Silicon (M1–M4) + Intel 通用</sub> | **[📦 下载 \`.dmg\` 安装包（推荐）](${dl(`${stem}-macos-universal.dmg`)})** | [\`.app.tar.gz\` 应用归档](${dl(`${stem}-macos-universal.app.tar.gz`)}) | [\`modelprobe-cli\` (.tar.gz)](${dl(`${cliStem}-macos-universal.tar.gz`)}) |
-| **🪟 Windows · x64**<br><sub>Windows 10 / 11 64 位标准版</sub> | **[📦 下载 \`Setup.exe\` 安装包（推荐）](${dl(`${stem}-windows-x64-setup.exe`)})** | [\`.msi\` 安装包](${dl(`${stem}-windows-x64.msi`)}) · [\`Portable.zip\` 免安装版](${dl(`${stem}-windows-x64-portable.zip`)}) | 内置于 [\`Portable.zip\`](${dl(`${stem}-windows-x64-portable.zip`)}) |
-| **🪟 Windows · ARM64**<br><sub>Surface / Snapdragon X 原生版</sub> | **[📦 下载 \`ARM64 Setup.exe\`](${dl(`${stem}-windows-arm64-setup.exe`)})** | [\`Portable.zip\` 免安装版](${dl(`${stem}-windows-arm64-portable.zip`)}) | 内置于 [\`Portable.zip\`](${dl(`${stem}-windows-arm64-portable.zip`)}) |
-| **🐧 Linux · x86_64**<br><sub>Ubuntu / Debian / Fedora / Arch (amd64)</sub> | **[📦 下载 \`.deb\` (Ubuntu/Debian)](${dl(`${stem}-linux-x64.deb`)})** · **[\`.AppImage\`](${dl(`${stem}-linux-x64.AppImage`)})** | [\`.rpm\` (Fedora/RHEL)](${dl(`${stem}-linux-x64.rpm`)}) | [\`modelprobe-cli\` (.tar.gz)](${dl(`${cliStem}-linux-x64.tar.gz`)}) |
-| **🐧 Linux · ARM64**<br><sub>ARM64 Linux 桌面与服务器 (aarch64)</sub> | **[📦 下载 \`.deb\` (ARM64)](${dl(`${stem}-linux-arm64.deb`)})** · **[\`.AppImage\`](${dl(`${stem}-linux-arm64.AppImage`)})** | [\`.rpm\` (ARM64)](${dl(`${stem}-linux-arm64.rpm`)}) | [\`modelprobe-cli\` (.tar.gz)](${dl(`${cliStem}-linux-arm64.tar.gz`)}) |
-
----
-${changelogSection}
-## 🛠️ 常见问题与校验指南（点击展开）
-
-<details>
-<summary><b>🍎 macOS 首次打开提示「已损坏」或「无法验证开发者」怎么办？</b></summary>
-
-当前开源社区构建包采用 Ad-hoc 本地签名（暂未绑定商业 Apple Developer ID 公证）。将 \`ModelProbe.app\` 拖入 \`/Applications\`（应用程序）目录后，在终端执行以下一行命令即可移除隔离属性正常打开：
-
-\`\`\`bash
-sudo xattr -rd com.apple.quarantine /Applications/ModelProbe.app
-\`\`\`
-
-</details>
-
-<details>
-<summary><b>⌨️ Headless CLI 命令行快速安装与使用</b></summary>
-
-无需启动 GUI 桌面端，即可在终端、服务器或 CI 流水线中秒测任意 AI 接口与真假模型：
-
-\`\`\`bash
-# macOS (Apple Silicon + Intel 通用) 一键下载解压
-curl -fsSL ${dl(`${cliStem}-macos-universal.tar.gz`)} | tar -xz
-./modelprobe --help
-
-# Linux x86_64 一键下载解压
-curl -fsSL ${dl(`${cliStem}-linux-x64.tar.gz`)} | tar -xz
-./modelprobe --help
-\`\`\`
-
-</details>
-
-<details>
-<summary><b>🔐 SHA-256 完整性校验与签名热更新机制</b></summary>
-
-- 本次发版的所有安装包、便携包与 CLI 归档的 SHA-256 摘要均记录在 [\`${CHECKSUMS_FILE}\`](${dl(CHECKSUMS_FILE)}) 中，下载后可在同目录执行校验：
-  \`\`\`bash
-  shasum -a 256 -c ${CHECKSUMS_FILE} --ignore-missing
-  \`\`\`
-- 应用内热更新源 [\`${UPDATER_MANIFEST_FILE}\`](${dl(UPDATER_MANIFEST_FILE)}) 与各平台 \`.sig\` 签名文件由 Tauri Minisign 私钥签发，桌面端在替换升级前会强制校验证书签名。
-
-</details>
+- **旧版升级**：已安装用户可在应用内「设置 → 关于与更新」直接检查更新。
+- **macOS 首次打开**：若提示无法打开，拖入「应用程序」后在终端运行：\`sudo xattr -rd com.apple.quarantine /Applications/ModelProbe.app\`
+- **文件校验**：所有安装包哈希值见 [SHA256SUMS](${dl(CHECKSUMS_FILE)})。
 `;
 }
 
@@ -492,7 +340,6 @@ async function main() {
     throw new Error('GH_REPO environment variable is required');
   }
 
-  // Verify immutable tag -> commit SHA did not drift while builds were running
   const commit = JSON.parse(
     gh([
       'api',
@@ -528,7 +375,6 @@ async function main() {
 
   const isPrerelease = version.includes('-');
 
-  // Step 1: Create or update as draft first while uploading all assets atomically
   if (!release) {
     release = JSON.parse(
       gh(
@@ -554,7 +400,6 @@ async function main() {
     '--clobber',
   ]);
 
-  // Step 2: Atomically flip draft -> published once 100% of assets are uploaded
   if (!keepDraft) {
     release = JSON.parse(
       gh(
