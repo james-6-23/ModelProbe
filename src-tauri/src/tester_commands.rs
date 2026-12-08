@@ -413,8 +413,9 @@ pub async fn tester_detect_endpoint(
     let s = shared.inner().clone();
     let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
 
+    let http = s.tester_http();
     detect_endpoint(
-        &s.tester_http,
+        &http,
         DetectEndpointRequest {
             base_url: input.base_url,
             raw_url_mode: input.raw_url_mode,
@@ -466,8 +467,9 @@ pub async fn tester_probe_models(
     let started_at = chrono::Utc::now();
     let started = std::time::Instant::now();
 
+    let http = s.tester_http();
     let results = run_probe_batch(
-        &s.tester_http,
+        &http,
         BatchProbeOptions {
             run_id: run_id.clone(),
             base_url: input.base_url.clone(),
@@ -515,7 +517,7 @@ pub async fn tester_probe_models(
             models_failed,
             summary_json,
             profile: Some(input.profile),
-            custom_prompt: if input.profile == ProbeProfile::Custom {
+            custom_prompt: if input.profile != ProbeProfile::Ping {
                 custom_prompt
             } else {
                 None
@@ -578,7 +580,7 @@ pub async fn tester_chat_stream(
 
     let run_id = Uuid::new_v4().to_string();
     let (guard, cancel_rx) = RunCleanupGuard::register(s.clone(), run_id.clone());
-    let http = s.tester_http.clone();
+    let http = s.tester_http();
 
     let req = ChatStreamRequest {
         base_url: input.base_url,
@@ -604,13 +606,35 @@ pub async fn tester_chat_stream(
     Ok(TesterChatStreamResult { run_id })
 }
 
+fn read_system_clipboard_text() -> Option<String> {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if let Ok(text) = clipboard.get_text() {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    // On macOS, rich/HTML pasteboard entries occasionally fail arboard's UTF-8
+    // read; fall back to `pbpaste` only when arboard fails.
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = std::process::Command::new("pbpaste").output() {
+            if output.status.success() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub async fn tester_peek_clipboard() -> Result<TesterClipboardPeek, String> {
     let peek = tokio::task::spawn_blocking(|| {
-        let Ok(mut clipboard) = arboard::Clipboard::new() else {
-            return empty_clipboard_peek();
-        };
-        let Ok(text) = clipboard.get_text() else {
+        let Some(text) = read_system_clipboard_text() else {
             return empty_clipboard_peek();
         };
         peek_clipboard_text(&text)
@@ -623,12 +647,7 @@ pub async fn tester_peek_clipboard() -> Result<TesterClipboardPeek, String> {
 #[tauri::command]
 pub async fn tester_consume_clipboard() -> Result<Option<ParsedEndpointInput>, String> {
     let parsed = tokio::task::spawn_blocking(|| {
-        let Ok(mut clipboard) = arboard::Clipboard::new() else {
-            return None;
-        };
-        let Ok(text) = clipboard.get_text() else {
-            return None;
-        };
+        let text = read_system_clipboard_text()?;
         let parsed = parse_endpoint_input(&text);
         if parsed.base_url.is_none() && parsed.api_keys.is_empty() {
             None
@@ -908,7 +927,7 @@ pub async fn tester_models_catalog_refresh(
     let force = input.map(|i| i.force).unwrap_or(true);
     shared
         .models_catalog
-        .refresh(&shared.catalog_http, force)
+        .refresh(&shared.catalog_http(), force)
         .await
         .map_err(|e| ui(&shared, modelprobe_core::Error::Other(e)))
 }

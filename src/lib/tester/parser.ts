@@ -6,21 +6,196 @@ const ZERO_WIDTH_RE = /[\u200B\u200C\u200D\uFEFF\u2060]/g;
 const PLACEHOLDER_KEYS = new Set([
   'your_api_key',
   'your-api-key',
+  'your_openai_api_key',
+  'your-openai-api-key',
   'your_key',
   'your-key',
   'api_key',
   'api-key',
+  'api_key_here',
+  'sk-your-key',
+  'sk-your-api-key',
   'sk-xxx',
   'sk-xxxx',
   'sk-xxxxx',
+  'sk-xxxxxxxx',
+  'sk-xxxxxxxxxxxx',
   'sk-...',
   'dummy',
   'placeholder',
   'replace_me',
+  'replace-me',
+  'changeme',
+]);
+
+const MODEL_ID_PREFIXES: readonly string[] = [
+  'gpt-',
+  'gpt_',
+  'claude-',
+  'claude_',
+  'gemini-',
+  'gemini_',
+  'deepseek-',
+  'deepseek_',
+  'qwen',
+  'llama',
+  'mistral',
+  'codex-',
+  'o1-',
+  'o3-',
+  'o4-',
+  'glm-',
+  'kimi-',
+  'text-embedding',
+  'whisper',
+  'dall-e',
+  'tts-',
+  'bge-',
+  'jina-',
+  'rerank',
+  'embed-',
+  'embedding-',
+  'meta-',
+  'google-',
+  'openai-',
+  'anthropic-',
+  'cohere-',
+  'moonshot-',
+  'yi-',
+  'baichuan',
+  'internlm',
+  'minimax',
+  'doubao',
+  'ernie',
+  'spark-',
+  'hunyuan',
+  'step-',
+  'sonar-',
+  'command-',
+  'gemma-',
+  'phi-',
+  'mixtral',
+  'pixtral',
+  'devstral',
+  'magistral',
+  'granite',
+  'nova-',
+  'titan-',
+  'jamba-',
+  'grok-',
+  'flux-',
+  'sdxl',
+  'midjourney',
+  'sora-',
+];
+
+const NON_KEY_PREFIX_SEGMENTS = new Set([
+  'http',
+  'https',
+  'www',
+  'utf',
+  'iso',
+  'sha',
+  'md5',
+  'base64',
+  'uuid',
+  'null',
+  'true',
+  'false',
+  'model',
+  'models',
+  'chat',
+  'completions',
+  'messages',
+  'responses',
+  'bearer',
+  'content',
+  'application',
+  'text',
+  'image',
+  'audio',
+  'video',
+  'file',
+  'data',
+  'error',
+  'status',
+  'version',
+  'release',
+  'build',
+  'commit',
+  'branch',
+  'feature',
+  'fix',
+  'chore',
+  'docs',
+  'test',
+  'tests',
+  'spec',
+  'config',
+  'setting',
+  'settings',
+  'option',
+  'options',
+  'param',
+  'params',
+  'header',
+  'headers',
+  'request',
+  'response',
+  'client',
+  'server',
+  'endpoint',
+  'anthropic',
+  'openai',
+  'google',
+  'gemini',
+  'claude',
+  'deepseek',
+  'qwen',
+  'llama',
+  'mistral',
+  'codex',
+  'gpt',
+]);
+
+const KEY_LINE_LABELS = new Set([
+  'key',
+  'api key',
+  'api_key',
+  'api-key',
+  'apikey',
+  'token',
+  'api token',
+  'api_token',
+  'api-token',
+  'auth token',
+  'auth_token',
+  'auth-token',
+  'access token',
+  'access_token',
+  'access-token',
+  'bearer token',
+  'bearer_token',
+  'bearer-token',
+  'secret',
+  'secret key',
+  'secret_key',
+  'secret-key',
+  'api secret',
+  'api_secret',
+  'api-secret',
+  '密钥',
+  '接口密钥',
+  'api密钥',
+  'api 密钥',
+  '令牌',
 ]);
 
 const WRAPPED_KEY_LINE_RE =
   /^(?:.*?(?:key|api[_-]?key|token|secret|密钥|令牌)\s*:\s*|.*?\b)?(?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]*$/i;
+
+const WRAPPED_LABELED_CUSTOM_KEY_RE =
+  /^(?:.*?(?:key|api[_-]?key|token|secret|密钥|令牌)\s*:\s*)([a-z][a-z0-9]{1,11}[_-][A-Za-z0-9._-]{0,12})$/i;
 
 const CONTINUATION_TOKEN_RE = /^[A-Za-z0-9._-]{8,}$/;
 
@@ -32,11 +207,23 @@ const HEADER_OR_ENV_KEY_PATTERNS: readonly RegExp[] = [
   /x-api-key\s*:\s*["']?([^\s"'`,;\\]+)["']?/gi,
   /x-goog-api-key\s*:\s*["']?([^\s"'`,;\\]+)["']?/gi,
   /\b[A-Z0-9_]*API_KEY\s*=\s*["']?([^\s"'`,;\\]+)["']?/g,
-  /\bANTHROPIC_AUTH_TOKEN\s*=\s*["']?([^\s"'`,;\\]+)["']?/g,
+  /\b[A-Z0-9_]*AUTH_TOKEN\s*=\s*["']?([^\s"'`,;\\]+)["']?/g,
+  /\bOPENAI_KEY\s*=\s*["']?([^\s"'`,;\\]+)["']?/g,
 ];
 
 const STANDALONE_KEY_RE =
   /(^|[^A-Za-z0-9_-])((?:sk-[A-Za-z0-9._-]{12,})|(?:AIza[A-Za-z0-9_-]{20,})|(?:nvapi-[A-Za-z0-9_-]{16,})|(?:xai-[A-Za-z0-9_-]{16,})|(?:gsk_[A-Za-z0-9]{16,})|(?:hf_[A-Za-z0-9]{16,}))(?=$|[^A-Za-z0-9._-])/g;
+
+const PREFIXED_CUSTOM_KEY_RE =
+  /^([A-Za-z][A-Za-z0-9]{1,11})(?:[_-](?:v\d+|live|test|prod|dev|api|key|proj|org|svc|pub|sec))?[_-]([A-Za-z0-9._-]{16,})$/;
+
+const UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+const ZHIPU_DOTTED_KEY_RE = /^[0-9a-fA-F]{16,64}\.[A-Za-z0-9_-]{12,64}$/;
+
+const JWT_KEY_RE =
+  /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
 const URL_RE = /https?:\/\/[^\s"'<>`\\]+/i;
 
@@ -74,23 +261,281 @@ function stripOuterQuotesAndPunct(token: string): string {
   return s.trim();
 }
 
+function looksLikeModelPrefix(token: string): boolean {
+  const lower = token.toLowerCase();
+  return MODEL_ID_PREFIXES.some((p) => lower.startsWith(p));
+}
+
 function isPlaceholderKey(key: string): boolean {
+  if (key.length < 12 || key.length > 512) return true;
+  if (
+    /\s/.test(key) ||
+    key.includes('...') ||
+    key.includes('…') ||
+    key.includes('*') ||
+    key.includes('•') ||
+    key.startsWith('$') ||
+    key.startsWith('<') ||
+    /^https?:\/\//i.test(key)
+  ) {
+    return true;
+  }
   const lower = key.toLowerCase();
-  if (lower.length < 12) return true;
   if (PLACEHOLDER_KEYS.has(lower)) return true;
   if (/^\$?[A-Z0-9_]+$/.test(key) && key.includes('_')) return true;
-  if (/^sk-x+$/i.test(key) || /^sk-\*+$/i.test(key)) return true;
+  if (/^sk-[x-]+$/i.test(key) || /^sk-\*+$/i.test(key)) return true;
+  if (new Set(key).size <= 2) return true;
+  return false;
+}
+
+interface EntropyStats {
+  len: number;
+  upper: number;
+  lower: number;
+  digit: number;
+  hex: number;
+  sep: number;
+  maxAlnumRun: number;
+  transitions: number;
+  distinct: number;
+}
+
+function measureEntropyStats(s: string): EntropyStats {
+  let upper = 0;
+  let lower = 0;
+  let digit = 0;
+  let hex = 0;
+  let sep = 0;
+  let maxAlnumRun = 0;
+  let curAlnumRun = 0;
+  let transitions = 0;
+  let prevClass = -1;
+  const distinct = new Set<string>();
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    const code = s.charCodeAt(i);
+    distinct.add(ch);
+    let cls = -1;
+    if (code >= 65 && code <= 90) {
+      upper += 1;
+      cls = 0;
+      if (code <= 70) hex += 1;
+    } else if (code >= 97 && code <= 122) {
+      lower += 1;
+      cls = 1;
+      if (code <= 102) hex += 1;
+    } else if (code >= 48 && code <= 57) {
+      digit += 1;
+      hex += 1;
+      cls = 2;
+    } else if (ch === '-' || ch === '_' || ch === '.') {
+      sep += 1;
+    }
+
+    if (cls !== -1) {
+      curAlnumRun += 1;
+      if (curAlnumRun > maxAlnumRun) maxAlnumRun = curAlnumRun;
+      if (prevClass !== -1 && cls !== prevClass) {
+        transitions += 1;
+      }
+      prevClass = cls;
+    } else {
+      curAlnumRun = 0;
+      prevClass = -1;
+    }
+  }
+
+  return {
+    len: s.length,
+    upper,
+    lower,
+    digit,
+    hex,
+    sep,
+    maxAlnumRun,
+    transitions,
+    distinct: distinct.size,
+  };
+}
+
+/**
+ * Matches non-`sk-` custom-prefixed high-entropy API keys such as
+ * `dahl_...`, `fw_...`, `pplx-...`, `tgp_v1_...`, `csk-...`, `r8_...`, `ms-...`.
+ */
+function looksLikePrefixedHighEntropyKey(token: string): boolean {
+  if (token.length < 20 || token.length > 256) return false;
+  if (token.includes('..')) return false;
+  if (isPlaceholderKey(token)) return false;
+  if (looksLikeModelPrefix(token)) return false;
+
+  const m = PREFIXED_CUSTOM_KEY_RE.exec(token);
+  if (!m || !m[1] || !m[2]) return false;
+  const firstSegment = m[1].toLowerCase();
+  const tail = m[2];
+  if (NON_KEY_PREFIX_SEGMENTS.has(firstSegment)) return false;
+
+  const stats = measureEntropyStats(tail);
+  if (stats.distinct < 8) return false;
+
+  // Branch A: Mixed-case + digits (base62 / base64url)
+  if (
+    stats.len >= 16 &&
+    (stats.upper >= 3 || (stats.upper >= 2 && stats.digit >= 2)) &&
+    stats.lower >= 2 &&
+    stats.digit >= 1 &&
+    stats.maxAlnumRun >= 12 &&
+    stats.sep <= 4 &&
+    stats.transitions * 4 >= stats.len
+  ) {
+    return true;
+  }
+
+  // Branch B: Pure hex or UUID-like hex tail (e.g. pplx-<hex>, ms-<uuid>)
+  if (
+    stats.hex >= 32 &&
+    /^[0-9a-fA-F-]+$/.test(tail) &&
+    stats.digit >= 4 &&
+    stats.hex - stats.digit >= 4
+  ) {
+    return true;
+  }
+
+  // Branch C: Interleaved lowercase + digits (base36 / base32, e.g. csk-...)
+  if (
+    stats.len >= 24 &&
+    stats.upper === 0 &&
+    stats.lower >= 4 &&
+    stats.digit >= 4 &&
+    stats.sep <= 1 &&
+    stats.maxAlnumRun >= 20 &&
+    stats.transitions >= 6
+  ) {
+    return true;
+  }
+
+  // Branch D: Mixed-case letters-only high-entropy tail (base52/base64 with 0 digits by chance)
+  if (
+    stats.len >= 20 &&
+    stats.sep === 0 &&
+    stats.upper >= 4 &&
+    stats.lower >= 4 &&
+    stats.maxAlnumRun >= 20 &&
+    stats.transitions * 4 >= stats.len
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Matches bare (unprefixed) high-entropy secrets such as UUIDs, 32+ char hex,
+ * Zhipu `<hex>.<secret>`, JWTs, or random base62/base64 tokens.
+ * Only used when paired with an endpoint URL or inside a dedicated Key Pool box.
+ */
+function looksLikeBareHighEntropyKey(token: string): boolean {
+  if (token.length < 24 || token.length > 512) return false;
+  if (token.includes('..') || token.includes('/') || token.includes(':')) {
+    return false;
+  }
+  if (isPlaceholderKey(token)) return false;
+  if (looksLikeModelPrefix(token)) return false;
+
+  // 1) UUID
+  if (UUID_RE.test(token)) {
+    return new Set(token.replace(/-/g, '').toLowerCase()).size >= 6;
+  }
+
+  // 2) Zhipu dotted `<hex>.<alnum>` or JWT `eyJ...`
+  if (ZHIPU_DOTTED_KEY_RE.test(token)) {
+    const [head, tail] = token.split('.');
+    if (head && tail) {
+      const hs = measureEntropyStats(head);
+      const ts = measureEntropyStats(tail);
+      if (hs.digit >= 4 && hs.hex - hs.digit >= 4 && ts.distinct >= 8) {
+        return true;
+      }
+    }
+  }
+  if (JWT_KEY_RE.test(token)) {
+    return true;
+  }
+
+  // 3) Pure hex secret (32..128 hex chars)
+  if (/^[0-9a-fA-F]{32,128}$/.test(token)) {
+    const stats = measureEntropyStats(token);
+    if (
+      stats.digit >= 4 &&
+      stats.hex - stats.digit >= 4 &&
+      stats.distinct >= 8
+    ) {
+      return true;
+    }
+  }
+
+  // 4) Unprefixed high-entropy alphanumeric/base64 token
+  if (!/^[A-Za-z0-9._+=/-]+$/.test(token) || token.includes('/')) {
+    return false;
+  }
+  const stats = measureEntropyStats(token);
+  if (stats.distinct < 8 || stats.sep > 2) return false;
+
+  if (
+    stats.upper >= 3 &&
+    stats.lower >= 3 &&
+    stats.digit >= 2 &&
+    stats.transitions * 4 >= stats.len
+  ) {
+    return true;
+  }
+
+  if (
+    stats.upper === 0 &&
+    stats.lower >= 4 &&
+    stats.digit >= 4 &&
+    stats.sep === 0 &&
+    stats.transitions * 4 >= stats.len
+  ) {
+    return true;
+  }
+
+  if (
+    stats.len >= 28 &&
+    stats.upper >= 5 &&
+    stats.lower >= 5 &&
+    stats.sep === 0 &&
+    stats.transitions * 4 >= stats.len
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Returns true if a single token looks like a standalone API key (known prefix,
+ * custom `<prefix>[_-]<high-entropy>` key, or optionally bare high-entropy secret).
+ */
+export function looksLikeApiKeyToken(
+  token: string,
+  allowBareHighEntropy = false,
+): boolean {
+  const cleaned = stripOuterQuotesAndPunct(token);
+  if (!cleaned || isPlaceholderKey(cleaned)) return false;
+  if (/^sk-[A-Za-z0-9._-]{12,}$/.test(cleaned)) return true;
+  if (/^AIza[A-Za-z0-9_-]{20,}$/.test(cleaned)) return true;
+  if (/^(?:nvapi-|xai-)[A-Za-z0-9_-]{16,}$/.test(cleaned)) return true;
+  if (/^(?:gsk_|hf_)[A-Za-z0-9]{16,}$/.test(cleaned)) return true;
+  if (looksLikePrefixedHighEntropyKey(cleaned)) return true;
+  if (allowBareHighEntropy && looksLikeBareHighEntropyKey(cleaned)) return true;
   return false;
 }
 
 function looksLikeKeyOrUrl(token: string): boolean {
   const lower = token.toLowerCase();
   if (lower.startsWith('http://') || lower.startsWith('https://')) return true;
-  if (/^sk-[a-z0-9._-]{12,}$/i.test(token)) return true;
-  if (/^aiza[a-z0-9_-]{20,}$/i.test(token)) return true;
-  if (/^(?:nvapi-|xai-)[a-z0-9_-]{16,}$/i.test(token)) return true;
-  if (/^(?:gsk_|hf_)[a-z0-9]{16,}$/i.test(token)) return true;
-  return false;
+  return looksLikeApiKeyToken(token, false);
 }
 
 function preprocessLines(raw: string): string[] {
@@ -106,13 +551,20 @@ function preprocessLines(raw: string): string[] {
     filtered.push(line);
   }
 
-  // Step 2: Stitch wrapped keys split across lines (e.g. "key: sk-\nabcdef...")
+  // Step 2: Stitch wrapped keys split across lines (e.g. "key: sk-\nabcdef..." or "key: dahl_\nGX9D...")
   const stitched: string[] = [];
   let i = 0;
   while (i < filtered.length) {
     const line = filtered[i]!;
     const trimmedRight = line.trimEnd();
-    if (WRAPPED_KEY_LINE_RE.test(trimmedRight)) {
+    const isKnownWrapped = WRAPPED_KEY_LINE_RE.test(trimmedRight);
+    const customWrappedMatch = isKnownWrapped
+      ? null
+      : WRAPPED_LABELED_CUSTOM_KEY_RE.exec(trimmedRight);
+    const isCustomWrapped =
+      customWrappedMatch !== null && (customWrappedMatch[1]?.length ?? 99) < 16;
+
+    if (isKnownWrapped || isCustomWrapped) {
       let nextIdx = i + 1;
       while (nextIdx < filtered.length && filtered[nextIdx]!.trim() === '') {
         nextIdx += 1;
@@ -123,7 +575,9 @@ function preprocessLines(raw: string): string[] {
           CONTINUATION_TOKEN_RE.test(candidate) &&
           !candidate.includes(':') &&
           !/^https?:\/\//i.test(candidate) &&
-          !/^(?:sk-|AIza|gsk_|xai-|nvapi-|hf_)/i.test(candidate)
+          !/^(?:sk-|AIza|gsk_|xai-|nvapi-|hf_)/i.test(candidate) &&
+          !looksLikePrefixedHighEntropyKey(candidate) &&
+          !(isCustomWrapped && looksLikeModelPrefix(candidate))
         ) {
           stitched.push(`${trimmedRight}${candidate}`);
           i = nextIdx + 1;
@@ -138,7 +592,50 @@ function preprocessLines(raw: string): string[] {
   return stitched;
 }
 
-function extractApiKeys(text: string): string[] {
+function extractLabeledKeyFromLine(line: string): string | null {
+  let trimmed = line.trim();
+  if (!trimmed) return null;
+  // Strip optional leading bullet/emoji and `export `
+  trimmed = trimmed
+    .replace(/^(?:✅|❌|🔑|[-*•])\s+/, '')
+    .replace(/^export\s+/i, '')
+    .trimStart();
+
+  const sepIdx = trimmed.search(/[:=]/);
+  if (sepIdx <= 0) return null;
+
+  const rawLabel = trimmed
+    .slice(0, sepIdx)
+    .trim()
+    .replace(/^["'`*]+|["'`*]+$/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+  if (!KEY_LINE_LABELS.has(rawLabel)) return null;
+
+  let rhs = trimmed.slice(sepIdx + 1).trim();
+  if (!rhs) return null;
+  if (/^bearer\s+/i.test(rhs)) {
+    rhs = rhs.replace(/^bearer\s+/i, '').trim();
+  }
+
+  let token = '';
+  if (rhs.startsWith('"') || rhs.startsWith("'") || rhs.startsWith('`')) {
+    const quote = rhs[0]!;
+    const endQuote = rhs.indexOf(quote, 1);
+    token = endQuote > 1 ? rhs.slice(1, endQuote) : rhs.slice(1);
+  } else {
+    const noComment = rhs.split('#')[0]?.trim() ?? '';
+    token = noComment.split(/[\s,;]+/)[0] ?? '';
+  }
+
+  const cleaned = stripOuterQuotesAndPunct(token);
+  if (!cleaned || isPlaceholderKey(cleaned)) return null;
+  return cleaned;
+}
+
+function extractApiKeys(lines: string[], hasUrl: boolean): string[] {
   const seen = new Set<string>();
   const keys: string[] = [];
 
@@ -151,18 +648,55 @@ function extractApiKeys(text: string): string[] {
     }
   };
 
-  for (const pattern of HEADER_OR_ENV_KEY_PATTERNS) {
-    pattern.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
-      if (match[1]) pushKey(match[1]);
+  for (const line of lines) {
+    // 1) Auth headers and .env assignments
+    for (const pattern of HEADER_OR_ENV_KEY_PATTERNS) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(line)) !== null) {
+        if (match[1]) pushKey(match[1]);
+      }
     }
-  }
 
-  STANDALONE_KEY_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = STANDALONE_KEY_RE.exec(text)) !== null) {
-    if (match[2]) pushKey(match[2]);
+    // 2) Labeled key lines (e.g. `Key: dahl_...`, `API Key: ...`, `密钥: ...`)
+    const labeled = extractLabeledKeyFromLine(line);
+    if (labeled) pushKey(labeled);
+
+    // 3) Standalone known-prefix tokens (`sk-`, `AIza`, `nvapi-`, `xai-`, `gsk_`, `hf_`)
+    STANDALONE_KEY_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = STANDALONE_KEY_RE.exec(line)) !== null) {
+      if (match[2]) pushKey(match[2]);
+    }
+
+    // 4) Generalized prefixed high-entropy keys (e.g. `dahl_...`, `fw_...`, `pplx-...`, `tgp_v1_...`)
+    const rawTokens = line.split(/[\s"'`()[\]{}<>,;\\]+/);
+    for (const rawTok of rawTokens) {
+      if (!rawTok || rawTok.includes('://') || rawTok.includes('/')) continue;
+      const subTokens =
+        rawTok.includes(':') || rawTok.includes('=')
+          ? rawTok.split(/[:=]/)
+          : [rawTok];
+      for (const sub of subTokens) {
+        const cleaned = stripOuterQuotesAndPunct(sub);
+        if (cleaned && looksLikePrefixedHighEntropyKey(cleaned)) {
+          pushKey(cleaned);
+        }
+      }
+    }
+
+    // 5) Contextual bare high-entropy tokens when paired with an endpoint URL
+    // (e.g. UUID, 32+ char hex, Zhipu `<hex>.<alnum>`, JWT, or unprefixed random secret —
+    // either on its own line or whitespace-separated on the same line as the URL)
+    if (hasUrl) {
+      for (const rawTok of rawTokens) {
+        if (!rawTok || rawTok.includes('://') || rawTok.includes('/')) continue;
+        const cleaned = stripOuterQuotesAndPunct(rawTok);
+        if (cleaned && looksLikeBareHighEntropyKey(cleaned)) {
+          pushKey(cleaned);
+        }
+      }
+    }
   }
 
   return keys;
@@ -346,9 +880,9 @@ function inferVendorHint(
   return null;
 }
 
-function isValidModelToken(token: string): boolean {
+function isValidModelToken(token: string, apiKeySet: Set<string>): boolean {
   if (!token || token.length < 2 || token.length > 120) return false;
-  if (looksLikeKeyOrUrl(token)) return false;
+  if (apiKeySet.has(token) || looksLikeKeyOrUrl(token)) return false;
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(token)) return false;
   return true;
 }
@@ -357,13 +891,15 @@ function extractCandidateModels(
   lines: string[],
   text: string,
   geminiModel: string | null,
+  apiKeys: string[],
 ): string[] {
   const seen = new Set<string>();
+  const apiKeySet = new Set(apiKeys);
   const models: string[] = [];
 
   const pushModel = (raw: string) => {
     const token = stripOuterQuotesAndPunct(raw);
-    if (!isValidModelToken(token)) return;
+    if (!isValidModelToken(token, apiKeySet)) return;
     if (!seen.has(token)) {
       seen.add(token);
       models.push(token);
@@ -471,9 +1007,9 @@ export function detectMaskedKeyTokens(rawText: string): string[] {
     }
   }
 
-  // 2) Env or Bearer header values explicitly containing `…`, `...`, `***`, or `•••`
+  // 2) Env, Bearer header, or labeled key values explicitly containing `…`, `...`, `***`, or `•••`
   const envOrHeaderMaskedRe =
-    /(?:Authorization\s*:\s*Bearer|[A-Z0-9_]*(?:API_KEY|AUTH_TOKEN))\s*[:=]\s*["']?([^\s"'`,;\\]+)["']?/gi;
+    /(?:Authorization\s*:\s*Bearer|[A-Z0-9_]*(?:API_KEY|AUTH_TOKEN)|(?:^|\n)\s*(?:api[_ -]?key|key|token|secret|密钥|令牌))\s*[:=]\s*["']?([^\s"'`,;\\]+)["']?/gi;
   while ((m = envOrHeaderMaskedRe.exec(rawText)) !== null) {
     const tok = stripOuterQuotesAndPunct(m[1] ?? '');
     if (
@@ -495,8 +1031,6 @@ export function parseEndpointInput(rawText: string): ParsedEndpointInput {
   const lines = preprocessLines(rawText);
   const normalizedText = lines.join('\n');
 
-  const apiKeys = extractApiKeys(normalizedText);
-
   const urlMatch = normalizedText.match(URL_RE);
   let baseUrl: string | null = null;
   let rawUrlMode = false;
@@ -510,6 +1044,8 @@ export function parseEndpointInput(rawText: string): ParsedEndpointInput {
     protocolHint = parsedUrl.protocolHint;
     geminiModel = parsedUrl.geminiModel;
   }
+
+  const apiKeys = extractApiKeys(lines, baseUrl !== null);
 
   // Step 4b: When no URL was provided, infer official endpoint ONLY for exclusive
   // high-confidence key prefixes (never guess for ambiguous generic `sk-` keys).
@@ -534,6 +1070,7 @@ export function parseEndpointInput(rawText: string): ParsedEndpointInput {
     lines,
     normalizedText,
     geminiModel,
+    apiKeys,
   );
 
   return {

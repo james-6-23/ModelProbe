@@ -29,8 +29,10 @@ pub use parser::{
     extract_host, is_loopback_or_lan_host, parse_endpoint_input, peek_clipboard_text,
 };
 pub use protocols::{
-    build_tester_http_client, chat_stream, detect_endpoint, probe_model, ChatStreamRequest,
-    DetectEndpointRequest, ProbeModelRequest,
+    build_catalog_http_client, build_tester_http_client, build_tester_http_client_with_proxy,
+    chat_stream, detect_endpoint, probe_model, scrub_proxy_url, test_proxy_connectivity,
+    validate_proxy_config, ChatStreamRequest, DetectEndpointRequest, ProbeModelRequest,
+    ProxyTestOutcome,
 };
 pub use provider_tier::{
     format_u64_commas, infer_anthropic_tier_from_result, infer_openai_tier_from_result,
@@ -239,6 +241,45 @@ impl EndpointAuth {
             Self::Preset { preset_id } => preset_lookup(preset_id),
             Self::HistoryRun { run_id } => history_run_lookup(run_id),
             Self::None => Ok(None),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyMode {
+    /// Respect OS / environment proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`).
+    #[default]
+    System,
+    /// Explicitly bypass all system and environment proxies.
+    Direct,
+    /// Route requests through a user-specified HTTP / HTTPS / SOCKS5 proxy URL.
+    Custom,
+}
+
+fn default_proxy_bypass_local() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConfig {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub url: String,
+    /// When true (default), loopback and private LAN hosts bypass the custom proxy
+    /// so local Ollama / LM Studio endpoints continue to work seamlessly.
+    #[serde(default = "default_proxy_bypass_local")]
+    pub bypass_local: bool,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: ProxyMode::System,
+            url: String::new(),
+            bypass_local: true,
         }
     }
 }

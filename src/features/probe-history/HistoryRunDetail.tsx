@@ -49,6 +49,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import {
+  MarkdownContent,
+  stripMarkdownPreview,
+} from '@/components/MarkdownContent';
 import type {
   BalanceSnapshot,
   Language,
@@ -62,6 +66,7 @@ import {
   copyFullKeyViaBackend,
   type ClientSnippetTarget,
 } from '@/lib/tester/clientSnippets';
+import { extractProbePromptFromRequestBody } from '@/lib/tester/exchangeFormat';
 import type { EndpointAuth } from '@/lib/ipc/types';
 import { cn, formatDateTime } from '@/lib/utils';
 import { CapabilityIcon } from '@/features/endpoint-lab/CapabilityIcon';
@@ -194,6 +199,10 @@ function ResultRow({
   const [copiedId, setCopiedId] = useState(false);
   const passed = result.status === 'passed';
   const body = result.fullReply ?? result.replyPreview ?? null;
+  const promptText = useMemo(
+    () => extractProbePromptFromRequestBody(result.requestBody),
+    [result.requestBody],
+  );
   const ttftValue = result.ttftMs ?? result.totalMs;
   const speedBarPct =
     passed && maxTtftMs > 0
@@ -257,7 +266,9 @@ function ResultRow({
                   ? t('lab.models.returnedModelMismatch', {
                       model: result.returnedModel,
                     })
-                  : (result.replyPreview ?? '—')
+                  : result.replyPreview
+                    ? stripMarkdownPreview(result.replyPreview)
+                    : '—'
                 : `${result.httpStatus ?? '—'} · ${
                     result.errorCategory
                       ? t(errorCategoryLabelKey(result.errorCategory))
@@ -403,8 +414,18 @@ function ResultRow({
             </MetaItem>
           </dl>
 
-          {(body || result.errorDetail) && (
-            <section className="space-y-2">
+          {(promptText || body || result.errorDetail) && (
+            <section className="space-y-2.5">
+              {promptText && (
+                <div className="space-y-1">
+                  <h4 className="text-[11px] font-medium text-muted-foreground">
+                    {t('lab.drawer.testRequest')}
+                  </h4>
+                  <div className="rounded-xl border border-primary/20 bg-primary/[0.045] px-3.5 py-2 text-[12px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                    {promptText}
+                  </div>
+                </div>
+              )}
               {body && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
@@ -422,9 +443,9 @@ function ResultRow({
                       {t('history.detail.copyReply')}
                     </button>
                   </div>
-                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border/50 bg-background/70 p-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                    {body}
-                  </pre>
+                  <div className="max-h-72 overflow-auto rounded-xl border border-border/55 bg-background/70 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-foreground/95">
+                    <MarkdownContent content={body} />
+                  </div>
                 </div>
               )}
               {result.errorDetail && (
@@ -526,8 +547,6 @@ export function HistoryRunDetail({
   onDelete,
   pinPending,
   savingPreset = false,
-  expandAllSignal = 0,
-  copyReportSignal = 0,
 }: {
   detail: ProbeRunDetail;
   language: Language;
@@ -540,8 +559,6 @@ export function HistoryRunDetail({
   onDelete: () => void;
   pinPending: boolean;
   savingPreset?: boolean;
-  expandAllSignal?: number;
-  copyReportSignal?: number;
 }) {
   const { t } = useTranslation();
   const { run, results, balance } = detail;
@@ -665,26 +682,6 @@ export function HistoryRunDetail({
       .catch(() => toast.error(t('common.copyFailed')));
   };
 
-  // Keyboard shortcut bridges from parent (`e` = toggle expand all, `c` = copy telegram report)
-  useEffect(() => {
-    if (expandAllSignal === 0) return;
-    setExpanded((prev) => {
-      const keys = visible.map((r) => `${r.modelId}|${results.indexOf(r)}`);
-      const isAll = keys.length > 0 && keys.every((k) => prev.has(k));
-      return isAll ? new Set() : new Set(keys);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandAllSignal]);
-
-  useEffect(() => {
-    if (copyReportSignal === 0) return;
-    void copy(
-      buildHistoryReport(detail, 'telegram', language),
-      t('history.toast.reportCopied'),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [copyReportSignal]);
-
   const hasSubsets =
     failedModels.length > 0 ||
     mismatchModels.length > 0 ||
@@ -694,14 +691,14 @@ export function HistoryRunDetail({
     <div
       className={cn(
         'history-detail-container pb-4',
-        compact ? 'space-y-2.5' : 'space-y-3.5',
+        compact ? 'space-y-2.5 pt-2.5' : 'space-y-3.5 pt-3',
       )}
     >
       {/* Sticky Liquid Glass Header: Identity + Consolidated Actions (+ Drawer Nav when in slide-over) */}
       <header
         className={cn(
-          'sticky top-0 z-10 -mx-5 border-b border-border bg-background px-5',
-          compact ? 'py-2' : 'py-2.5',
+          'glass-surface sticky z-10 rounded-2xl border border-border/75 shadow-soft',
+          compact ? 'top-2 px-3.5 py-2' : 'top-3 px-4 py-2.5',
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1036,7 +1033,7 @@ export function HistoryRunDetail({
       )}
 
       {/* Unified Liquid Glass Hero Summary Card (KPI + Meta + Collapsible Run Parameters) */}
-      <section className="overflow-hidden rounded-lg border border-border bg-card">
+      <section className="overflow-hidden rounded-2xl border border-border/70 bg-card/80 shadow-soft">
         <div
           className={cn(
             'flex flex-wrap items-center gap-x-4 gap-y-1',

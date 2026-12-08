@@ -47,6 +47,7 @@ import type {
 import { useTranslation } from '@/lib/i18n';
 import {
   detectMaskedKeyTokens,
+  looksLikeApiKeyToken,
   maskApiKey,
   parseEndpointInput,
 } from '@/lib/tester/parser';
@@ -115,15 +116,10 @@ const UNLIMITED_THRESHOLD = 10_000_000;
 function extractBulkKeys(raw: string): string[] {
   const parsed = parseEndpointInput(raw);
   const set = new Set<string>(parsed.apiKeys);
-  // Also catch comma / whitespace / semicolon separated tokens that look like bearer keys
+  // Also catch comma / whitespace / semicolon separated tokens that look like API keys
   for (const tok of raw.split(/[\s,;]+/)) {
     const clean = tok.trim().replace(/^["']+|["']+$/g, '');
-    if (
-      clean.length >= 14 &&
-      !/^https?:\/\//i.test(clean) &&
-      !/[…*]/.test(clean) &&
-      /^(?:sk-|AIza|gsk_|xai-|nvapi-|hf_)/i.test(clean)
-    ) {
+    if (looksLikeApiKeyToken(clean, true)) {
       set.add(clean);
     }
   }

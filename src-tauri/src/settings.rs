@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use modelprobe_core::tester::{validate_proxy_config, ProxyConfig};
 use modelprobe_core::Language;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,9 @@ pub struct Settings {
     /// Show the ModelProbe status icon & quick-probe popover in the system menu bar.
     #[serde(default = "default_show_in_menu_bar")]
     pub show_in_menu_bar: bool,
+    /// Outbound HTTP / HTTPS / SOCKS5 proxy configuration.
+    #[serde(default)]
+    pub proxy: ProxyConfig,
 }
 
 impl Default for Settings {
@@ -35,6 +39,7 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             show_in_menu_bar: true,
+            proxy: ProxyConfig::default(),
         }
     }
 }
@@ -120,8 +125,11 @@ pub fn apply_patch(current: &Settings, patch: &serde_json::Value) -> Result<Sett
         merged.insert(k.clone(), v.clone());
     }
 
-    serde_json::from_value(serde_json::Value::Object(merged))
-        .map_err(|e| t(lang, M::InvalidSettings(&e.to_string())))
+    let mut next: Settings = serde_json::from_value(serde_json::Value::Object(merged))
+        .map_err(|e| t(lang, M::InvalidSettings(&e.to_string())))?;
+    next.proxy.url = next.proxy.url.trim().to_string();
+    validate_proxy_config(&next.proxy).map_err(|e| t(lang, M::InvalidSettings(&e.to_string())))?;
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -132,6 +140,7 @@ mod tests {
         Settings {
             language: Language::En,
             show_in_menu_bar: true,
+            proxy: ProxyConfig::default(),
         }
     }
 
@@ -139,6 +148,37 @@ mod tests {
     fn patch_toggles_menu_bar_visibility() {
         let got = apply_patch(&en(), &serde_json::json!({ "showInMenuBar": false })).unwrap();
         assert!(!got.show_in_menu_bar);
+    }
+
+    #[test]
+    fn patch_updates_and_validates_proxy_settings() {
+        let got = apply_patch(
+            &en(),
+            &serde_json::json!({
+                "proxy": {
+                    "mode": "custom",
+                    "url": "  socks5h://127.0.0.1:7890  ",
+                    "bypassLocal": true
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(got.proxy.mode, modelprobe_core::tester::ProxyMode::Custom);
+        assert_eq!(got.proxy.url, "socks5h://127.0.0.1:7890");
+        assert!(got.proxy.bypass_local);
+
+        let err = apply_patch(
+            &en(),
+            &serde_json::json!({
+                "proxy": {
+                    "mode": "custom",
+                    "url": "ftp://bad-proxy",
+                    "bypassLocal": true
+                }
+            }),
+        )
+        .unwrap_err();
+        assert!(err.contains("unsupported proxy scheme"), "{err}");
     }
 
     #[test]

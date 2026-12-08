@@ -267,5 +267,79 @@
       "protocolHint": null,
       "candidateModels": []
     }
+  },
+  {
+    "name": "custom_prefix_dahl_style_key",
+    "input": "https://inference.example.global\ndahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN",
+    "expected": {
+      "baseUrl": "https://inference.example.global",
+      "rawUrlMode": false,
+      "apiKeys": [
+        "dahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN"
+      ],
+      "vendorHint": null,
+      "protocolHint": null,
+      "candidateModels": []
+    }
+  },
+  {
+    "name": "custom_prefixed_keys_multi_provider",
+    "input": "URL: https://gateway.example.ai/v1\nfw_3Z9kLm2Pq8Rs4Tv6Wx8Y\ntgp_v1_Ab12Cd34Ef56Gh78Ij90, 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\ncsk-9k2m4p6q8r0t2v4w6x8y0z2a4b6c8d0e",
+    "expected": {
+      "baseUrl": "https://gateway.example.ai/v1",
+      "rawUrlMode": false,
+      "apiKeys": [
+        "fw_3Z9kLm2Pq8Rs4Tv6Wx8Y",
+        "tgp_v1_Ab12Cd34Ef56Gh78Ij90",
+        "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",
+        "csk-9k2m4p6q8r0t2v4w6x8y0z2a4b6c8d0e"
+      ],
+      "vendorHint": null,
+      "protocolHint": null,
+      "candidateModels": []
+    }
+  },
+  {
+    "name": "labeled_custom_key_and_wrapped",
+    "input": "Endpoint: https://relay.example.dev/v1\n密钥：dahl_\nAb12Cd34Ef56Gh78Ij90Kl12",
+    "expected": {
+      "baseUrl": "https://relay.example.dev/v1",
+      "rawUrlMode": false,
+      "apiKeys": [
+        "dahl_Ab12Cd34Ef56Gh78Ij90Kl12"
+      ],
+      "vendorHint": null,
+      "protocolHint": null,
+      "candidateModels": []
+    }
+  },
+  {
+    "name": "contextual_uuid_and_zhipu_dotted_keys",
+    "input": "https://open.bigmodel.cn/api/paas/v4\n0123456789abcdef0123456789abcdef.AbCdEfGh12345678\n12345678-90ab-4cde-8f01-23456789abcd",
+    "expected": {
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "rawUrlMode": false,
+      "apiKeys": [
+        "0123456789abcdef0123456789abcdef.AbCdEfGh12345678",
+        "12345678-90ab-4cde-8f01-23456789abcd"
+      ],
+      "vendorHint": "Zhipu (GLM)",
+      "protocolHint": null,
+      "candidateModels": []
+    }
+  },
+  {
+    "name": "non_key_identifiers_and_models_no_false_positive",
+    "input": "https://api.example.com/v1\nmodel: claude-sonnet-4-5-20250929\nmy_awesome_camelCaseVariable2026\nanthropic-ratelimit-input-tokens-limit",
+    "expected": {
+      "baseUrl": "https://api.example.com/v1",
+      "rawUrlMode": false,
+      "apiKeys": [],
+      "vendorHint": null,
+      "protocolHint": null,
+      "candidateModels": [
+        "claude-sonnet-4-5-20250929"
+      ]
+    }
   }
 ]

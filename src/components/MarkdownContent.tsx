@@ -676,6 +676,38 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = 'blk'): ReactNode {
   });
 }
 
+/**
+ * Strips common Markdown syntax into clean plain text for compact single-line
+ * reply previews (keeps math like `2 ** 3` and snake_case identifiers intact).
+ */
+export function stripMarkdownPreview(source: string): string {
+  if (!source) return '';
+  return source
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[^\n]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/gm, '')
+    .replace(/\[([^\]]+)\]\([^)\s]+(?:\s+"[^"]*")?\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*\*((?=\S)(?:[^*]|\*(?!\*\*))+?)\*\*\*/g, (_, inner: string) =>
+      inner.trim(),
+    )
+    .replace(/\*\*((?=\S)(?:[^*]|\*(?!\*))+?)\*\*/g, (_, inner: string) =>
+      inner.trim(),
+    )
+    .replace(
+      /(?<![\w])__((?=\S)(?:[^_]|_(?!_))+?)__(?![\w])/g,
+      (_, inner: string) => inner.trim(),
+    )
+    .replace(/~~((?=\S)(?:[^~]|~(?!~))+?)~~/g, (_, inner: string) =>
+      inner.trim(),
+    )
+    .replace(/\*((?!\s)(?:[^*]|\\\*)+?(?<!\s))\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export interface MarkdownContentProps {
   content: string;
   className?: string;

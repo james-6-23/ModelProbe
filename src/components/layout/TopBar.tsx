@@ -13,7 +13,6 @@ import {
   Moon,
   PanelLeft,
   PanelTop,
-  Search,
   Settings2,
   Sun,
   X,
@@ -42,25 +41,21 @@ import {
 export const PRIMARY_NAV_ITEMS: ReadonlyArray<{
   id: ScreenId;
   icon: typeof FlaskConical;
-  shortcut: string;
   squircleClass: string;
 }> = [
   {
     id: 'lab',
     icon: FlaskConical,
-    shortcut: '⌘1',
     squircleClass: 'bg-gradient-to-b from-[#3B9EFF] to-[#126DFF]',
   },
   {
     id: 'history',
     icon: History,
-    shortcut: '⌘2',
     squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#0D9488]',
   },
   {
     id: 'settings',
     icon: Settings2,
-    shortcut: '⌘3',
     squircleClass: 'bg-gradient-to-b from-[#748094] to-[#454E5E]',
   },
 ];
@@ -188,8 +183,9 @@ export function TopBar({
   return (
     <header
       data-tauri-drag-region
+      data-has-session={labHasSession ? 'true' : 'false'}
       className={cn(
-        'app-topbar titlebar-drag h-[52px] shrink-0 select-none px-4',
+        'app-topbar titlebar-drag h-[52px] shrink-0 select-none overflow-hidden px-4',
         inTopCapsuleMode
           ? 'topbar-capsules-header topbar-traffic-inset'
           : 'flex items-center justify-between gap-3',
@@ -270,7 +266,7 @@ export function TopBar({
               }}
             />
           )}
-          {PRIMARY_NAV_ITEMS.map(({ id, icon: Icon, shortcut }) => {
+          {PRIMARY_NAV_ITEMS.map(({ id, icon: Icon }) => {
             const active = wb.screen === id;
             const label = t(`app.nav.${id}`);
             const showProbeSpin = id === 'lab' && labIsProbing;
@@ -324,16 +320,14 @@ export function TopBar({
                     )}
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {`${label}  ${shortcut}`}
-                </TooltipContent>
+                <TooltipContent side="bottom">{label}</TooltipContent>
               </Tooltip>
             );
           })}
         </nav>
       )}
 
-      {/* Right: Floating Glass Contextual Capsules + ⌘K + Quick System Controls */}
+      {/* Right: Floating Glass Contextual Capsules + Quick System Controls */}
       <div
         className={cn(
           'titlebar-no-drag flex shrink-0 items-center justify-end gap-1.5',
@@ -352,7 +346,7 @@ export function TopBar({
                   aria-pressed={wb.labHistoryOpen}
                   onClick={() => wb.setLabHistoryOpen((open) => !open)}
                   className={cn(
-                    'h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[12px]',
+                    'topbar-action-btn h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full text-[12px]',
                     wb.labHistoryOpen &&
                       'border border-primary/35 bg-primary/12 text-primary',
                   )}
@@ -364,7 +358,7 @@ export function TopBar({
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                {`${t('lab.topbar.history')}  ⌘B`}
+                {t('lab.topbar.history')}
               </TooltipContent>
             </Tooltip>
 
@@ -376,7 +370,7 @@ export function TopBar({
                     variant="outline"
                     size="sm"
                     aria-label={t('lab.topbar.closeSession')}
-                    className="h-8 shrink-0 gap-1 whitespace-nowrap rounded-full px-2.5 text-[12px] text-muted-foreground hover:border-status-dead/40 hover:bg-status-dead/10 hover:text-status-dead"
+                    className="topbar-action-btn h-8 shrink-0 gap-1 whitespace-nowrap rounded-full text-[12px] text-muted-foreground hover:border-status-dead/40 hover:bg-status-dead/10 hover:text-status-dead"
                     onClick={() => wb.triggerLabReset()}
                   >
                     <X className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -400,7 +394,7 @@ export function TopBar({
                 type="button"
                 size="sm"
                 aria-label={t('history.newTest')}
-                className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[12px]"
+                className="topbar-action-btn h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full text-[12px]"
                 onClick={() => actions.navigate('lab')}
               >
                 <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -414,21 +408,6 @@ export function TopBar({
             </TooltipContent>
           </Tooltip>
         )}
-
-        <button
-          type="button"
-          onClick={() => wb.setCommandPaletteOpen(true)}
-          aria-label={t('workbench.command.trigger')}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/[0.08] bg-black/[0.04] px-2.5 text-[12px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition-all hover:bg-black/[0.065] hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-white/[0.09] dark:bg-white/[0.065] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] dark:hover:bg-white/[0.105]"
-        >
-          <Search className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden />
-          <span className="topbar-search-label">
-            {t('workbench.command.trigger')}
-          </span>
-          <kbd className="rc-kbd !h-[20px] !rounded-[5px] !px-1.5 !text-[10.5px] hidden sm:inline-flex">
-            ⌘K
-          </kbd>
-        </button>
 
         {inTopCapsuleMode && (
           <div className="glass-capsule inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full px-1">

@@ -107,8 +107,17 @@ export function MenuBarPopoverPanel({
   useEffect(() => {
     void refreshData();
     const onFocus = () => void refreshData();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshData();
+      }
+    };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [refreshData]);
 
   useTauriEvent('tray:shown', () => {

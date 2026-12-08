@@ -21,7 +21,7 @@ use super::parser::extract_host;
 use super::{
     BalanceSnapshot, ChatMessage, ChatRole, ChatStreamEvent, DetectedEndpoint, DiscoveredModel,
     ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolDetection,
-    ProtocolDetectionStatus, ProtocolKind, ReasoningEffort, SecretString,
+    ProtocolDetectionStatus, ProtocolKind, ProxyConfig, ProxyMode, ReasoningEffort, SecretString,
 };
 use crate::{Error, Result};
 
@@ -47,7 +47,87 @@ impl fmt::Display for RedirectBlockedError {
 
 impl StdError for RedirectBlockedError {}
 
-/// Build the dedicated `tester_http` client (`CONTRACT.md` §3.4.4).
+const LOCAL_BYPASS_NO_PROXY: &str =
+    "localhost,127.0.0.1,::1,.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
+
+/// Result of a live proxy connectivity test (`settings_test_proxy`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyTestOutcome {
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+    pub http_status: Option<u16>,
+    pub target_host: String,
+    pub message: String,
+}
+
+/// Remove credentials (`user:pass@`) from a proxy URL for safe display/logging.
+pub fn scrub_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let Ok(mut parsed) = reqwest::Url::parse(trimmed) else {
+        return trimmed.to_string();
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+    }
+    parsed.to_string().trim_end_matches('/').to_string()
+}
+
+/// Validate a [`ProxyConfig`] before persisting or building HTTP clients.
+pub fn validate_proxy_config(proxy: &ProxyConfig) -> Result<()> {
+    if proxy.mode != ProxyMode::Custom {
+        return Ok(());
+    }
+    let trimmed = proxy.url.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Config(
+            "proxy URL cannot be empty when custom proxy mode is selected".into(),
+        ));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| Error::Config(format!("invalid proxy URL: {e}")))?;
+    if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(Error::Config(format!(
+            "unsupported proxy scheme `{}`: use http, https, socks5, or socks5h",
+            parsed.scheme()
+        )));
+    }
+    if parsed.host_str().is_none() {
+        return Err(Error::Config("proxy URL is missing a host".into()));
+    }
+    Ok(())
+}
+
+fn apply_proxy_config(
+    builder: reqwest::ClientBuilder,
+    proxy: &ProxyConfig,
+) -> Result<reqwest::ClientBuilder> {
+    validate_proxy_config(proxy)?;
+    match proxy.mode {
+        ProxyMode::System => Ok(builder),
+        ProxyMode::Direct => Ok(builder.no_proxy()),
+        ProxyMode::Custom => {
+            let trimmed = proxy.url.trim();
+            let mut req_proxy = reqwest::Proxy::all(trimmed)
+                .map_err(|e| Error::Config(format!("invalid proxy URL: {e}")))?;
+            if proxy.bypass_local {
+                req_proxy =
+                    req_proxy.no_proxy(reqwest::NoProxy::from_string(LOCAL_BYPASS_NO_PROXY));
+            }
+            Ok(builder.no_proxy().proxy(req_proxy))
+        }
+    }
+}
+
+/// Build the dedicated `tester_http` client (`CONTRACT.md` §3.4.4) using default
+/// system proxy behavior.
+pub fn build_tester_http_client() -> Result<reqwest::Client> {
+    build_tester_http_client_with_proxy(&ProxyConfig::default())
+}
+
+/// Build the dedicated `tester_http` client (`CONTRACT.md` §3.4.4) with an
+/// explicit [`ProxyConfig`].
 ///
 /// - `connect_timeout = 10s`, `read_timeout = 15s`, no global total timeout
 ///   (per-probe 30s timeout is enforced via `tokio::time::timeout`).
@@ -55,7 +135,7 @@ impl StdError for RedirectBlockedError {}
 /// - Allows at most 2 redirects strictly on the identical host without
 ///   `https -> http` downgrade; blocks cross-host redirects to prevent API key
 ///   leakage (`ProbeErrorCategory::RedirectBlocked`).
-pub fn build_tester_http_client() -> Result<reqwest::Client> {
+pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwest::Client> {
     let mut default_headers = HeaderMap::new();
     default_headers.insert(
         HeaderName::from_static("accept-encoding"),
@@ -102,13 +182,92 @@ pub fn build_tester_http_client() -> Result<reqwest::Client> {
         attempt.follow()
     });
 
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(15))
         .default_headers(default_headers)
-        .redirect(redirect_policy)
+        .redirect(redirect_policy);
+    apply_proxy_config(builder, proxy)?
         .build()
         .map_err(|e| Error::Config(format!("could not build the tester HTTP client: {e}")))
+}
+
+/// Build the public `catalog_http` client (used for models.dev sync) with the
+/// configured [`ProxyConfig`].
+pub fn build_catalog_http_client(proxy: &ProxyConfig) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60));
+    apply_proxy_config(builder, proxy)?
+        .build()
+        .map_err(|e| Error::Config(format!("could not build the catalog HTTP client: {e}")))
+}
+
+/// Probe proxy reachability & TLS handshake against `https://api.openai.com/v1/models`
+/// without requiring any API key (HTTP 401/403/200 all prove the proxy tunnel works).
+pub async fn test_proxy_connectivity(proxy: &ProxyConfig) -> ProxyTestOutcome {
+    const TARGET_URL: &str = "https://api.openai.com/v1/models";
+    const TARGET_HOST: &str = "api.openai.com";
+
+    if let Err(err) = validate_proxy_config(proxy) {
+        return ProxyTestOutcome {
+            ok: false,
+            latency_ms: None,
+            http_status: None,
+            target_host: TARGET_HOST.into(),
+            message: err.to_string(),
+        };
+    }
+
+    let builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(10))
+        .redirect(Policy::none());
+    let client = match apply_proxy_config(builder, proxy).and_then(|b| {
+        b.build()
+            .map_err(|e| Error::Config(format!("could not build test client: {e}")))
+    }) {
+        Ok(c) => c,
+        Err(err) => {
+            return ProxyTestOutcome {
+                ok: false,
+                latency_ms: None,
+                http_status: None,
+                target_host: TARGET_HOST.into(),
+                message: err.to_string(),
+            };
+        }
+    };
+
+    let started = Instant::now();
+    match client.get(TARGET_URL).send().await {
+        Ok(resp) => {
+            let latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            let status = resp.status().as_u16();
+            ProxyTestOutcome {
+                ok: true,
+                latency_ms: Some(latency_ms),
+                http_status: Some(status),
+                target_host: TARGET_HOST.into(),
+                message: format!("HTTP {status} · {latency_ms}ms"),
+            }
+        }
+        Err(err) => {
+            let mut msg = err.to_string();
+            // Never echo proxy credentials into error messages
+            let raw_url = proxy.url.trim();
+            if !raw_url.is_empty() && msg.contains(raw_url) {
+                msg = msg.replace(raw_url, &scrub_proxy_url(raw_url));
+            }
+            ProxyTestOutcome {
+                ok: false,
+                latency_ms: None,
+                http_status: None,
+                target_host: TARGET_HOST.into(),
+                message: truncate_chars(&msg, 240),
+            }
+        }
+    }
 }
 
 /// Validate that a base URL uses `http://` or `https://` and has a host.
@@ -520,7 +679,71 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// Classify an HTTP error response into one of the 11 contract categories.
+fn is_wrong_path_or_protocol_404(lower: &str, is_html: bool) -> bool {
+    if is_html {
+        return true;
+    }
+    lower.contains("invalid url")
+        || lower.contains("cannot post")
+        || lower.contains("cannot get")
+        || lower.contains("method not allowed")
+        || lower.contains("page not found")
+        || lower.contains("404 not found")
+        || lower.contains("404 page")
+        || lower.contains("no route")
+        || lower.contains("unknown route")
+        || lower.contains("invalid route")
+        || (lower.contains("route") && lower.contains("not found"))
+        || ((lower.contains("endpoint") || lower.contains("path") || lower.contains("uri"))
+            && (lower.contains("not found")
+                || lower.contains("invalid")
+                || lower.contains("does not exist")
+                || lower.contains("unsupported")
+                || lower.contains("not supported")
+                || lower.contains("unknown")))
+        || lower.contains("not a chat model")
+        || lower.contains("use /v1/responses")
+        || lower.contains("unsupported protocol")
+        || lower.contains("未找到接口")
+        || lower.contains("无效路径")
+        || lower.contains("接口不存在")
+}
+
+fn is_model_not_found_body(lower: &str) -> bool {
+    lower.contains("model_not_found")
+        || lower.contains("model not found")
+        || lower.contains("no such model")
+        || lower.contains("unknown model")
+        || lower.contains("invalid model")
+        || lower.contains("model does not exist")
+        || lower.contains("model is not found")
+        || lower.contains("model unavailable")
+        || lower.contains("model is unavailable")
+        || lower.contains("deploymentnotfound")
+        || lower.contains("no available channel")
+        || lower.contains("无可用渠道")
+        || lower.contains("模型不存在")
+        || lower.contains("未找到模型")
+        || lower.contains("不支持该模型")
+        || (lower.contains("model:")
+            && (lower.contains("not_found")
+                || lower.contains("not found")
+                || lower.contains("does not exist")))
+        || ((lower.contains("the model") || lower.contains("models/"))
+            && (lower.contains("does not exist")
+                || lower.contains("not found")
+                || lower.contains("not_found")
+                || lower.contains("not supported")
+                || lower.contains("do not have access")))
+        || (lower.contains("model")
+            && (lower.contains("does not exist")
+                || lower.contains("not found")
+                || lower.contains("not_found")
+                || lower.contains("not available")
+                || lower.contains("not deployed")))
+}
+
+/// Classify an HTTP error response into one of the contract categories.
 pub(crate) fn classify_http_error(
     status: u16,
     headers: &HeaderMap,
@@ -562,12 +785,9 @@ pub(crate) fn classify_http_error(
             }
         }
         404 => {
-            if lower.contains("model")
-                || lower.contains("does not exist")
-                || lower.contains("not_found")
-                || lower.contains("no available channel")
-                || lower.contains("无可用渠道")
-            {
+            if is_wrong_path_or_protocol_404(&lower, is_html) {
+                ProbeErrorCategory::WrongPathOrProtocol
+            } else if is_model_not_found_body(&lower) {
                 ProbeErrorCategory::ModelNotFound
             } else {
                 ProbeErrorCategory::WrongPathOrProtocol
@@ -575,13 +795,7 @@ pub(crate) fn classify_http_error(
         }
         405 => ProbeErrorCategory::WrongPathOrProtocol,
         400 | 422 => {
-            if lower.contains("model_not_found")
-                || lower.contains("does not exist")
-                || lower.contains("unknown model")
-                || lower.contains("invalid model")
-                || lower.contains("no available channel")
-                || lower.contains("无可用渠道")
-            {
+            if is_model_not_found_body(&lower) {
                 ProbeErrorCategory::ModelNotFound
             } else {
                 ProbeErrorCategory::ParamOrProtocolMismatch
@@ -1709,14 +1923,13 @@ fn probe_prompt_and_max_tokens(
 ) -> (String, u32) {
     match profile {
         ProbeProfile::Ping => ("Reply with exactly: OK".into(), 16),
-        ProbeProfile::Custom => {
+        ProbeProfile::Identity | ProbeProfile::Deep | ProbeProfile::Custom => {
             if let Some(p) = custom_prompt.map(str::trim).filter(|s| !s.is_empty()) {
                 (p.to_string(), 256)
             } else {
                 (default_identity_prompt(language), 256)
             }
         }
-        ProbeProfile::Identity | ProbeProfile::Deep => (default_identity_prompt(language), 256),
     }
 }
 
@@ -3684,5 +3897,153 @@ mod tests {
             p["generationConfig"]["thinkingConfig"],
             json!({ "includeThoughts": false, "thinkingBudget": 0 })
         );
+    }
+
+    #[test]
+    fn classify_http_404_distinguishes_wrong_path_from_missing_model() {
+        let headers = HeaderMap::new();
+
+        // Unsupported endpoint / invalid URL even when error.code == "not_found"
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"code":"not_found","message":"Invalid URL (POST /v1/messages)","type":"invalid_request_error"}}"#,
+            ),
+            ProbeErrorCategory::WrongPathOrProtocol
+        );
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"code":"not_found","message":"Invalid URL (POST /v1beta/models/foo:generateContent)"}}"#,
+            ),
+            ProbeErrorCategory::WrongPathOrProtocol
+        );
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"code":"not_found","message":"Not found"}}"#
+            ),
+            ProbeErrorCategory::WrongPathOrProtocol
+        );
+        assert_eq!(
+            classify_http_error(404, &headers, "Cannot POST /v1/messages"),
+            ProbeErrorCategory::WrongPathOrProtocol
+        );
+
+        // Genuine missing model errors across OpenAI, Anthropic, Gemini, and New API
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"message":"The model `gpt-missing` does not exist or you do not have access to it.","code":"model_not_found"}}"#,
+            ),
+            ProbeErrorCategory::ModelNotFound
+        );
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-missing"}}"#,
+            ),
+            ProbeErrorCategory::ModelNotFound
+        );
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"code":404,"message":"models/gemini-missing is not found for API version v1beta","status":"NOT_FOUND"}}"#,
+            ),
+            ProbeErrorCategory::ModelNotFound
+        );
+        assert_eq!(
+            classify_http_error(
+                404,
+                &headers,
+                r#"{"error":{"message":"当前分组下对于模型 foo 无可用渠道"}}"#,
+            ),
+            ProbeErrorCategory::ModelNotFound
+        );
+    }
+
+    #[test]
+    fn proxy_config_validates_schemes_scrubs_credentials_and_builds_clients() {
+        // System & Direct modes always validate & build
+        assert!(build_tester_http_client_with_proxy(&ProxyConfig::default()).is_ok());
+        assert!(build_tester_http_client_with_proxy(&ProxyConfig {
+            mode: ProxyMode::Direct,
+            url: String::new(),
+            bypass_local: true,
+        })
+        .is_ok());
+
+        // Valid HTTP & SOCKS5h custom proxies validate & build
+        for url in [
+            "http://127.0.0.1:7890",
+            "https://proxy.example.com:8443",
+            "socks5://127.0.0.1:1080",
+            "socks5h://user:secret@127.0.0.1:7890",
+        ] {
+            let cfg = ProxyConfig {
+                mode: ProxyMode::Custom,
+                url: url.into(),
+                bypass_local: true,
+            };
+            assert!(validate_proxy_config(&cfg).is_ok(), "expected ok for {url}");
+            assert!(
+                build_tester_http_client_with_proxy(&cfg).is_ok(),
+                "expected client build ok for {url}"
+            );
+            assert!(
+                build_catalog_http_client(&cfg).is_ok(),
+                "expected catalog client build ok for {url}"
+            );
+        }
+
+        // Reject empty or unsupported schemes in Custom mode
+        assert!(validate_proxy_config(&ProxyConfig {
+            mode: ProxyMode::Custom,
+            url: "   ".into(),
+            bypass_local: true,
+        })
+        .is_err());
+        assert!(validate_proxy_config(&ProxyConfig {
+            mode: ProxyMode::Custom,
+            url: "ftp://127.0.0.1:21".into(),
+            bypass_local: true,
+        })
+        .is_err());
+
+        // Credentials must be scrubbed from proxy URLs before display/logging
+        assert_eq!(
+            scrub_proxy_url("socks5h://alice:s3cr3t@127.0.0.1:7890"),
+            "socks5h://127.0.0.1:7890"
+        );
+        assert_eq!(
+            scrub_proxy_url("http://127.0.0.1:7890"),
+            "http://127.0.0.1:7890"
+        );
+    }
+
+    #[test]
+    fn custom_test_prompt_applies_to_identity_deep_and_custom_but_not_ping() {
+        let (p_id, max_id) =
+            probe_prompt_and_max_tokens(ProbeProfile::Identity, Some("  My custom prompt  "), "en");
+        assert_eq!(p_id, "My custom prompt");
+        assert_eq!(max_id, 256);
+
+        let (p_deep, _) =
+            probe_prompt_and_max_tokens(ProbeProfile::Deep, Some("Check reasoning"), "zh-CN");
+        assert_eq!(p_deep, "Check reasoning");
+
+        let (p_ping, max_ping) =
+            probe_prompt_and_max_tokens(ProbeProfile::Ping, Some("Should be ignored"), "en");
+        assert_eq!(p_ping, "Reply with exactly: OK");
+        assert_eq!(max_ping, 16);
+
+        let (p_default, _) = probe_prompt_and_max_tokens(ProbeProfile::Identity, Some("   "), "en");
+        assert!(p_default.contains("What model are you"));
     }
 }

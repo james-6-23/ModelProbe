@@ -87,7 +87,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = shared
                     .models_catalog
-                    .refresh(&shared.catalog_http, false)
+                    .refresh(&shared.catalog_http(), false)
                     .await
                 {
                     tracing::debug!(error = %err, "background models.dev catalog refresh skipped");
@@ -172,18 +172,6 @@ pub fn run() {
                     },
                 );
             }
-            "open_command_palette" => {
-                tray::hide_popover(app);
-                show_main_window(app);
-                let _ = app.emit_to(
-                    "main",
-                    events::EV_UI_NAVIGATE,
-                    &events::UiNavigatePayload {
-                        action: Some("commandPalette".into()),
-                        ..Default::default()
-                    },
-                );
-            }
             "toggle_lab_rail" => {
                 tray::hide_popover(app);
                 show_main_window(app);
@@ -252,6 +240,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::settings_get,
             commands::settings_update,
+            commands::settings_test_proxy,
             commands::app_open_main_window,
             commands::app_hide_tray_popover,
             commands::app_toggle_tray_popover,
@@ -318,7 +307,7 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             "app_settings",
             t(lang, M::MenuSettings),
             true,
-            Some("CmdOrCtrl+,"),
+            None::<&str>,
         )?;
         let sep2 = PredefinedMenuItem::separator(app)?;
         let services = PredefinedMenuItem::services(app, Some(&t(lang, M::MenuServices)))?;
@@ -355,21 +344,14 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             "probe_new_session",
             t(lang, M::MenuNewProbe),
             true,
-            Some("CmdOrCtrl+N"),
+            None::<&str>,
         )?;
         let clip_probe = MenuItem::with_id(
             app,
             "probe_clipboard",
             t(lang, M::MenuClipboardProbe),
             true,
-            Some("CmdOrCtrl+Shift+V"),
-        )?;
-        let cmd_palette = MenuItem::with_id(
-            app,
-            "open_command_palette",
-            t(lang, M::MenuCommandPalette),
-            true,
-            Some("CmdOrCtrl+K"),
+            None::<&str>,
         )?;
         let sep1 = PredefinedMenuItem::separator(app)?;
         let toggle_tray = MenuItem::with_id(
@@ -377,7 +359,7 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             "toggle_tray_popover",
             t(lang, M::MenuToggleTrayPopover),
             true,
-            Some("CmdOrCtrl+Shift+M"),
+            None::<&str>,
         )?;
         let sync_catalog = MenuItem::with_id(
             app,
@@ -397,14 +379,7 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
                 app,
                 t(lang, M::MenuSubProbe),
                 true,
-                &[
-                    &new_probe,
-                    &clip_probe,
-                    &cmd_palette,
-                    &sep1,
-                    &toggle_tray,
-                    &sync_catalog,
-                ],
+                &[&new_probe, &clip_probe, &sep1, &toggle_tray, &sync_catalog],
             )?
         }
         #[cfg(not(target_os = "macos"))]
@@ -416,7 +391,6 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
                 &[
                     &new_probe,
                     &clip_probe,
-                    &cmd_palette,
                     &sep1,
                     &toggle_tray,
                     &sync_catalog,
@@ -444,26 +418,21 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
     };
 
     let view_submenu = {
-        let nav_lab = MenuItem::with_id(
-            app,
-            "nav_lab",
-            t(lang, M::MenuNavLab),
-            true,
-            Some("CmdOrCtrl+1"),
-        )?;
+        let nav_lab =
+            MenuItem::with_id(app, "nav_lab", t(lang, M::MenuNavLab), true, None::<&str>)?;
         let nav_history = MenuItem::with_id(
             app,
             "nav_history",
             t(lang, M::MenuNavHistory),
             true,
-            Some("CmdOrCtrl+2"),
+            None::<&str>,
         )?;
         let nav_settings = MenuItem::with_id(
             app,
             "nav_settings",
             t(lang, M::MenuNavSettings),
             true,
-            Some("CmdOrCtrl+3"),
+            None::<&str>,
         )?;
         let sep1 = PredefinedMenuItem::separator(app)?;
         let toggle_rail = MenuItem::with_id(
@@ -471,14 +440,14 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             "toggle_lab_rail",
             t(lang, M::MenuToggleRail),
             true,
-            Some("CmdOrCtrl+B"),
+            None::<&str>,
         )?;
         let toggle_theme = MenuItem::with_id(
             app,
             "toggle_theme",
             t(lang, M::MenuToggleTheme),
             true,
-            Some("CmdOrCtrl+Shift+L"),
+            None::<&str>,
         )?;
         #[cfg(target_os = "macos")]
         let sep2 = PredefinedMenuItem::separator(app)?;

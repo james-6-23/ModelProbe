@@ -22,6 +22,86 @@ export function prettyFormatJson(raw: string): string {
   }
 }
 
+function extractTextFromContent(content: unknown): string | null {
+  if (typeof content === 'string') {
+    const trimmed = content.trim();
+    return trimmed || null;
+  }
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (typeof item === 'string' && item.trim()) {
+        parts.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.text === 'string' && rec.text.trim()) {
+          parts.push(rec.text.trim());
+        } else if (typeof rec.content === 'string' && rec.content.trim()) {
+          parts.push(rec.content.trim());
+        }
+      }
+    }
+    return parts.length > 0 ? parts.join('\n') : null;
+  }
+  return null;
+}
+
+/**
+ * Extracts the user test prompt from a probe's serialized JSON `requestBody`
+ * across OpenAI Chat, OpenAI Responses, Anthropic Messages, and Gemini Native.
+ */
+export function extractProbePromptFromRequestBody(
+  requestBody: string | null | undefined,
+): string | null {
+  if (!requestBody?.trim()) return null;
+  try {
+    const parsed = JSON.parse(requestBody) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    // 1) OpenAI Chat / Anthropic Messages: `messages: [{ role: 'user', content }]`
+    if (Array.isArray(parsed.messages)) {
+      for (let i = parsed.messages.length - 1; i >= 0; i -= 1) {
+        const msg = parsed.messages[i];
+        if (msg && typeof msg === 'object') {
+          const rec = msg as Record<string, unknown>;
+          if (rec.role === 'user' || rec.role === undefined) {
+            const text = extractTextFromContent(rec.content);
+            if (text) return text;
+          }
+        }
+      }
+    }
+
+    // 2) OpenAI Responses: `input: string | [{ role, content }]`
+    if (parsed.input !== undefined) {
+      const direct = extractTextFromContent(parsed.input);
+      if (direct) return direct;
+    }
+
+    // 3) Gemini Native: `contents: [{ role, parts: [{ text }] }]`
+    if (Array.isArray(parsed.contents)) {
+      for (let i = parsed.contents.length - 1; i >= 0; i -= 1) {
+        const entry = parsed.contents[i];
+        if (entry && typeof entry === 'object') {
+          const rec = entry as Record<string, unknown>;
+          if (Array.isArray(rec.parts)) {
+            const text = extractTextFromContent(rec.parts);
+            if (text) return text;
+          }
+        }
+      }
+    }
+
+    // 4) Legacy completions fallback: `prompt`
+    if (typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
+      return parsed.prompt.trim();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 interface SseFrame {
   event: string | null;
   data: string;

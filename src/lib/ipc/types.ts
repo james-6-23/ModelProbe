@@ -12,10 +12,31 @@
 
 export type Language = 'zh-CN' | 'en';
 
+export type ProxyMode = 'system' | 'direct' | 'custom';
+
+export interface ProxyConfig {
+  mode: ProxyMode;
+  url: string;
+  bypassLocal: boolean;
+}
+
+export interface ProxyTestOutcome {
+  ok: boolean;
+  latencyMs: number | null;
+  httpStatus: number | null;
+  targetHost: string;
+  message: string;
+}
+
+export interface TestProxyInput {
+  proxy: ProxyConfig;
+}
+
 /** Mirrors `src-tauri/src/settings.rs::Settings`. */
 export interface Settings {
   language: Language;
   showInMenuBar?: boolean;
+  proxy?: ProxyConfig;
 }
 
 // ---------------------------------------------------------------------------
@@ -28,7 +49,6 @@ export type UiNavigateAction =
   | 'consumeClipboard'
   | 'checkUpdates'
   | 'newSession'
-  | 'commandPalette'
   | 'toggleRail'
   | 'toggleTheme'
   | 'syncCatalog';
@@ -510,6 +530,7 @@ export type UnlistenFn = () => void;
 export interface IpcApi {
   settingsGet(): Promise<Settings>;
   settingsUpdate(patch: Partial<Settings>): Promise<Settings>;
+  settingsTestProxy(input: TestProxyInput): Promise<ProxyTestOutcome>;
   appOpenMainWindow(input?: OpenMainWindowArgs): Promise<{ ok: true }>;
   appHideTrayPopover(): Promise<{ ok: true }>;
   appToggleTrayPopover(): Promise<{ ok: true }>;

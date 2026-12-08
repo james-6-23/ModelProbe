@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use modelprobe_core::tester::{test_proxy_connectivity, ProxyConfig, ProxyTestOutcome};
 use modelprobe_core::Language;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
@@ -36,6 +37,11 @@ pub async fn settings_update(
 
     let current = shared.settings();
     let next = crate::settings::apply_patch(&current, &patch)?;
+    if next.proxy != current.proxy {
+        shared
+            .rebuild_http_clients(&next.proxy)
+            .map_err(|e| crate::i18n::core_error(next.language, &e))?;
+    }
     let data_dir = shared.data_dir.clone();
     let next_for_disk = next.clone();
     tokio::task::spawn_blocking(move || crate::settings::save(&data_dir, &next_for_disk))
@@ -53,6 +59,17 @@ pub async fn settings_update(
 
     let _ = app.emit(EV_SETTINGS_UPDATED, &next);
     Ok(next)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestProxyInput {
+    pub proxy: ProxyConfig,
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn settings_test_proxy(input: TestProxyInput) -> Result<ProxyTestOutcome, String> {
+    Ok(test_proxy_connectivity(&input.proxy).await)
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

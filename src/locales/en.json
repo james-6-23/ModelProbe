@@ -38,7 +38,11 @@
     "section": {
       "lab": {
         "title": "Endpoint Lab",
-        "desc": "Default probe profile, concurrency, and report format"
+        "desc": "Probe profile, test prompt, concurrency, and clipboard"
+      },
+      "proxy": {
+        "title": "Network Proxy",
+        "desc": "HTTP / HTTPS / SOCKS5 proxy and connectivity check"
       },
       "desktop": {
         "title": "Desktop & appearance",
@@ -46,8 +50,8 @@
         "desc": "Theme, language and startup screen"
       },
       "data": {
-        "title": "Data & shortcuts",
-        "desc": "Local history maintenance and keyboard shortcuts"
+        "title": "Data",
+        "desc": "Local history maintenance and preferences reset"
       }
     },
     "searchPlaceholder": "Search settings…",
@@ -64,6 +68,10 @@
         "title": "Endpoint Lab Defaults",
         "desc": "Default probe profile, concurrency, report format, and clipboard behavior"
       },
+      "proxy": {
+        "title": "Network Proxy (HTTP / HTTPS / SOCKS5)",
+        "desc": "Configure outbound proxy for endpoint discovery, probing, chat, and catalog sync — applies immediately"
+      },
       "appearance": {
         "title": "Appearance & Preferences",
         "desc": "Theme, language and startup screen"
@@ -71,10 +79,6 @@
       "maintenance": {
         "title": "Local Data & Defaults",
         "desc": "Prune unpinned verification history or restore UI defaults"
-      },
-      "shortcuts": {
-        "title": "Keyboard Shortcuts",
-        "desc": "Quick reference for global and screen-level hotkeys"
       }
     },
     "labDefaults": {
@@ -84,7 +88,37 @@
       "autoTestTop3": "Auto-probe top 3 after paste",
       "autoTestTop3Help": "Automatically start probing the first 3 discovered models after paste.",
       "clipboardPeek": "Smart clipboard banner",
-      "clipboardPeekHelp": "Detect API keys and URLs on the clipboard when entering Endpoint Lab."
+      "clipboardPeekHelp": "Detect API keys and URLs on the clipboard when entering Endpoint Lab.",
+      "testPrompt": "Default test prompt",
+      "testPromptHelp": "Leave empty for the built-in identity prompt. When set, applies to Identity, Deep, and Custom probes (Ping always stays minimal).",
+      "testPromptPlaceholder": "Reply in one short sentence: What model are you and who developed you?",
+      "testPromptPresets": "Templates",
+      "testPromptPresetIdentity": "Identity",
+      "testPromptPresetLogic": "Reasoning",
+      "testPromptPresetCode": "Coding",
+      "testPromptReset": "Reset default"
+    },
+    "proxy": {
+      "mode": "Proxy mode",
+      "modeSystem": "System",
+      "modeDirect": "Direct",
+      "modeCustom": "Custom",
+      "modeSystemHelp": "Follow OS proxy settings and HTTP_PROXY / HTTPS_PROXY / ALL_PROXY environment variables.",
+      "modeDirectHelp": "Bypass all system and environment proxies and connect directly to endpoints.",
+      "modeCustomHelp": "Supports http://, https://, socks5://, and socks5h:// (including user:pass@host:port).",
+      "url": "Proxy URL",
+      "urlPlaceholder": "http://127.0.0.1:7890 or socks5h://127.0.0.1:7890",
+      "presets": "Quick local ports",
+      "bypassLocal": "Bypass proxy for local & LAN hosts",
+      "bypassLocalHelp": "Keep localhost, 127.0.0.1, and private LAN endpoints (e.g. Ollama / LM Studio) direct.",
+      "save": "Save proxy",
+      "saved": "Proxy settings saved and applied",
+      "test": "Test proxy",
+      "testing": "Testing…",
+      "testOk": "Proxy reachable · {{host}} ({{ms}}ms)",
+      "testFailed": "Proxy test failed",
+      "activeBadge": "Proxy: {{proxy}}",
+      "activeBadgeTitle": "Routing probes through custom proxy — click to edit in Settings"
     },
     "appearance": {
       "theme": "Appearance",
@@ -101,16 +135,6 @@
       "resetUiPrefs": "Reset UI & Lab preferences",
       "resetUiPrefsHelp": "Restore the startup screen and Endpoint Lab defaults.",
       "uiPrefsReset": "UI & Lab preferences restored to defaults"
-    },
-    "shortcuts": {
-      "commandPalette": "Open command palette / paste to test",
-      "endpointLab": "Jump to Endpoint Lab",
-      "focusSearch": "Focus active search input",
-      "switchScreens": "Switch between main sidebar screens",
-      "navigateHistory": "Navigate runs in Verification History",
-      "dismiss": "Clear selection / exit compare mode",
-      "labClipboard": "Test the endpoint on the clipboard",
-      "menuBarPopover": "Toggle Menu Bar Quick-Probe Popover"
     }
   },
   "time": {
@@ -123,21 +147,6 @@
     "daysAgo": "{{n}}d ago"
   },
   "workbench": {
-    "command": {
-      "trigger": "Search commands or keys…",
-      "placeholder": "Type a command or paste an endpoint…",
-      "empty": "No matching commands or keys",
-      "groupQuickTest": "Detected Endpoint · Quick Test",
-      "groupNav": "Navigation",
-      "groupActions": "Quick Actions",
-      "quickTestClipboard": "Quick Test from Clipboard",
-      "quickTestDirect": "Test {{host}} now",
-      "quickTestKeyOnly": "API Key detected · Pick provider in Endpoint Lab",
-      "toggleTheme": "Toggle light / dark theme",
-      "toggleLang": "Switch English / 中文",
-      "keyCount_one": "{{count}} key",
-      "keyCount_other": "{{count}} keys"
-    },
     "confirm": {
       "cancel": "Cancel",
       "unsavedTitle": "Unsaved settings changes",
@@ -241,7 +250,7 @@
       "auto": "Auto",
       "openaiChat": "OpenAI Chat",
       "openaiResponses": "Responses",
-      "anthropicMessages": "Claude",
+      "anthropicMessages": "Messages",
       "geminiNative": "Gemini",
       "status": {
         "verified": "Verified",
@@ -394,6 +403,7 @@
       "returnedModel": "Returned model",
       "latency": "Latency",
       "tokens": "Tokens & speed",
+      "testRequest": "Test request",
       "fullReply": "Full reply",
       "errorDetail": "Error detail",
       "activeProbes": "Active capability probes",
@@ -854,7 +864,7 @@
     "navHistory": "History",
     "navSettings": "Settings",
     "catalogSynced": "Synced models.dev catalog ({{count}} models)",
-    "topbarTooltip": "Menu Bar Quick Popover  ⌘⇧M"
+    "topbarTooltip": "Menu Bar Quick Popover"
   },
   "updater": {
     "navTitle": "About & Updates",

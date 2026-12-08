@@ -44,6 +44,7 @@ import type {
   ReasoningEffort,
 } from '@/lib/ipc/types';
 import { copyClientSnippetViaBackend } from '@/lib/tester/clientSnippets';
+import { extractProbePromptFromRequestBody } from '@/lib/tester/exchangeFormat';
 import {
   formatProviderTierMetrics,
   inferProviderTierFromResult,
@@ -1104,20 +1105,48 @@ export function ModelInspectorDrawer({
                 })()}
               </div>
 
-              {/* Full reply or error detail */}
+              {/* Test request prompt card (when captured from requestBody) */}
+              {(() => {
+                const promptText = extractProbePromptFromRequestBody(
+                  probeResult.requestBody,
+                );
+                if (!promptText) return null;
+                return (
+                  <section>
+                    <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
+                      {t('lab.drawer.testRequest')}
+                    </h3>
+                    <div className="rounded-xl border border-primary/20 bg-primary/[0.045] px-3.5 py-2 text-[12px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                      {promptText}
+                    </div>
+                  </section>
+                );
+              })()}
+
+              {/* Full reply (Markdown) or error detail (monospace) */}
               <section>
                 <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
                   {probeResult.status === 'passed'
                     ? t('lab.drawer.fullReply')
                     : t('lab.drawer.errorDetail')}
                 </h3>
-                <div className="rounded-lg border border-border bg-background p-3">
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                    {probeResult.fullReply ??
-                      probeResult.replyPreview ??
-                      probeResult.errorDetail ??
-                      '—'}
-                  </pre>
+                <div className="max-h-72 overflow-auto rounded-xl border border-border/70 bg-background/80 px-3.5 py-2.5">
+                  {probeResult.status === 'passed' &&
+                  (probeResult.fullReply ?? probeResult.replyPreview) ? (
+                    <MarkdownContent
+                      content={
+                        probeResult.fullReply ?? probeResult.replyPreview ?? ''
+                      }
+                      className="text-[12.5px] leading-relaxed text-foreground/95"
+                    />
+                  ) : (
+                    <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                      {probeResult.errorDetail ??
+                        probeResult.fullReply ??
+                        probeResult.replyPreview ??
+                        '—'}
+                    </pre>
+                  )}
                 </div>
               </section>
 

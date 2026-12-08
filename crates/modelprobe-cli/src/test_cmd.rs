@@ -5,11 +5,11 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use clap::{Args as ClapArgs, ValueEnum};
 use modelprobe_core::tester::{
-    build_tester_http_client, detect_endpoint, format_u64_commas, infer_provider_tier_from_results,
-    mask_api_key, parse_endpoint_input, run_probe_batch, BatchProbeOptions, CapabilityKey,
-    DetectEndpointRequest, DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver,
-    ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, SecretString,
-    TierProvider,
+    build_tester_http_client_with_proxy, detect_endpoint, format_u64_commas,
+    infer_provider_tier_from_results, mask_api_key, parse_endpoint_input, run_probe_batch,
+    BatchProbeOptions, CapabilityKey, DetectEndpointRequest, DetectedEndpoint, DiscoveredModel,
+    NoopProbeProgressObserver, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind,
+    ProviderTierInfo, ProxyConfig, ProxyMode, SecretString, TierProvider,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -54,6 +54,10 @@ pub struct TestCommandArgs {
     /// Prompt language (`en` or `zh-CN`).
     #[arg(long, default_value = "en")]
     pub language: String,
+
+    /// Optional HTTP / HTTPS / SOCKS5 proxy URL (e.g. `http://127.0.0.1:7890` or `socks5h://127.0.0.1:7890`).
+    #[arg(long, env = "MODELPROBE_PROXY")]
+    pub proxy: Option<String>,
 
     /// Also treat a model that answers as a different model (mismatch) as a
     /// failure for the exit code.
@@ -153,7 +157,20 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
     let explicit_protocol = args.protocol.to_protocol_hint();
     let protocol_hint = explicit_protocol.or(parsed.protocol_hint);
 
-    let http = build_tester_http_client()?;
+    let proxy_cfg = match args
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(url) => ProxyConfig {
+            mode: ProxyMode::Custom,
+            url: url.to_string(),
+            bypass_local: true,
+        },
+        None => ProxyConfig::default(),
+    };
+    let http = build_tester_http_client_with_proxy(&proxy_cfg)?;
 
     let detected = detect_endpoint(
         &http,

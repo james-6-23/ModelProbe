@@ -3,7 +3,7 @@ import type { ProbeProfile } from '@/lib/ipc/types';
 import type { ReportFormat } from '@/lib/tester/report';
 
 export type DefaultScreenPref = 'lab' | 'history';
-export type DefaultLabProfilePref = Exclude<ProbeProfile, 'custom'>;
+export type DefaultLabProfilePref = ProbeProfile;
 export type HistoryLayoutMode = 'split' | 'cards' | 'table' | 'stacked';
 
 export type VisualStylePref = 'liquidGlass' | 'frostedCrystal' | 'crispStudio';
@@ -73,6 +73,7 @@ export function resolveEffectiveColorTheme(
 export interface UiPreferences {
   defaultScreen: DefaultScreenPref;
   defaultLabProfile: DefaultLabProfilePref;
+  defaultLabPrompt: string;
   defaultLabConcurrency: number;
   defaultLabAutoTestTop3: boolean;
   defaultReportFormat: ReportFormat;
@@ -97,6 +98,7 @@ export interface UiPreferences {
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   defaultScreen: 'lab',
   defaultLabProfile: 'identity',
+  defaultLabPrompt: '',
   defaultLabConcurrency: 3,
   defaultLabAutoTestTop3: false,
   defaultReportFormat: 'telegram',
@@ -124,6 +126,7 @@ const VALID_LAB_PROFILES = new Set<DefaultLabProfilePref>([
   'identity',
   'ping',
   'deep',
+  'custom',
 ]);
 const VALID_REPORT_FORMATS = new Set<ReportFormat>(['telegram', 'markdown']);
 const VALID_HISTORY_LAYOUTS = new Set<HistoryLayoutMode>([
@@ -202,6 +205,10 @@ function normalizePreferences(raw: unknown): UiPreferences {
     )
       ? (obj.defaultLabProfile as DefaultLabProfilePref)
       : DEFAULT_UI_PREFERENCES.defaultLabProfile,
+    defaultLabPrompt:
+      typeof obj.defaultLabPrompt === 'string'
+        ? obj.defaultLabPrompt.slice(0, 2000)
+        : DEFAULT_UI_PREFERENCES.defaultLabPrompt,
     defaultLabConcurrency: concurrency,
     defaultLabAutoTestTop3:
       typeof obj.defaultLabAutoTestTop3 === 'boolean'

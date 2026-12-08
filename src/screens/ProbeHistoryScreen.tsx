@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -108,14 +107,6 @@ const OUTCOMES: readonly ProbeHistoryOutcome[] = [
   'hasMismatch',
 ];
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-  );
-}
-
 export function ProbeHistoryScreen() {
   const { t, i18n } = useTranslation();
   const wb = useWorkbench('historyFocusRunId');
@@ -172,13 +163,9 @@ export function ProbeHistoryScreen() {
   const [batchDeleting, setBatchDeleting] = useState(false);
 
   const [savingPreset, setSavingPreset] = useState(false);
-  const [expandAllSignal, setExpandAllSignal] = useState(0);
-  const [copyReportSignal, setCopyReportSignal] = useState(0);
   const [clearTarget, setClearTarget] = useState<
     'unpinned' | 'everything' | null
   >(null);
-
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtersActive =
     search !== '' ||
@@ -379,7 +366,7 @@ export function ProbeHistoryScreen() {
     [pinMutation, t],
   );
 
-  // Keyboard navigation & efficiency shortcuts: ↑/↓ (j/k), /, p, e, c, Escape
+  // Escape dismisses drawer, compare mode, or batch selection
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -392,57 +379,11 @@ export function ProbeHistoryScreen() {
           setBatchMode(false);
           setBatchSelectedIds(new Set());
         }
-        return;
       }
-      if (isEditableTarget(e.target)) return;
-
-      if (e.key === '/') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        return;
-      }
-      if (e.key === 'p' && detailQuery.data?.run && !compareBaseId) {
-        e.preventDefault();
-        handlePinRun(detailQuery.data.run);
-        return;
-      }
-      if (e.key === 'e' && detailQuery.data && !compareBaseId) {
-        e.preventDefault();
-        setExpandAllSignal((n) => n + 1);
-        return;
-      }
-      if (e.key === 'c' && detailQuery.data && !compareBaseId) {
-        e.preventDefault();
-        setCopyReportSignal((n) => n + 1);
-        return;
-      }
-
-      const down = e.key === 'ArrowDown' || e.key === 'j';
-      const up = e.key === 'ArrowUp' || e.key === 'k';
-      if (!down && !up) return;
-      if (items.length === 0) return;
-      e.preventDefault();
-      const idx = items.findIndex((r) => r.id === selectedId);
-      const next =
-        items[Math.min(items.length - 1, Math.max(0, idx + (down ? 1 : -1)))];
-      if (!next) return;
-      setSelectedId(next.id);
-      document
-        .querySelector(`[data-run-id="${CSS.escape(next.id)}"]`)
-        ?.scrollIntoView({ block: 'nearest' });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
-    items,
-    selectedId,
-    compareBaseId,
-    batchMode,
-    drawerOpen,
-    detailQuery.data,
-    exitCompare,
-    handlePinRun,
-  ]);
+  }, [compareBaseId, batchMode, drawerOpen, exitCompare]);
 
   const resetFilters = () => {
     setSearchInput('');
@@ -703,8 +644,6 @@ export function ProbeHistoryScreen() {
         onDelete={handleDelete}
         pinPending={pinMutation.isPending}
         savingPreset={savingPreset}
-        expandAllSignal={expandAllSignal}
-        copyReportSignal={copyReportSignal}
       />
     ) : (
       <div className="py-12">
@@ -1057,7 +996,6 @@ export function ProbeHistoryScreen() {
               aria-hidden
             />
             <Input
-              ref={searchInputRef}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t('history.searchPlaceholder')}
@@ -1535,7 +1473,7 @@ export function ProbeHistoryScreen() {
                 <aside
                   role="dialog"
                   aria-label={t('history.layout.detailDrawerAria')}
-                  className="glass-elevated animate-sheet-in absolute inset-y-0 right-0 z-30 flex w-[min(820px,88%)] flex-col border-y-0 border-r-0 border-l"
+                  className="glass-elevated animate-sheet-in absolute inset-y-0 right-0 z-30 flex w-[min(820px,88%)] flex-col rounded-l-2xl border-y-0 border-r-0 border-l"
                 >
                   <div
                     style={{ overflowAnchor: 'none' }}

@@ -4,13 +4,14 @@ import {
   detectMaskedKeyTokens,
   extractHost,
   isLocalEndpointUrl,
+  looksLikeApiKeyToken,
   maskApiKey,
   parseEndpointInput,
 } from './parser';
 
 describe('parseEndpointInput (shared golden fixtures)', () => {
-  it('contains all 18 golden fixture cases', () => {
-    expect(fixtures).toHaveLength(18);
+  it('contains all 23 golden fixture cases', () => {
+    expect(fixtures).toHaveLength(23);
   });
 
   for (const fixture of fixtures) {
@@ -45,12 +46,46 @@ describe('maskApiKey & URL helpers', () => {
       detectMaskedKeyTokens('Key1: sk-proj-abc...1234\nKey2: sk-****abcd'),
     ).toEqual(['sk-proj-abc...1234', 'sk-****abcd']);
 
+    expect(
+      detectMaskedKeyTokens(
+        'Key: dahl_Fake…kL0m\nexport ANTHROPIC_AUTH_TOKEN="sk-ant-api03-realFullKey1234567890abcd"',
+      ),
+    ).toEqual(['dahl_Fake…kL0m']);
+
     // Real full keys must never be flagged
     expect(
       detectMaskedKeyTokens(
         'export ANTHROPIC_AUTH_TOKEN="sk-ant-api03-realFullKey1234567890abcd"\nAIzaSyRealFullGeminiKey1234567890',
       ),
     ).toEqual([]);
+  });
+
+  it('recognizes non-sk custom-prefixed and bare high-entropy key tokens safely', () => {
+    expect(
+      looksLikeApiKeyToken('dahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN'),
+    ).toBe(true);
+    expect(
+      looksLikeApiKeyToken('DAHL_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN'),
+    ).toBe(true);
+    expect(looksLikeApiKeyToken('dahl_AbCdEfGhIjKlMnOpQrStUvWxYz')).toBe(true);
+    expect(looksLikeApiKeyToken('fw_3Z9kLm2Pq8Rs4Tv6Wx8Y')).toBe(true);
+    expect(
+      looksLikeApiKeyToken('12345678-90ab-4cde-8f01-23456789abcd', true),
+    ).toBe(true);
+    expect(looksLikeApiKeyToken('claude-sonnet-4-5-20250929', true)).toBe(
+      false,
+    );
+    expect(looksLikeApiKeyToken('my_awesome_camelCaseVariable2026', true)).toBe(
+      false,
+    );
+
+    const sameLineUuid = parseEndpointInput(
+      'https://ark.example.com/api/v3 12345678-90ab-4cde-8f01-23456789abcd',
+    );
+    expect(sameLineUuid.baseUrl).toBe('https://ark.example.com/api/v3');
+    expect(sameLineUuid.apiKeys).toEqual([
+      '12345678-90ab-4cde-8f01-23456789abcd',
+    ]);
   });
 
   it('extracts host and detects local endpoints', () => {

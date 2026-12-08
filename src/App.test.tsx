@@ -42,7 +42,7 @@ describe('App workbench shell', () => {
     expect(labels).toEqual(['Endpoint Lab', 'History', 'Settings']);
   });
 
-  it('toggles the inline Lab Presets & History rail via topbar button and ⌘B', async () => {
+  it('toggles the inline Lab Presets & History rail via topbar button', async () => {
     const user = userEvent.setup();
     renderApp();
 
@@ -64,73 +64,43 @@ describe('App workbench shell', () => {
       await screen.findByRole('complementary', { name: /Presets & History/i }),
     ).toBeInTheDocument();
 
-    await user.keyboard('{Meta>}b{/Meta}');
+    await user.click(railBtn);
     await waitFor(() => {
       expect(railBtn).toHaveAttribute('aria-pressed', 'false');
     });
   });
 
-  it('opens the Command Palette with ⌘K and navigates to Settings', async () => {
+  it('navigates between History, Settings, and Endpoint Lab via top navigation', async () => {
     const user = userEvent.setup();
     renderApp();
 
-    await screen.findByRole('heading', { name: 'Endpoint Lab' });
-    await user.keyboard('{Meta>}k{/Meta}');
-
-    const input = await screen.findByPlaceholderText(
-      /Type a command or paste/i,
-    );
-    await user.type(input, 'Settings');
-    await user.keyboard('{Enter}');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Settings' }),
-    ).toBeInTheDocument();
-  });
-
-  it('navigates to Endpoint Lab via ⌘T and supports direct URL+Key paste in ⌘K', async () => {
-    const user = userEvent.setup();
-    renderApp();
+    const nav = await screen.findByRole('navigation');
+    await user.click(within(nav).getByRole('button', { name: /^History/ }));
+    await screen.findByRole('heading', { name: 'History' });
 
     await user.click(
-      within(await screen.findByRole('navigation')).getByRole('button', {
-        name: /^History/,
-      }),
+      within(nav).getByRole('button', { name: /^Endpoint Lab/ }),
     );
-    await screen.findByRole('heading', { name: 'History' });
-    await user.keyboard('{Meta>}t{/Meta}');
     expect(
       await screen.findByRole('heading', { name: 'Endpoint Lab' }),
     ).toBeInTheDocument();
 
-    // Open Command Palette and paste URL + Key directly
-    await user.keyboard('{Meta>}k{/Meta}');
-    const input = await screen.findByPlaceholderText(
-      /Type a command or paste/i,
-    );
-    await user.type(
-      input,
-      'https://jojocode.com/v1 sk-z8kGcmFwTESTmockKEY0000000000000000000000hmlc',
-    );
+    await user.click(within(nav).getByRole('button', { name: /^Settings/ }));
     expect(
-      await screen.findByText(/Test jojocode\.com now/i),
+      await screen.findByRole('heading', { name: 'Settings' }),
     ).toBeInTheDocument();
-    await user.keyboard('{Enter}');
-
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
   });
 
   it('preserves Endpoint Lab session when switching to History and back until explicitly closed', async () => {
     const user = userEvent.setup();
     renderApp();
 
-    await user.click(
-      within(await screen.findByRole('navigation')).getByRole('button', {
-        name: /^History/,
-      }),
-    );
+    const nav = await screen.findByRole('navigation');
+    await user.click(within(nav).getByRole('button', { name: /^History/ }));
     await screen.findByRole('heading', { name: 'History' });
-    await user.keyboard('{Meta>}t{/Meta}');
+    await user.click(
+      within(nav).getByRole('button', { name: /^Endpoint Lab/ }),
+    );
     expect(
       await screen.findByRole('heading', { name: 'Endpoint Lab' }),
     ).toBeInTheDocument();
@@ -143,12 +113,9 @@ describe('App workbench shell', () => {
       'https://jojocode.com/v1\nsk-z8kGcmFwTESTmockKEY0000000000000000000000hmlc',
     );
     await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
-    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     // Switch away to History via sidebar navigation
-    const nav = screen.getByRole('navigation');
     const historyBtn = Array.from(nav.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('History'),
     )!;

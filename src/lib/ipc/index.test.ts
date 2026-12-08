@@ -42,6 +42,7 @@ describe('selectIpc', () => {
     for (const method of [
       'settingsGet',
       'settingsUpdate',
+      'settingsTestProxy',
       'testerParseInput',
       'testerDetectEndpoint',
       'testerProbeModels',

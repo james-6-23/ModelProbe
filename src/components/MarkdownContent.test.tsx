@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { MarkdownContent } from './MarkdownContent';
+import { MarkdownContent, stripMarkdownPreview } from './MarkdownContent';
 
 describe('MarkdownContent', () => {
   it('renders CJK bold with trailing whitespace/punctuation and bullet lists cleanly', () => {
@@ -93,5 +93,22 @@ describe('MarkdownContent', () => {
     // Unsafe javascript: link renders as plain text, safe https: renders as button
     expect(screen.queryByRole('button', { name: /click/i })).toBeNull();
     expect(screen.getByRole('button', { name: /docs/i })).toBeInTheDocument();
+  });
+
+  it('renders CJK bold with trailing space/punctuation and strips markdown cleanly for single-line previews', () => {
+    const reply =
+      '**9.9 更大。 **\n\n理由：把两数补齐到相同位数比较，9.9 = 9.90，所以 `9.9 > 9.11`。';
+    const { container } = render(<MarkdownContent content={reply} />);
+
+    expect(container.querySelector('strong')?.textContent).toBe('9.9 更大。');
+    expect(container.querySelector('code')?.textContent).toBe('9.9 > 9.11');
+    expect(container.textContent).not.toContain('**');
+
+    expect(stripMarkdownPreview(reply)).toBe(
+      '9.9 更大。 理由：把两数补齐到相同位数比较，9.9 = 9.90，所以 9.9 > 9.11。',
+    );
+    expect(stripMarkdownPreview('Check 2 ** 3 and snake_case_id')).toBe(
+      'Check 2 ** 3 and snake_case_id',
+    );
   });
 });

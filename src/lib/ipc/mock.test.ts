@@ -14,6 +14,8 @@ describe('mock ipc', () => {
   });
 
   describe('settings', () => {
+    const defaultProxy = { mode: 'system', url: '', bypassLocal: true };
+
     it('round-trips the language and emits settings:updated', async () => {
       const handler = vi.fn();
       const unlisten = await ipc.listen('settings:updated', handler);
@@ -21,17 +23,24 @@ describe('mock ipc', () => {
       expect(await ipc.settingsGet()).toEqual({
         language: 'zh-CN',
         showInMenuBar: true,
+        proxy: defaultProxy,
       });
       const next = await ipc.settingsUpdate({ language: 'en' });
 
-      expect(next).toEqual({ language: 'en', showInMenuBar: true });
+      expect(next).toEqual({
+        language: 'en',
+        showInMenuBar: true,
+        proxy: defaultProxy,
+      });
       expect(await ipc.settingsGet()).toEqual({
         language: 'en',
         showInMenuBar: true,
+        proxy: defaultProxy,
       });
       expect(handler).toHaveBeenCalledWith({
         language: 'en',
         showInMenuBar: true,
+        proxy: defaultProxy,
       });
 
       unlisten();
@@ -46,6 +55,7 @@ describe('mock ipc', () => {
       expect(await ipc.settingsGet()).toEqual({
         language: 'zh-CN',
         showInMenuBar: true,
+        proxy: defaultProxy,
       });
     });
   });

@@ -38,7 +38,11 @@
     "section": {
       "lab": {
         "title": "接口验真",
-        "desc": "默认验真模式、并发、报告格式与剪贴板"
+        "desc": "默认验真模式、测试 Prompt、并发与剪贴板"
+      },
+      "proxy": {
+        "title": "网络代理",
+        "desc": "HTTP / HTTPS / SOCKS5 代理与连通性测试"
       },
       "desktop": {
         "title": "桌面与外观",
@@ -46,8 +50,8 @@
         "desc": "主题、语言与启动页面"
       },
       "data": {
-        "title": "数据与快捷键",
-        "desc": "本地历史清理与快捷键速查"
+        "title": "数据管理",
+        "desc": "本地历史清理与偏好重置"
       }
     },
     "searchPlaceholder": "搜索设置项…",
@@ -64,6 +68,10 @@
         "title": "接口验真（Endpoint Lab）默认参数",
         "desc": "新建验真会话时自动套用的检测模式、并发、报告格式与剪贴板行为"
       },
+      "proxy": {
+        "title": "网络代理（HTTP / HTTPS / SOCKS5）",
+        "desc": "配置出站探测、试聊与模型目录同步使用的网络代理，修改后即时生效"
+      },
       "appearance": {
         "title": "外观与交互偏好",
         "desc": "主题、语言与启动页面"
@@ -71,10 +79,6 @@
       "maintenance": {
         "title": "本地数据与恢复默认",
         "desc": "清理未置顶的验真历史，或恢复界面默认设置"
-      },
-      "shortcuts": {
-        "title": "常用快捷键速查",
-        "desc": "全局与页面内高频键盘快捷键一览"
       }
     },
     "labDefaults": {
@@ -84,7 +88,37 @@
       "autoTestTop3": "粘贴后自动测前 3 个模型",
       "autoTestTop3Help": "开启后，在接口验真粘贴新站并探测完模型后自动发起测活。",
       "clipboardPeek": "智能剪贴板识别横幅",
-      "clipboardPeekHelp": "切回接口验真时自动检测剪贴板中的 API Key 与接口地址。"
+      "clipboardPeekHelp": "切回接口验真时自动检测剪贴板中的 API Key 与接口地址。",
+      "testPrompt": "默认测试 Prompt",
+      "testPromptHelp": "留空时使用内置身份验真提示词；填写后将用于 Identity、Deep 与 Custom 模式测试（Ping 极速模式保持最小 Token 探测）。",
+      "testPromptPlaceholder": "用一句话简短回答：你是什么模型？由哪家公司开发？",
+      "testPromptPresets": "快捷模板",
+      "testPromptPresetIdentity": "身份验真",
+      "testPromptPresetLogic": "逻辑比大小",
+      "testPromptPresetCode": "代码能力",
+      "testPromptReset": "恢复默认"
+    },
+    "proxy": {
+      "mode": "代理模式",
+      "modeSystem": "跟随系统",
+      "modeDirect": "直连",
+      "modeCustom": "自定义代理",
+      "modeSystemHelp": "自动遵循系统代理及 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY 环境变量。",
+      "modeDirectHelp": "显式绕过所有系统与环境变量代理，直接连接目标接口。",
+      "modeCustomHelp": "支持 http://、https://、socks5://、socks5h://（可含认证 user:pass@host:port）。",
+      "url": "代理地址",
+      "urlPlaceholder": "http://127.0.0.1:7890 或 socks5h://127.0.0.1:7890",
+      "presets": "常用本地端口",
+      "bypassLocal": "本地与局域网地址直连",
+      "bypassLocalHelp": "开启后，localhost、127.0.0.1 及私网 IP（如 Ollama / LM Studio）不走代理。",
+      "save": "保存代理",
+      "saved": "代理配置已保存并立即生效",
+      "test": "测试连通性",
+      "testing": "测试中…",
+      "testOk": "代理可用 · {{host}} ({{ms}}ms)",
+      "testFailed": "代理连接失败",
+      "activeBadge": "代理: {{proxy}}",
+      "activeBadgeTitle": "当前通过自定义代理请求，点击前往代理设置"
     },
     "appearance": {
       "theme": "外观主题",
@@ -101,16 +135,6 @@
       "resetUiPrefs": "重置界面与验真偏好",
       "resetUiPrefsHelp": "恢复启动页面与接口验真默认设置。",
       "uiPrefsReset": "界面与验真偏好已恢复默认"
-    },
-    "shortcuts": {
-      "commandPalette": "打开全局命令面板 / 粘贴即测",
-      "endpointLab": "快速跳转到接口验真",
-      "focusSearch": "聚焦当前页搜索框",
-      "switchScreens": "在左侧主页面间快速切换",
-      "navigateHistory": "在验真历史列表中上下切换",
-      "dismiss": "清空多选 / 退出对比模式",
-      "labClipboard": "验真剪贴板中的接口",
-      "menuBarPopover": "呼出 / 收起顶部菜单栏迷你验真窗"
     }
   },
   "time": {
@@ -123,20 +147,6 @@
     "daysAgo": "{{n}} 天前"
   },
   "workbench": {
-    "command": {
-      "trigger": "搜索命令或 Key…",
-      "placeholder": "输入命令，或粘贴接口地址与 Key…",
-      "empty": "没有匹配的命令或密钥",
-      "groupQuickTest": "检测到接口 · 立即验真",
-      "groupNav": "导航",
-      "groupActions": "快捷操作",
-      "quickTestClipboard": "从剪贴板秒测接口",
-      "quickTestDirect": "立即测试 {{host}}",
-      "quickTestKeyOnly": "识别到 API Key · 去接口验真选择供应商",
-      "toggleTheme": "切换浅色 / 深色主题",
-      "toggleLang": "切换中文 / English",
-      "keyCount_other": "{{count}} 个 Key"
-    },
     "confirm": {
       "cancel": "取消",
       "unsavedTitle": "有未保存的设置更改",
@@ -240,7 +250,7 @@
       "auto": "Auto",
       "openaiChat": "OpenAI Chat",
       "openaiResponses": "Responses",
-      "anthropicMessages": "Claude",
+      "anthropicMessages": "Messages",
       "geminiNative": "Gemini",
       "status": {
         "verified": "已验证可用",
@@ -393,6 +403,7 @@
       "returnedModel": "实际返回模型",
       "latency": "延迟",
       "tokens": "Token 与吞吐",
+      "testRequest": "测试请求",
       "fullReply": "完整回复",
       "errorDetail": "错误详情",
       "activeProbes": "主动能力微探针",
@@ -853,7 +864,7 @@
     "navHistory": "历史",
     "navSettings": "设置",
     "catalogSynced": "已同步 models.dev 目录（{{count}} 个模型）",
-    "topbarTooltip": "菜单栏极速小窗  ⌘⇧M"
+    "topbarTooltip": "菜单栏极速小窗"
   },
   "updater": {
     "navTitle": "关于与更新",

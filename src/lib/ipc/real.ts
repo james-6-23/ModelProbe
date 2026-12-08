@@ -21,7 +21,9 @@ import type {
   OpenMainWindowArgs,
   ParsedEndpointInput,
   ProbeRunSummary,
+  ProxyTestOutcome,
   Settings,
+  TestProxyInput,
   TesterCancelProbeArgs,
   TesterChatStreamArgs,
   TesterClipboardPeek,
@@ -55,6 +57,8 @@ export function createRealIpc(): IpcApi {
     // setting.
     settingsUpdate: (patch: Partial<Settings>) =>
       invoke<Settings>('settings_update', { patch }),
+    settingsTestProxy: (input: TestProxyInput) =>
+      invoke<ProxyTestOutcome>('settings_test_proxy', { input }),
     appOpenMainWindow: (input?: OpenMainWindowArgs) =>
       invoke<{ ok: true }>('app_open_main_window', { input: input ?? {} }),
     appHideTrayPopover: () => invoke<{ ok: true }>('app_hide_tray_popover'),

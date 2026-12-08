@@ -29,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { stripMarkdownPreview } from '@/components/MarkdownContent';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -402,7 +403,7 @@ const ModelRow = memo(function ModelRow({
               </div>
               {result.replyPreview && (
                 <p className="truncate text-[11.5px] text-muted-foreground">
-                  {result.replyPreview}
+                  {stripMarkdownPreview(result.replyPreview)}
                 </p>
               )}
             </div>
@@ -754,6 +755,13 @@ export function ModelList({
     );
   }, [filteredModels, modelGroupMode, sortKey]);
 
+  // Only groups containing 2+ models need a collapsible prefix header;
+  // singleton prefixes unwrap into direct top-level model rows automatically.
+  const collapsibleGroups = useMemo<ModelPrefixGroup[]>(
+    () => groups.filter((g) => g.models.length > 1),
+    [groups],
+  );
+
   const orderedModels = useMemo<DiscoveredModel[]>(
     () =>
       modelGroupMode === 'flat'
@@ -766,7 +774,9 @@ export function ModelList({
     () =>
       modelGroupMode === 'flat'
         ? filteredModels
-        : groups.flatMap((g) => (isGroupExpanded(g.key) ? g.models : [])),
+        : groups.flatMap((g) =>
+            g.models.length <= 1 || isGroupExpanded(g.key) ? g.models : [],
+          ),
     [modelGroupMode, filteredModels, groups, isGroupExpanded],
   );
 
@@ -906,19 +916,20 @@ export function ModelList({
   );
 
   const allGroupsExpanded =
-    groups.length > 0 && groups.every((g) => isGroupExpanded(g.key));
+    collapsibleGroups.length > 0 &&
+    collapsibleGroups.every((g) => isGroupExpanded(g.key));
 
   const toggleExpandCollapseAll = () => {
     if (allGroupsExpanded) {
       if (isSearchActive) {
-        setCollapsedInSearch(new Set(groups.map((g) => g.key)));
+        setCollapsedInSearch(new Set(collapsibleGroups.map((g) => g.key)));
       } else {
         setExpandedGroups(new Set());
       }
     } else if (isSearchActive) {
       setCollapsedInSearch(new Set());
     } else {
-      setExpandedGroups(new Set(groups.map((g) => g.key)));
+      setExpandedGroups(new Set(collapsibleGroups.map((g) => g.key)));
     }
   };
 
@@ -979,6 +990,12 @@ export function ModelList({
     }
     const entries: FlatListEntry[] = [];
     for (const group of groups) {
+      if (group.models.length <= 1) {
+        for (const model of group.models) {
+          entries.push({ kind: 'model', model, grouped: false });
+        }
+        continue;
+      }
       entries.push({ kind: 'group', group });
       if (isGroupExpanded(group.key)) {
         for (const model of group.models) {
@@ -1308,7 +1325,7 @@ export function ModelList({
                 })}
               </div>
 
-              {modelGroupMode !== 'flat' && groups.length > 0 && (
+              {modelGroupMode !== 'flat' && collapsibleGroups.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleExpandCollapseAll}

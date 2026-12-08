@@ -11,9 +11,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { useInvalidateProbeHistory } from '@/hooks/useIpc';
+import { useInvalidateProbeHistory, useSettings } from '@/hooks/useIpc';
 import { useTauriEvent } from '@/hooks/useTauriEvent';
-import { getIpc } from '@/lib/ipc';
+import { getIpc, isTauri } from '@/lib/ipc';
 import { getUiPreferences, useUiPreferences } from '@/lib/preferences';
 import type {
   BalanceSnapshot,
@@ -186,12 +186,27 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   );
   const wbActions = useWorkbenchActions();
   const invalidateHistory = useInvalidateProbeHistory();
+  const settingsQuery = useSettings();
   const lang = currentLanguage(i18n.language);
+
+  const activeProxyLabel = useMemo(() => {
+    const proxy = settingsQuery.data?.proxy;
+    if (!proxy || proxy.mode !== 'custom' || !proxy.url.trim()) return null;
+    try {
+      const parsed = new URL(proxy.url.trim());
+      return parsed.port
+        ? `${parsed.hostname}:${parsed.port}`
+        : parsed.hostname;
+    } catch {
+      return proxy.url.trim();
+    }
+  }, [settingsQuery.data?.proxy]);
 
   // Clipboard peek
   const [clipboardPeek, setClipboardPeek] =
     useState<TesterClipboardPeek | null>(null);
   const [clipboardDismissed, setClipboardDismissed] = useState(false);
+  const dismissedClipboardSigRef = useRef<string | null>(null);
 
   // Endpoint session state
   const [baseUrl, setBaseUrl] = useState('');
@@ -225,7 +240,18 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [deepCapabilities, setDeepCapabilities] = useState<
     DeepProbeCapability[]
   >(['vision', 'tools', 'reasoning', 'structuredOutput']);
-  const [customPrompt, setCustomPrompt] = useState('');
+  const [customPrompt, setCustomPrompt] = useState(
+    () => getUiPreferences().defaultLabPrompt,
+  );
+  const lastDefaultPromptRef = useRef(uiPrefs.defaultLabPrompt);
+  useEffect(() => {
+    if (uiPrefs.defaultLabPrompt === lastDefaultPromptRef.current) return;
+    const prevDefault = lastDefaultPromptRef.current;
+    lastDefaultPromptRef.current = uiPrefs.defaultLabPrompt;
+    setCustomPrompt((cur) =>
+      cur === prevDefault ? uiPrefs.defaultLabPrompt : cur,
+    );
+  }, [uiPrefs.defaultLabPrompt]);
   const [concurrency, setConcurrency] = useState(
     () => getUiPreferences().defaultLabConcurrency,
   );
@@ -329,11 +355,33 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const refreshSavedListsRef = useRef(refreshSavedLists);
   refreshSavedListsRef.current = refreshSavedLists;
 
+  const clipboardPeekSig = (peek: TesterClipboardPeek) =>
+    `${peek.host ?? ''}|${peek.keyCount}|${peek.vendorHint ?? ''}|${peek.protocolHint ?? ''}`;
+
   const refreshClipboardPeek = useCallback(async () => {
     try {
       const peek = await getIpc().testerPeekClipboard();
-      setClipboardPeek(peek);
-      if (peek.detected) {
+      setClipboardPeek((prev) => {
+        if (
+          prev &&
+          prev.detected === peek.detected &&
+          prev.host === peek.host &&
+          prev.keyCount === peek.keyCount &&
+          prev.vendorHint === peek.vendorHint &&
+          prev.protocolHint === peek.protocolHint
+        ) {
+          return prev;
+        }
+        return peek;
+      });
+      if (!peek.detected) {
+        dismissedClipboardSigRef.current = null;
+        setClipboardDismissed(false);
+        return;
+      }
+      const sig = clipboardPeekSig(peek);
+      if (dismissedClipboardSigRef.current !== sig) {
+        dismissedClipboardSigRef.current = null;
         setClipboardDismissed(false);
       }
     } catch {
@@ -354,8 +402,52 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     const onFocus = () => {
       void refreshClipboardPeek();
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshClipboardPeek();
+      }
+    };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    let unlistenTauriFocus: (() => void) | null = null;
+    let disposed = false;
+    let pollTimer: number | null = null;
+
+    if (isTauri()) {
+      void import('@tauri-apps/api/window')
+        .then(({ getCurrentWindow }) =>
+          getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+            if (focused) {
+              void refreshClipboardPeek();
+            }
+          }),
+        )
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlistenTauriFocus = unlisten;
+          }
+        })
+        .catch(() => {
+          /* ignore outside Tauri */
+        });
+
+      pollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void refreshClipboardPeek();
+        }
+      }, 2000);
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (unlistenTauriFocus) unlistenTauriFocus();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+    };
   }, [isActive, refreshClipboardPeek, uiPrefs.labClipboardPeek]);
 
   // Subscribe to streaming probe progress events. Strictly filtered by the
@@ -432,6 +524,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     setHistoryRunId(null);
     setHistoryRunKeyMasked(null);
     setDetected(null);
+    setCustomPrompt(getUiPreferences().defaultLabPrompt);
     setManualModels([]);
     setProtocolSelection('auto');
     setSelectedModels(new Set());
@@ -492,7 +585,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           models: modelIds,
           profile: targetProfile,
           customPrompt:
-            targetProfile === 'custom' && customPrompt.trim()
+            targetProfile !== 'ping' && customPrompt.trim()
               ? customPrompt.trim()
               : null,
           concurrency,
@@ -772,6 +865,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         });
       } else {
         setDetected(null);
+        setCustomPrompt(getUiPreferences().defaultLabPrompt);
         setManualModels([]);
         setResults({});
         setTestedOrder([]);
@@ -800,6 +894,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const handleConsumeClipboard = useCallback(async () => {
     try {
       const parsed = await getIpc().testerConsumeClipboard();
+      if (clipboardPeek?.detected) {
+        dismissedClipboardSigRef.current = clipboardPeekSig(clipboardPeek);
+      }
       setClipboardDismissed(true);
       setClipboardPeek(null);
       if (!parsed || !parsed.baseUrl) {
@@ -810,7 +907,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
-  }, [applyParsedInput, t]);
+  }, [applyParsedInput, clipboardPeek, t]);
 
   // Process handoff actions from Popover / ⌘⇧V / ⌘K direct paste
   useEffect(() => {
@@ -1405,7 +1502,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const omniBarProps = {
     clipboardPeek,
     clipboardDismissed,
-    onDismissClipboard: () => setClipboardDismissed(true),
+    onDismissClipboard: () => {
+      if (clipboardPeek?.detected) {
+        dismissedClipboardSigRef.current = clipboardPeekSig(clipboardPeek);
+      }
+      setClipboardDismissed(true);
+    },
     onConsumeClipboard: () => void handleConsumeClipboard(),
     hasSession,
     baseUrl,
@@ -1455,6 +1557,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     onDismissMaskedWarning: () => setMaskedKeySamples([]),
     keyPoolOpen,
     onToggleKeyPool: () => setKeyPoolOpen((v) => !v),
+    activeProxyLabel,
+    onOpenProxySettings: () => wbActions.openSettingsSection('proxy'),
   };
 
   return (

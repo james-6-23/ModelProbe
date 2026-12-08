@@ -26,7 +26,6 @@ import {
   PRIMARY_NAV_ITEMS,
   TopBar,
 } from '@/components/layout/TopBar';
-import { CommandPalette } from '@/features/command-palette/CommandPalette';
 import { useUpdateSettings } from '@/hooks/useIpc';
 import { getIpc, isTauri } from '@/lib/ipc';
 import type { Language, OpenMainWindowArgs } from '@/lib/ipc/types';
@@ -43,7 +42,6 @@ import {
   useWorkbench,
   useWorkbenchActions,
   useWorkbenchSelector,
-  type ScreenId,
 } from '@/stores/workbenchStore';
 
 const EndpointLabScreen = lazy(() =>
@@ -66,19 +64,6 @@ const MenuBarPopoverPanel = lazy(() =>
     default: m.MenuBarPopoverPanel,
   })),
 );
-
-const SCREEN_ORDER: readonly ScreenId[] = ['lab', 'history', 'settings'];
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
-}
 
 function ScreenFallback() {
   const { t } = useTranslation();
@@ -346,59 +331,6 @@ function AppShell() {
   }, []);
 
   const actionsRef = useLatest(actions);
-  const screenRef = useLatest(wb.screen);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const wbActions = actionsRef.current;
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey) {
-        const lowerShift = e.key.toLowerCase();
-        if (lowerShift === 'v' && !isEditableTarget(e.target)) {
-          e.preventDefault();
-          wbActions.openLabWithAction({ kind: 'consumeClipboard' });
-          return;
-        }
-        if (lowerShift === 'm') {
-          e.preventDefault();
-          if (isTauri()) {
-            void getIpc().appToggleTrayPopover();
-          } else {
-            setMenubarPreviewOpen((open) => !open);
-          }
-          return;
-        }
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
-        const lower = e.key.toLowerCase();
-        if (lower === 'k') {
-          e.preventDefault();
-          wbActions.setCommandPaletteOpen((open) => !open);
-          return;
-        }
-        if (lower === 't' && !isEditableTarget(e.target)) {
-          e.preventDefault();
-          wbActions.navigate('lab');
-          return;
-        }
-        if (
-          lower === 'b' &&
-          !isEditableTarget(e.target) &&
-          screenRef.current === 'lab'
-        ) {
-          e.preventDefault();
-          wbActions.setLabHistoryOpen((open) => !open);
-          return;
-        }
-        const index = Number(e.key) - 1;
-        if (index >= 0 && index < SCREEN_ORDER.length) {
-          e.preventDefault();
-          wbActions.navigate(SCREEN_ORDER[index]!);
-          return;
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [actionsRef, screenRef]);
 
   useTauriEvent('ui:navigate', ({ screen, action, text, historyRunId }) => {
     if (text) {
@@ -416,10 +348,6 @@ function AppShell() {
     if (action === 'newSession') {
       actions.navigate('lab');
       actions.triggerLabReset();
-      return;
-    }
-    if (action === 'commandPalette') {
-      actions.setCommandPaletteOpen((open) => !open);
       return;
     }
     if (action === 'toggleRail') {
@@ -570,7 +498,6 @@ function AppShell() {
             </div>
           </div>
         )}
-        <CommandPalette />
         <ConfirmDialog
           open={wb.unsavedPrompt !== null}
           onOpenChange={(open) => {

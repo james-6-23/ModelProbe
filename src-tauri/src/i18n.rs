@@ -44,7 +44,6 @@ pub enum M<'a> {
     MenuSubProbe,
     MenuNewProbe,
     MenuClipboardProbe,
-    MenuCommandPalette,
     MenuToggleTrayPopover,
     MenuSyncCatalog,
 
@@ -136,9 +135,6 @@ pub fn t(lang: Language, m: M<'_>) -> String {
 
         M::MenuClipboardProbe if zh => "读取剪贴板立即探测".into(),
         M::MenuClipboardProbe => "Detect from Clipboard".into(),
-
-        M::MenuCommandPalette if zh => "命令面板…".into(),
-        M::MenuCommandPalette => "Command Palette…".into(),
 
         M::MenuToggleTrayPopover if zh => "打开菜单栏快捷面板".into(),
         M::MenuToggleTrayPopover => "Toggle Menu Bar Popover".into(),

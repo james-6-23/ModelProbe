@@ -225,4 +225,60 @@ describe('SettingsScreen', () => {
       expect(menuBarSwitch).toHaveAttribute('aria-checked', 'false');
     });
   });
+
+  it('configures default test prompt inside Endpoint Lab settings and supports reset', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(await screen.findByRole('tab', { name: /Endpoint Lab/i }));
+    const promptInput = await screen.findByLabelText(/Default test prompt/i);
+    await user.type(promptInput, 'Respond with your exact model ID.');
+    expect(getUiPreferences().defaultLabPrompt).toBe(
+      'Respond with your exact model ID.',
+    );
+
+    await user.click(screen.getByRole('button', { name: /Reset default/i }));
+    expect(getUiPreferences().defaultLabPrompt).toBe('');
+  });
+
+  it('configures custom proxy in its own Network Proxy tab, saves via settingsUpdate, and tests connectivity', async () => {
+    const updateSpy = vi.spyOn(ipc, 'settingsUpdate');
+    const testProxySpy = vi.spyOn(ipc, 'settingsTestProxy');
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(
+      await screen.findByRole('tab', { name: /Network Proxy/i }),
+    );
+    await user.click(await screen.findByRole('tab', { name: /^Custom$/i }));
+
+    await user.click(screen.getByRole('button', { name: /Clash :7890/i }));
+    const urlInput = screen.getByLabelText(/Proxy URL/i);
+    expect(urlInput).toHaveValue('http://127.0.0.1:7890');
+
+    await user.click(screen.getByRole('button', { name: /Save proxy/i }));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({
+        proxy: {
+          mode: 'custom',
+          url: 'http://127.0.0.1:7890',
+          bypassLocal: true,
+        },
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: /Test proxy/i }));
+    await waitFor(() => {
+      expect(testProxySpy).toHaveBeenCalledWith({
+        proxy: {
+          mode: 'custom',
+          url: 'http://127.0.0.1:7890',
+          bypassLocal: true,
+        },
+      });
+    });
+    expect(
+      await screen.findByText(/Proxy reachable · api\.openai\.com/i),
+    ).toBeInTheDocument();
+  });
 });

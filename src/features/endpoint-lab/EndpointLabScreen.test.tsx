@@ -89,10 +89,10 @@ describe('EndpointLabScreen', () => {
     // Default zero token spend: auto-test top 3 is OFF
     expect(probeSpy).not.toHaveBeenCalled();
 
-    // Groups start collapsed by default; prefix headers are shown
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
-    expect(screen.getByText('gpt-5-*')).toBeInTheDocument();
-    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    // Singleton sub-prefixes unwrap automatically into direct model rows (no pointless `(1)` folders)
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    expect(screen.getByText('gpt-5.6-sol')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-6-*')).not.toBeInTheDocument();
     expect(screen.getByText('$42.80 / $50.00')).toBeInTheDocument();
   });
 
@@ -111,20 +111,19 @@ describe('EndpointLabScreen', () => {
     );
     await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
 
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
-    // No models are pre-selected initially after detection, and groups start collapsed
-    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    // No models are pre-selected initially after detection
     expect(
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
 
-    // Select gpt-6-* and gpt-5-* prefix groups and run Test Selected
+    // Select gpt-6-astra and gpt-5.6-sol directly and run Test Selected
     await user.click(
-      screen.getByRole('checkbox', { name: /Select group gpt-6-\*/i }),
+      screen.getByRole('checkbox', { name: /Select model gpt-6-astra/i }),
     );
     await user.click(
-      screen.getByRole('checkbox', { name: /Select group gpt-5-\*/i }),
+      screen.getByRole('checkbox', { name: /Select model gpt-5\.6-sol/i }),
     );
     await user.click(
       screen.getByRole('button', { name: /Test Selected \(2\)/i }),
@@ -213,7 +212,7 @@ describe('EndpointLabScreen', () => {
       }),
     );
 
-    expect(await screen.findByText('codex-*')).toBeInTheDocument();
+    expect(await screen.findByText('codex-auto-review')).toBeInTheDocument();
 
     // Filter to codex-auto-review (auto-expands matching prefix group) and test it under OpenAI Chat
     const searchInput = screen.getByPlaceholderText(/Filter models/i);
@@ -252,8 +251,6 @@ describe('EndpointLabScreen', () => {
       }),
     );
 
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
-    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     const chatButtons = screen.getAllByRole('button', {
@@ -281,8 +278,6 @@ describe('EndpointLabScreen', () => {
         name: /Clipboard endpoint detected · jojocode\.com/i,
       }),
     );
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
-    await user.click(screen.getByText('gpt-6-*'));
     expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     const chatButtons = screen.getAllByRole('button', {
@@ -603,7 +598,7 @@ describe('EndpointLabScreen', () => {
           name: /Clipboard endpoint detected · jojocode\.com/i,
         }),
       );
-      expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+      expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
     }
 
     it('generates a runId up front and ignores progress events from any other run', async () => {
@@ -771,7 +766,7 @@ describe('EndpointLabScreen', () => {
           screen.getByRole('button', { name: /^Detect$/i }),
         ).not.toBeDisabled(),
       );
-      expect(screen.getByText('gpt-6-*')).toBeInTheDocument();
+      expect(screen.getByText('gpt-6-astra')).toBeInTheDocument();
     });
   });
 
@@ -991,7 +986,7 @@ describe('EndpointLabScreen', () => {
       name: /Load preset/i,
     });
     await user.click(loadPresetBtn);
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     // 1) Open Copy Config menu -> click Claude Code (.env)
     await user.click(screen.getByRole('button', { name: /Copy Config/i }));
@@ -1094,7 +1089,7 @@ describe('EndpointLabScreen', () => {
     );
   });
 
-  it('groups models by collapsed-by-default prefix headers and supports full Select All / Deselect All including skipped models', async () => {
+  it('unwraps singleton prefixes into flat rows, groups multi-model prefixes collapsed-by-default, and supports full Select All / Deselect All including skipped models', async () => {
     const user = userEvent.setup();
     renderLab();
 
@@ -1103,21 +1098,18 @@ describe('EndpointLabScreen', () => {
     });
     await user.click(bannerBtn);
 
-    // Starts collapsed by default with 0 models pre-selected
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
-    expect(screen.getByText('gpt-5-*')).toBeInTheDocument();
-    expect(screen.getByText('claude-4-*')).toBeInTheDocument();
-    expect(screen.getByText('gpt-image-*')).toBeInTheDocument();
-    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    // In default subPrefix mode, all 6 mock models have unique sub-prefixes (size 1),
+    // so they render directly as flat rows without pointless `(1)` folder headers.
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    expect(screen.getByText('gpt-5.6-sol')).toBeInTheDocument();
+    expect(screen.getByText('claude-sonnet-4-5')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-6-*')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Expand All/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
-
-    // Expand All reveals child model rows; Collapse All hides them again
-    await user.click(screen.getByRole('button', { name: /Expand All/i }));
-    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Collapse All/i }));
-    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
 
     // "Select Chat" picks the 5 chat models (skipping gpt-image-1) -> master checkbox is indeterminate ("mixed")
     await user.click(screen.getByRole('button', { name: /^Select Chat$/i }));
@@ -1145,13 +1137,26 @@ describe('EndpointLabScreen', () => {
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
 
-    // Switch to Family (gpt-*) grouping mode -> progressive 3-step selection on mixed group (2 chat + 1 skipped)
+    // Switch to Family (gpt-*) grouping mode:
+    // - gpt-* has 3 models -> renders as a collapsed group header
+    // - claude-sonnet-4-5 / gemini-2.5-pro / codex-auto-review each have 1 model -> stay unwrapped
     await user.click(
       screen.getByRole('button', { name: /Family \(gpt-\*\)/i }),
     );
     const gptGroupCheckbox = await screen.findByRole('checkbox', {
       name: /Select group gpt-\*/i,
     });
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+    expect(screen.getByText('claude-sonnet-4-5')).toBeInTheDocument();
+    expect(screen.queryByText('claude-*')).not.toBeInTheDocument();
+
+    // Expand All reveals gpt-* child model rows; Collapse All hides them again
+    await user.click(screen.getByRole('button', { name: /Expand All/i }));
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Collapse All/i }));
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+
+    // Progressive 3-step selection on mixed group (2 chat + 1 skipped)
     // 1st click -> 2 chat models (mixed)
     await user.click(gptGroupCheckbox);
     expect(gptGroupCheckbox).toHaveAttribute('aria-checked', 'mixed');
@@ -1188,7 +1193,7 @@ describe('EndpointLabScreen', () => {
     );
     await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
 
-    expect(await screen.findByText('gpt-6-*')).toBeInTheDocument();
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
 
     const checkTierBtn = await screen.findByRole('button', {
       name: /Check Tier/i,

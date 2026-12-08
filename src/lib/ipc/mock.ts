@@ -59,6 +59,11 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const DEFAULT_SETTINGS: Settings = {
   language: 'zh-CN',
   showInMenuBar: true,
+  proxy: {
+    mode: 'system',
+    url: '',
+    bypassLocal: true,
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -569,9 +574,67 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           `invalid settings: unknown language ${String(patch.language)}`,
         );
       }
+      if (patch.proxy !== undefined) {
+        const trimmedUrl = patch.proxy.url.trim();
+        if (patch.proxy.mode === 'custom') {
+          if (!trimmedUrl) {
+            throw new Error(
+              'invalid settings: proxy URL cannot be empty when custom proxy mode is selected',
+            );
+          }
+          if (!/^(?:https?|socks5h?):\/\/[^\s]+$/i.test(trimmedUrl)) {
+            throw new Error(
+              'invalid settings: unsupported proxy scheme, use http, https, socks5, or socks5h',
+            );
+          }
+        }
+        patch = {
+          ...patch,
+          proxy: {
+            ...patch.proxy,
+            url: trimmedUrl,
+          },
+        };
+      }
       settings = { ...settings, ...patch };
       emit('settings:updated', { ...settings });
       return { ...settings };
+    },
+
+    async settingsTestProxy(input) {
+      await lag();
+      const { proxy } = input;
+      const trimmedUrl = proxy.url.trim();
+      if (proxy.mode === 'custom') {
+        if (!trimmedUrl) {
+          return {
+            ok: false,
+            latencyMs: null,
+            httpStatus: null,
+            targetHost: 'api.openai.com',
+            message:
+              'proxy URL cannot be empty when custom proxy mode is selected',
+          };
+        }
+        if (!/^(?:https?|socks5h?):\/\/[^\s]+$/i.test(trimmedUrl)) {
+          return {
+            ok: false,
+            latencyMs: null,
+            httpStatus: null,
+            targetHost: 'api.openai.com',
+            message:
+              'unsupported proxy scheme: use http, https, socks5, or socks5h',
+          };
+        }
+      }
+      const latencyMs = randomInt(rng, 85, 240);
+      return {
+        ok: true,
+        latencyMs,
+        httpStatus: 401,
+        targetHost: 'api.openai.com',
+        message: `HTTP 401 · ${latencyMs}ms`,
+      };
     },
 
     async appOpenMainWindow(input) {
@@ -1082,7 +1145,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           createdAt: new Date().toISOString(),
           profile: input.profile,
           customPrompt:
-            input.profile === 'custom' ? (input.customPrompt ?? null) : null,
+            input.profile !== 'ping' ? (input.customPrompt ?? null) : null,
           language: input.language,
           concurrency: Math.min(8, Math.max(1, input.concurrency)),
           activeCapabilities: [...input.activeCapabilities],

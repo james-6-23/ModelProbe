@@ -15,9 +15,9 @@ pub fn parse_endpoint_input(raw: &str) -> ParsedEndpointInput {
     let stitched = stitch_wrapped_keys(&preprocessed);
     let joined = stitched.join("\n");
 
-    let api_keys = extract_api_keys(&stitched);
     let (mut base_url, raw_url_mode, url_protocol_hint, url_candidate_model) =
         extract_and_normalize_url(&joined);
+    let api_keys = extract_api_keys(&stitched, base_url.is_some());
 
     // Step 4b: When no URL was provided, infer official endpoint ONLY for exclusive
     // high-confidence key prefixes (never guess for ambiguous generic `sk-` keys).
@@ -191,28 +191,208 @@ fn trailing_key_fragment(line: &str) -> Option<&str> {
     }
 }
 
+const MODEL_ID_PREFIXES: &[&str] = &[
+    "gpt-",
+    "gpt_",
+    "claude-",
+    "claude_",
+    "gemini-",
+    "gemini_",
+    "deepseek-",
+    "deepseek_",
+    "qwen",
+    "llama",
+    "mistral",
+    "codex-",
+    "o1-",
+    "o3-",
+    "o4-",
+    "glm-",
+    "kimi-",
+    "text-embedding",
+    "whisper",
+    "dall-e",
+    "tts-",
+    "bge-",
+    "jina-",
+    "rerank",
+    "embed-",
+    "embedding-",
+    "meta-",
+    "google-",
+    "openai-",
+    "anthropic-",
+    "cohere-",
+    "moonshot-",
+    "yi-",
+    "baichuan",
+    "internlm",
+    "minimax",
+    "doubao",
+    "ernie",
+    "spark-",
+    "hunyuan",
+    "step-",
+    "sonar-",
+    "command-",
+    "gemma-",
+    "phi-",
+    "mixtral",
+    "pixtral",
+    "devstral",
+    "magistral",
+    "granite",
+    "nova-",
+    "titan-",
+    "jamba-",
+    "grok-",
+    "flux-",
+    "sdxl",
+    "midjourney",
+    "sora-",
+];
+
+const NON_KEY_PREFIX_SEGMENTS: &[&str] = &[
+    "http",
+    "https",
+    "www",
+    "utf",
+    "iso",
+    "sha",
+    "md5",
+    "base64",
+    "uuid",
+    "null",
+    "true",
+    "false",
+    "model",
+    "models",
+    "chat",
+    "completions",
+    "messages",
+    "responses",
+    "bearer",
+    "content",
+    "application",
+    "text",
+    "image",
+    "audio",
+    "video",
+    "file",
+    "data",
+    "error",
+    "status",
+    "version",
+    "release",
+    "build",
+    "commit",
+    "branch",
+    "feature",
+    "fix",
+    "chore",
+    "docs",
+    "test",
+    "tests",
+    "spec",
+    "config",
+    "setting",
+    "settings",
+    "option",
+    "options",
+    "param",
+    "params",
+    "header",
+    "headers",
+    "request",
+    "response",
+    "client",
+    "server",
+    "endpoint",
+    "anthropic",
+    "openai",
+    "google",
+    "gemini",
+    "claude",
+    "deepseek",
+    "qwen",
+    "llama",
+    "mistral",
+    "codex",
+    "gpt",
+];
+
+const KEY_LINE_LABELS: &[&str] = &[
+    "key",
+    "api key",
+    "api_key",
+    "api-key",
+    "apikey",
+    "token",
+    "api token",
+    "api_token",
+    "api-token",
+    "auth token",
+    "auth_token",
+    "auth-token",
+    "access token",
+    "access_token",
+    "access-token",
+    "bearer token",
+    "bearer_token",
+    "bearer-token",
+    "secret",
+    "secret key",
+    "secret_key",
+    "secret-key",
+    "api secret",
+    "api_secret",
+    "api-secret",
+    "密钥",
+    "接口密钥",
+    "api密钥",
+    "api 密钥",
+    "令牌",
+];
+
 fn looks_like_model_id_continuation(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
-    const MODEL_PREFIXES: &[&str] = &[
-        "gpt-",
-        "claude-",
-        "gemini-",
-        "deepseek-",
-        "qwen",
-        "llama",
-        "mistral",
-        "codex-",
-        "o1-",
-        "o3-",
-        "o4-",
-        "glm-",
-        "kimi-",
-        "text-embedding",
-        "whisper",
-        "dall-e",
-        "tts-",
-    ];
-    MODEL_PREFIXES.iter().any(|p| lower.starts_with(p))
+    MODEL_ID_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+fn trailing_labeled_custom_key_fragment(line: &str) -> Option<&str> {
+    let trimmed = line.trim_end();
+    let sep_idx = trimmed.find(':')?;
+    let lhs = trimmed[..sep_idx]
+        .trim()
+        .trim_start_matches(['-', '*', '•'])
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*'))
+        .trim()
+        .to_ascii_lowercase();
+    let normalized_lhs = lhs.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !KEY_LINE_LABELS.contains(&normalized_lhs.as_str()) {
+        return None;
+    }
+    let frag = trimmed[sep_idx + 1..].trim();
+    if frag.len() < 3 || frag.len() >= 16 || !frag.chars().all(is_key_char) {
+        return None;
+    }
+    let first = frag.as_bytes()[0];
+    if !first.is_ascii_lowercase() {
+        return None;
+    }
+    let sep_pos = frag.find(['_', '-'])?;
+    if !(2..=12).contains(&sep_pos) {
+        return None;
+    }
+    if frag[..sep_pos]
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        Some(frag)
+    } else {
+        None
+    }
 }
 
 /// Step 2: stitch API keys broken across a newline.
@@ -221,8 +401,16 @@ fn stitch_wrapped_keys(lines: &[String]) -> Vec<String> {
     let mut i = 0;
     while i < lines.len() {
         let mut current = lines[i].clone();
-        if let Some(frag) = trailing_key_fragment(&current) {
-            let frag_is_clearly_incomplete = (frag.starts_with("sk-") && frag.len() < 15)
+        let known_frag = trailing_key_fragment(&current);
+        let custom_frag = if known_frag.is_none() {
+            trailing_labeled_custom_key_fragment(&current)
+        } else {
+            None
+        };
+        if let Some(frag) = known_frag.or(custom_frag) {
+            let is_custom = known_frag.is_none();
+            let frag_is_clearly_incomplete = is_custom
+                || (frag.starts_with("sk-") && frag.len() < 15)
                 || (frag.starts_with("AIza") && frag.len() < 24)
                 || (frag.starts_with("gsk_") && frag.len() < 20)
                 || (frag.starts_with("xai-") && frag.len() < 20)
@@ -245,9 +433,10 @@ fn stitch_wrapped_keys(lines: &[String]) -> Vec<String> {
                     && !next.starts_with("xai-")
                     && !next.starts_with("nvapi-")
                     && !next.starts_with("hf_")
+                    && !looks_like_prefixed_high_entropy_key(next)
                     && next.chars().all(is_key_char);
-                let avoid_model_stitch =
-                    !frag_is_clearly_incomplete && looks_like_model_id_continuation(next);
+                let avoid_model_stitch = (is_custom || !frag_is_clearly_incomplete)
+                    && looks_like_model_id_continuation(next);
                 if is_single_token && !avoid_model_stitch {
                     current = format!("{}{}", current.trim_end(), next);
                     out.push(current);
@@ -276,12 +465,14 @@ fn clean_key_candidate(raw: &str) -> String {
 }
 
 fn is_valid_key_candidate(candidate: &str) -> bool {
-    if candidate.is_empty() || candidate.len() < 8 {
+    if candidate.len() < 12 || candidate.len() > 512 {
         return false;
     }
     if candidate.contains(char::is_whitespace)
         || candidate.contains("...")
+        || candidate.contains('…')
         || candidate.contains('*')
+        || candidate.contains('•')
         || candidate.starts_with('$')
         || candidate.starts_with('<')
         || candidate.starts_with("http://")
@@ -295,10 +486,18 @@ fn is_valid_key_candidate(candidate: &str) -> bool {
         "your_api_key",
         "your-openai-api-key",
         "your_openai_api_key",
+        "your-key",
+        "your_key",
+        "api-key",
+        "api_key",
         "sk-your-key",
         "sk-your-api-key",
+        "sk-xxx",
+        "sk-xxxx",
+        "sk-xxxxx",
         "sk-xxxxxxxx",
         "sk-xxxxxxxxxxxx",
+        "sk-...",
         "replace-me",
         "replace_me",
         "changeme",
@@ -309,10 +508,414 @@ fn is_valid_key_candidate(candidate: &str) -> bool {
     if PLACEHOLDERS.iter().any(|p| lower == *p) {
         return false;
     }
-    if lower.starts_with("sk-xxx") && lower[3..].chars().all(|c| c == 'x' || c == '-') {
+    if candidate.contains('_')
+        && candidate
+            .strip_prefix('$')
+            .unwrap_or(candidate)
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    {
         return false;
     }
-    true
+    if lower.starts_with("sk-")
+        && (lower[3..].chars().all(|c| c == 'x' || c == '-')
+            || lower[3..].chars().all(|c| c == '*'))
+    {
+        return false;
+    }
+    let distinct: HashSet<char> = candidate.chars().collect();
+    distinct.len() > 2
+}
+
+struct EntropyStats {
+    len: usize,
+    upper: usize,
+    lower: usize,
+    digit: usize,
+    hex: usize,
+    sep: usize,
+    max_alnum_run: usize,
+    transitions: usize,
+    distinct: usize,
+}
+
+fn measure_entropy_stats(s: &str) -> EntropyStats {
+    let mut upper = 0usize;
+    let mut lower = 0usize;
+    let mut digit = 0usize;
+    let mut hex = 0usize;
+    let mut sep = 0usize;
+    let mut max_alnum_run = 0usize;
+    let mut cur_alnum_run = 0usize;
+    let mut transitions = 0usize;
+    let mut prev_class: i8 = -1;
+    let mut distinct = HashSet::new();
+
+    for ch in s.chars() {
+        distinct.insert(ch);
+        let cls: i8 = if ch.is_ascii_uppercase() {
+            upper += 1;
+            if ('A'..='F').contains(&ch) {
+                hex += 1;
+            }
+            0
+        } else if ch.is_ascii_lowercase() {
+            lower += 1;
+            if ('a'..='f').contains(&ch) {
+                hex += 1;
+            }
+            1
+        } else if ch.is_ascii_digit() {
+            digit += 1;
+            hex += 1;
+            2
+        } else {
+            if matches!(ch, '-' | '_' | '.') {
+                sep += 1;
+            }
+            -1
+        };
+
+        if cls != -1 {
+            cur_alnum_run += 1;
+            if cur_alnum_run > max_alnum_run {
+                max_alnum_run = cur_alnum_run;
+            }
+            if prev_class != -1 && cls != prev_class {
+                transitions += 1;
+            }
+            prev_class = cls;
+        } else {
+            cur_alnum_run = 0;
+            prev_class = -1;
+        }
+    }
+
+    EntropyStats {
+        len: s.len(),
+        upper,
+        lower,
+        digit,
+        hex,
+        sep,
+        max_alnum_run,
+        transitions,
+        distinct: distinct.len(),
+    }
+}
+
+fn is_known_sub_prefix(seg: &str) -> bool {
+    if matches!(
+        seg,
+        "live" | "test" | "prod" | "dev" | "api" | "key" | "proj" | "org" | "svc" | "pub" | "sec"
+    ) {
+        return true;
+    }
+    if let Some(rest) = seg.strip_prefix('v') {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+/// Split `<first_seg>([_-]<sub_prefix>)?[_-]<tail>` matching TS `PREFIXED_CUSTOM_KEY_RE`.
+fn split_custom_prefixed_key(token: &str) -> Option<(String, &str)> {
+    if !token
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    let first_byte = *token.as_bytes().first()?;
+    if !first_byte.is_ascii_alphabetic() {
+        return None;
+    }
+    let sep1 = token.find(['_', '-'])?;
+    if !(2..=12).contains(&sep1) {
+        return None;
+    }
+    let first_seg = &token[..sep1];
+    if !first_seg.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let first_seg_lower = first_seg.to_ascii_lowercase();
+    let after1 = &token[sep1 + 1..];
+    // Prefer two-part prefix if second segment is a known sub-prefix and remaining tail >= 16 chars
+    if let Some(sep2) = after1.find(['_', '-']) {
+        let seg2 = &after1[..sep2];
+        let tail2 = &after1[sep2 + 1..];
+        if is_known_sub_prefix(seg2) && tail2.len() >= 16 {
+            return Some((first_seg_lower, tail2));
+        }
+    }
+    if after1.len() >= 16 {
+        Some((first_seg_lower, after1))
+    } else {
+        None
+    }
+}
+
+/// Matches non-`sk-` custom-prefixed high-entropy API keys such as
+/// `dahl_...`, `fw_...`, `pplx-...`, `tgp_v1_...`, `csk-...`, `r8_...`, `ms-...`.
+fn looks_like_prefixed_high_entropy_key(token: &str) -> bool {
+    if token.len() < 20 || token.len() > 256 || token.contains("..") {
+        return false;
+    }
+    if !is_valid_key_candidate(token) || looks_like_model_id_continuation(token) {
+        return false;
+    }
+    let Some((first_seg, tail)) = split_custom_prefixed_key(token) else {
+        return false;
+    };
+    if NON_KEY_PREFIX_SEGMENTS.contains(&first_seg.as_str()) {
+        return false;
+    }
+
+    let stats = measure_entropy_stats(tail);
+    if stats.distinct < 8 {
+        return false;
+    }
+
+    // Branch A: Mixed-case + digits (base62 / base64url)
+    if stats.len >= 16
+        && (stats.upper >= 3 || (stats.upper >= 2 && stats.digit >= 2))
+        && stats.lower >= 2
+        && stats.digit >= 1
+        && stats.max_alnum_run >= 12
+        && stats.sep <= 4
+        && stats.transitions * 4 >= stats.len
+    {
+        return true;
+    }
+
+    // Branch B: Pure hex or UUID-like hex tail (e.g. pplx-<hex>, ms-<uuid>)
+    if stats.hex >= 32
+        && tail.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        && stats.digit >= 4
+        && stats.hex.saturating_sub(stats.digit) >= 4
+    {
+        return true;
+    }
+
+    // Branch C: Interleaved lowercase + digits (base36 / base32, e.g. csk-...)
+    if stats.len >= 24
+        && stats.upper == 0
+        && stats.lower >= 4
+        && stats.digit >= 4
+        && stats.sep <= 1
+        && stats.max_alnum_run >= 20
+        && stats.transitions >= 6
+    {
+        return true;
+    }
+
+    // Branch D: Mixed-case letters-only high-entropy tail (base52/base64 with 0 digits by chance)
+    if stats.len >= 20
+        && stats.sep == 0
+        && stats.upper >= 4
+        && stats.lower >= 4
+        && stats.max_alnum_run >= 20
+        && stats.transitions * 4 >= stats.len
+    {
+        return true;
+    }
+
+    false
+}
+
+fn is_uuid_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    let distinct: HashSet<u8> = bytes
+        .iter()
+        .copied()
+        .filter(|&b| b != b'-')
+        .map(|b| b.to_ascii_lowercase())
+        .collect();
+    distinct.len() >= 6
+}
+
+fn looks_like_zhipu_dotted_key(token: &str) -> bool {
+    let Some((head, tail)) = token.split_once('.') else {
+        return false;
+    };
+    if tail.contains('.') {
+        return false;
+    }
+    if !(16..=64).contains(&head.len()) || !(12..=64).contains(&tail.len()) {
+        return false;
+    }
+    if !head.bytes().all(|b| b.is_ascii_hexdigit())
+        || !tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return false;
+    }
+    let hs = measure_entropy_stats(head);
+    let ts = measure_entropy_stats(tail);
+    hs.digit >= 4 && hs.hex.saturating_sub(hs.digit) >= 4 && ts.distinct >= 8
+}
+
+fn looks_like_jwt_key(token: &str) -> bool {
+    if !token.starts_with("eyJ") {
+        return false;
+    }
+    let mut parts = token.split('.');
+    let (Some(p1), Some(p2), Some(p3), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let ok = |p: &str| {
+        p.len() >= 10
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    ok(p1) && ok(p2) && ok(p3)
+}
+
+/// Matches bare (unprefixed) high-entropy secrets such as UUIDs, 32+ char hex,
+/// Zhipu `<hex>.<secret>`, JWTs, or random base62/base64 tokens.
+/// Only used when paired with an endpoint URL.
+fn looks_like_bare_high_entropy_key(token: &str) -> bool {
+    if token.len() < 24
+        || token.len() > 512
+        || token.contains("..")
+        || token.contains('/')
+        || token.contains(':')
+    {
+        return false;
+    }
+    if !is_valid_key_candidate(token) || looks_like_model_id_continuation(token) {
+        return false;
+    }
+
+    if is_uuid_token(token) || looks_like_zhipu_dotted_key(token) || looks_like_jwt_key(token) {
+        return true;
+    }
+
+    if (32..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let stats = measure_entropy_stats(token);
+        if stats.digit >= 4 && stats.hex.saturating_sub(stats.digit) >= 4 && stats.distinct >= 8 {
+            return true;
+        }
+    }
+
+    if !token
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'=' | b'-'))
+    {
+        return false;
+    }
+
+    let stats = measure_entropy_stats(token);
+    if stats.distinct < 8 || stats.sep > 2 {
+        return false;
+    }
+
+    if stats.upper >= 3
+        && stats.lower >= 3
+        && stats.digit >= 2
+        && stats.transitions * 4 >= stats.len
+    {
+        return true;
+    }
+
+    if stats.upper == 0
+        && stats.lower >= 4
+        && stats.digit >= 4
+        && stats.sep == 0
+        && stats.transitions * 4 >= stats.len
+    {
+        return true;
+    }
+
+    if stats.len >= 28
+        && stats.upper >= 5
+        && stats.lower >= 5
+        && stats.sep == 0
+        && stats.transitions * 4 >= stats.len
+    {
+        return true;
+    }
+
+    false
+}
+
+fn extract_labeled_key_from_line(line: &str) -> Option<String> {
+    let mut trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    for prefix in ["✅", "❌", "🔑", "•", "-", "*"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if rest.starts_with(char::is_whitespace) {
+                trimmed = rest.trim_start();
+                break;
+            }
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("export ") {
+        trimmed = rest.trim_start();
+    } else if let Some(rest) = trimmed.strip_prefix("EXPORT ") {
+        trimmed = rest.trim_start();
+    }
+
+    let sep_idx = trimmed.find([':', '='])?;
+    if sep_idx == 0 {
+        return None;
+    }
+
+    let raw_label = trimmed[..sep_idx]
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*'))
+        .trim()
+        .to_ascii_lowercase();
+    let normalized_label = raw_label.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !KEY_LINE_LABELS.contains(&normalized_label.as_str()) {
+        return None;
+    }
+
+    let mut rhs = trimmed[sep_idx + 1..].trim();
+    if rhs.is_empty() {
+        return None;
+    }
+    if rhs.len() >= 7 && rhs[..7].eq_ignore_ascii_case("bearer ") {
+        rhs = rhs[7..].trim();
+    }
+
+    let token = if let Some(first) = rhs
+        .chars()
+        .next()
+        .filter(|&c| matches!(c, '"' | '\'' | '`'))
+    {
+        let rest = &rhs[first.len_utf8()..];
+        rest.find(first).map(|end| &rest[..end]).unwrap_or(rest)
+    } else {
+        let no_comment = rhs.split('#').next().unwrap_or(rhs).trim();
+        no_comment
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'))
+            .next()
+            .unwrap_or("")
+    };
+
+    let cleaned = clean_key_candidate(token);
+    if is_valid_key_candidate(&cleaned) {
+        Some(cleaned)
+    } else {
+        None
+    }
 }
 
 fn push_unique_key(keys: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
@@ -332,9 +935,10 @@ fn is_word_boundary_before(s: &str, byte_idx: usize) -> bool {
     !(prev.is_ascii_alphanumeric() || prev == '_' || prev == '-')
 }
 
-/// Step 3: extract API keys from auth headers, `.env` vars, and standalone
-/// `sk-...` / `AIza...` tokens, preserving first-seen order without duplicates.
-fn extract_api_keys(lines: &[String]) -> Vec<String> {
+/// Step 3: extract API keys from auth headers, `.env` vars, labeled key lines,
+/// standalone known/custom-prefixed keys, and contextual bare secrets, preserving
+/// first-seen order without duplicates.
+fn extract_api_keys(lines: &[String], has_url: bool) -> Vec<String> {
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
 
@@ -387,7 +991,12 @@ fn extract_api_keys(lines: &[String]) -> Vec<String> {
             }
         }
 
-        // d) Standalone sk- / AIza / gsk_ / xai- / nvapi- / hf_ tokens
+        // d) Labeled key lines (`Key: ...`, `API Key: ...`, `Token: ...`, `密钥: ...`)
+        if let Some(labeled) = extract_labeled_key_from_line(line) {
+            push_unique_key(&mut keys, &mut seen, &labeled);
+        }
+
+        // e) Standalone sk- / AIza / gsk_ / xai- / nvapi- / hf_ tokens
         let bytes = line.as_bytes();
         let mut idx = 0;
         while idx < bytes.len() {
@@ -452,6 +1061,75 @@ fn extract_api_keys(lines: &[String]) -> Vec<String> {
                 idx += ch.len_utf8();
             } else {
                 break;
+            }
+        }
+
+        // f) Generalized prefixed high-entropy keys (e.g. `dahl_...`, `fw_...`, `pplx-...`, `tgp_v1_...`)
+        for raw_tok in line.split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\''
+                        | '`'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '<'
+                        | '>'
+                        | ','
+                        | ';'
+                        | '\\'
+                )
+        }) {
+            if raw_tok.is_empty() || raw_tok.contains("://") || raw_tok.contains('/') {
+                continue;
+            }
+            if raw_tok.contains(':') || raw_tok.contains('=') {
+                for sub in raw_tok.split([':', '=']) {
+                    let cleaned = clean_key_candidate(sub);
+                    if !cleaned.is_empty() && looks_like_prefixed_high_entropy_key(&cleaned) {
+                        push_unique_key(&mut keys, &mut seen, &cleaned);
+                    }
+                }
+            } else {
+                let cleaned = clean_key_candidate(raw_tok);
+                if !cleaned.is_empty() && looks_like_prefixed_high_entropy_key(&cleaned) {
+                    push_unique_key(&mut keys, &mut seen, &cleaned);
+                }
+            }
+        }
+
+        // g) Contextual bare high-entropy tokens when paired with an endpoint URL
+        if has_url {
+            for raw_tok in line.split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '"' | '\''
+                            | '`'
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | '<'
+                            | '>'
+                            | ','
+                            | ';'
+                            | '\\'
+                    )
+            }) {
+                if raw_tok.is_empty() || raw_tok.contains("://") || raw_tok.contains('/') {
+                    continue;
+                }
+                let cleaned = clean_key_candidate(raw_tok);
+                if !cleaned.is_empty() && looks_like_bare_high_entropy_key(&cleaned) {
+                    push_unique_key(&mut keys, &mut seen, &cleaned);
+                }
             }
         }
     }
@@ -976,7 +1654,7 @@ mod tests {
 
         let raw = include_str!("../../../../fixtures/tester_parser_fixtures.json");
         let fixtures: Vec<Fixture> = serde_json::from_str(raw).expect("valid fixture json");
-        assert_eq!(fixtures.len(), 18, "expected 18 golden parser fixtures");
+        assert_eq!(fixtures.len(), 23, "expected 23 golden parser fixtures");
 
         for fixture in fixtures {
             let actual = parse_endpoint_input(&fixture.input);
@@ -1018,5 +1696,35 @@ mod tests {
         let random_url = peek_clipboard_text("Check out https://example.com/docs");
         assert!(!random_url.detected);
         assert_eq!(random_url.host, None);
+
+        let custom_prefix_pair = peek_clipboard_text(
+            "https://inference.example.global\ndahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN",
+        );
+        assert!(custom_prefix_pair.detected);
+        assert_eq!(
+            custom_prefix_pair.host.as_deref(),
+            Some("inference.example.global")
+        );
+        assert_eq!(custom_prefix_pair.key_count, 1);
+
+        let bare_custom_prefix = peek_clipboard_text("dahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN");
+        assert!(!bare_custom_prefix.detected);
+        assert_eq!(bare_custom_prefix.host, None);
+
+        let uppercase_and_sameline =
+            peek_clipboard_text("https://inference.example.global DAHL_AbCdEfGhIjKlMnOpQrStUvWxYz");
+        assert!(uppercase_and_sameline.detected);
+        assert_eq!(
+            uppercase_and_sameline.host.as_deref(),
+            Some("inference.example.global")
+        );
+        assert_eq!(uppercase_and_sameline.key_count, 1);
+
+        let sameline_uuid = peek_clipboard_text(
+            "https://ark.example.com/api/v3 12345678-90ab-4cde-8f01-23456789abcd",
+        );
+        assert!(sameline_uuid.detected);
+        assert_eq!(sameline_uuid.host.as_deref(), Some("ark.example.com"));
+        assert_eq!(sameline_uuid.key_count, 1);
     }
 }

@@ -16,6 +16,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  Globe,
   Hash,
   KeyRound,
   Layers,
@@ -128,6 +129,8 @@ export interface OmniPasteBarProps {
   onDismissMaskedWarning?: () => void;
   keyPoolOpen?: boolean;
   onToggleKeyPool?: () => void;
+  activeProxyLabel?: string | null;
+  onOpenProxySettings?: () => void;
 }
 
 const UNLIMITED_QUOTA_THRESHOLD = 10_000_000;
@@ -219,6 +222,8 @@ export function OmniPasteBar({
   onDismissMaskedWarning,
   keyPoolOpen = false,
   onToggleKeyPool,
+  activeProxyLabel = null,
+  onOpenProxySettings,
 }: OmniPasteBarProps) {
   const { t, i18n } = useTranslation();
   const lang: Language =
@@ -260,7 +265,7 @@ export function OmniPasteBar({
     const u = quickUrl.trim();
     const k = quickKey.trim();
     if (!u && !k) return;
-    const raw = u && k ? `${u}\n${k}` : u || k;
+    const raw = u && k ? `${u}\nAPI_KEY=${k}` : u || k;
     onPasteRawText(raw);
     setQuickUrl('');
     setQuickKey('');
@@ -1119,6 +1124,25 @@ export function OmniPasteBar({
                   </TooltipContent>
                 </Tooltip>
               )
+            )}
+
+            {/* Active custom proxy status pill (1-click jump to Settings -> Proxy) */}
+            {activeProxyLabel && onOpenProxySettings && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={onOpenProxySettings}
+                    className="inline-flex h-8 max-w-[170px] shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/[0.08] px-2 font-mono text-[11px] text-primary transition-colors hover:border-primary/50 hover:bg-primary/[0.14]"
+                  >
+                    <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{activeProxyLabel}</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {t('settings.proxy.activeBadgeTitle')}
+                </TooltipContent>
+              </Tooltip>
             )}
 
             {/* Actions: Detect + compact Paste New icon button */}

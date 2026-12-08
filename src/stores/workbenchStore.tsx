@@ -11,7 +11,7 @@ import type { ProbeRunSummary } from '@/lib/ipc/types';
 import { getUiPreferences } from '@/lib/preferences';
 
 export type ScreenId = 'lab' | 'history' | 'settings';
-export type SettingsSectionId = 'desktop' | 'lab' | 'data' | 'about';
+export type SettingsSectionId = 'desktop' | 'lab' | 'proxy' | 'data' | 'about';
 
 export type PendingLabAction =
   | { kind: 'consumeClipboard' }
@@ -43,10 +43,7 @@ export interface UnsavedNavPrompt {
 export interface WorkbenchState {
   screen: ScreenId;
 
-  // Overlays
-  commandPaletteOpen: boolean;
-
-  // Endpoint Lab coordination (TopBar / CommandPalette -> Lab)
+  // Endpoint Lab coordination (TopBar -> Lab)
   pendingLabAction: PendingLabAction | null;
   labHistoryOpen: boolean;
   labResetNonce: number;
@@ -67,7 +64,6 @@ type Dispatch<T> = (action: SetStateAction<T>) => void;
 
 export interface WorkbenchActions {
   navigate: (next: ScreenId) => void;
-  setCommandPaletteOpen: Dispatch<boolean>;
 
   setPendingLabAction: (action: PendingLabAction | null) => void;
   openLabWithAction: (action: PendingLabAction) => void;
@@ -87,7 +83,6 @@ export type WorkbenchContextValue = WorkbenchState & WorkbenchActions;
 
 const INITIAL_STATE: WorkbenchState = {
   screen: 'lab',
-  commandPaletteOpen: false,
   pendingLabAction: null,
   labHistoryOpen: false,
   labResetNonce: 0,
@@ -170,7 +165,6 @@ export function createWorkbenchStore(
 
   const actions: WorkbenchActions = {
     navigate: (next) => navigateWithGuard(next),
-    setCommandPaletteOpen: dispatcher('commandPaletteOpen'),
     setPendingLabAction: (pendingLabAction) => setState({ pendingLabAction }),
     openLabWithAction: (action) => {
       navigateWithGuard('lab', () => {

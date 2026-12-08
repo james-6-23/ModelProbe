@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { formatResponsePayload, prettyFormatJson } from './exchangeFormat';
+import {
+  extractProbePromptFromRequestBody,
+  formatResponsePayload,
+  prettyFormatJson,
+} from './exchangeFormat';
 
 describe('exchangeFormat', () => {
   it('pretty-prints direct JSON payloads', () => {
@@ -73,5 +77,37 @@ describe('exchangeFormat', () => {
     expect(parsed.model).toBe('gpt-5');
     expect(parsed.choices[0].message.content).toBe('Hi there');
     expect(parsed.usage.total_tokens).toBe(7);
+  });
+
+  it('extracts user test prompts from request bodies across all 4 protocols', () => {
+    expect(
+      extractProbePromptFromRequestBody(
+        JSON.stringify({
+          model: 'gpt-5',
+          messages: [{ role: 'user', content: '9.11 和 9.9 哪个更大？' }],
+        }),
+      ),
+    ).toBe('9.11 和 9.9 哪个更大？');
+
+    expect(
+      extractProbePromptFromRequestBody(
+        JSON.stringify({
+          model: 'gpt-5',
+          input: 'Reply with exactly: OK',
+        }),
+      ),
+    ).toBe('Reply with exactly: OK');
+
+    expect(
+      extractProbePromptFromRequestBody(
+        JSON.stringify({
+          contents: [
+            { role: 'user', parts: [{ text: 'What model are you?' }] },
+          ],
+        }),
+      ),
+    ).toBe('What model are you?');
+
+    expect(extractProbePromptFromRequestBody(null)).toBeNull();
   });
 });

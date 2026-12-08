@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpRight,
   Check,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   Database,
   DownloadCloud,
   FlaskConical,
+  Globe,
   Loader2,
   Moon,
   Palette,
@@ -60,7 +62,13 @@ import {
   type UiDensityPref,
   type VisualStylePref,
 } from '@/lib/preferences';
-import type { Language } from '@/lib/ipc';
+import {
+  getIpc,
+  type Language,
+  type ProxyConfig,
+  type ProxyMode,
+  type ProxyTestOutcome,
+} from '@/lib/ipc';
 import type { ReportFormat } from '@/lib/tester/report';
 import {
   checkForAppUpdates,
@@ -421,6 +429,108 @@ export function SettingsScreen() {
   const [themeFilter, setThemeFilter] = useState('');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
 
+  const savedProxy: ProxyConfig = settings.data?.proxy ?? {
+    mode: 'system',
+    url: '',
+    bypassLocal: true,
+  };
+  const [proxyMode, setProxyMode] = useState<ProxyMode>(savedProxy.mode);
+  const [proxyUrl, setProxyUrl] = useState(savedProxy.url);
+  const [proxyBypassLocal, setProxyBypassLocal] = useState(
+    savedProxy.bypassLocal,
+  );
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyTestResult, setProxyTestResult] =
+    useState<ProxyTestOutcome | null>(null);
+
+  useEffect(() => {
+    const p = settings.data?.proxy;
+    if (!p) return;
+    setProxyMode(p.mode);
+    setProxyUrl(p.url);
+    setProxyBypassLocal(p.bypassLocal);
+  }, [
+    settings.data?.proxy?.mode,
+    settings.data?.proxy?.url,
+    settings.data?.proxy?.bypassLocal,
+  ]);
+
+  const proxyDirty =
+    proxyMode !== savedProxy.mode ||
+    proxyUrl.trim() !== savedProxy.url.trim() ||
+    proxyBypassLocal !== savedProxy.bypassLocal;
+
+  const commitProxyConfig = (next: ProxyConfig, showToast = true) => {
+    setProxyTestResult(null);
+    updateSettings.mutate(
+      { proxy: { ...next, url: next.url.trim() } },
+      {
+        onSuccess: () => {
+          if (showToast) toast.success(t('settings.proxy.saved'));
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleSelectProxyMode = (nextMode: ProxyMode) => {
+    setProxyMode(nextMode);
+    setProxyTestResult(null);
+    if (nextMode !== 'custom') {
+      commitProxyConfig({
+        mode: nextMode,
+        url: proxyUrl,
+        bypassLocal: proxyBypassLocal,
+      });
+    } else if (proxyUrl.trim()) {
+      commitProxyConfig({
+        mode: 'custom',
+        url: proxyUrl,
+        bypassLocal: proxyBypassLocal,
+      });
+    }
+  };
+
+  const handleToggleProxyBypassLocal = (checked: boolean) => {
+    setProxyBypassLocal(checked);
+    setProxyTestResult(null);
+    if (proxyMode !== 'custom' || proxyUrl.trim()) {
+      commitProxyConfig(
+        {
+          mode: proxyMode,
+          url: proxyUrl,
+          bypassLocal: checked,
+        },
+        false,
+      );
+    }
+  };
+
+  const handleTestProxy = async () => {
+    setTestingProxy(true);
+    setProxyTestResult(null);
+    try {
+      const outcome = await getIpc().settingsTestProxy({
+        proxy: {
+          mode: proxyMode,
+          url: proxyUrl.trim(),
+          bypassLocal: proxyBypassLocal,
+        },
+      });
+      setProxyTestResult(outcome);
+    } catch (err) {
+      setProxyTestResult({
+        ok: false,
+        latencyMs: null,
+        httpStatus: null,
+        targetHost: 'api.openai.com',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingProxy(false);
+    }
+  };
+
   const effectiveColorTheme = resolveEffectiveColorTheme(
     uiPrefs.colorTheme,
     resolvedTheme === 'dark',
@@ -491,7 +601,16 @@ export function SettingsScreen() {
       icon: FlaskConical,
       squircleClass: 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7]',
       keywords:
-        'lab endpoint verify profile concurrency report format markdown clipboard auto test 验真 接口 探测 并发 报告 格式 剪贴板',
+        'lab endpoint verify profile prompt custom concurrency report format markdown clipboard auto test 验真 接口 探测 提示词 并发 报告 格式 剪贴板',
+    },
+    {
+      id: 'proxy',
+      label: t('settings.section.proxy.title'),
+      subtitle: t('settings.section.proxy.desc'),
+      icon: Globe,
+      squircleClass: 'bg-gradient-to-b from-[#2DD4BF] to-[#0D9488]',
+      keywords:
+        'proxy socks socks5 http https clash surge v2ray network bypass local 代理 网络 翻墙 节点 连通性',
     },
     {
       id: 'data',
@@ -499,8 +618,7 @@ export function SettingsScreen() {
       subtitle: t('settings.section.data.desc'),
       icon: Database,
       squircleClass: 'bg-gradient-to-b from-[#7C8594] to-[#48505E]',
-      keywords:
-        'data clear history reset defaults shortcuts keyboard hotkey 数据 清理 历史 重置 快捷键',
+      keywords: 'data clear history reset defaults 数据 清理 历史 重置',
     },
     {
       id: 'about',
@@ -536,18 +654,6 @@ export function SettingsScreen() {
   const activeSectionMeta =
     sections.find((s) => s.id === section) ?? sections[0]!;
   const ActiveSectionIcon = activeSectionMeta.icon;
-
-  const shortcuts: ReadonlyArray<{ keys: string[]; label: string }> = [
-    { keys: ['⌘', 'K'], label: t('settings.shortcuts.commandPalette') },
-    { keys: ['⌘', '⇧', 'M'], label: t('settings.shortcuts.menuBarPopover') },
-    { keys: ['⌘', 'T'], label: t('settings.shortcuts.endpointLab') },
-    { keys: ['⌘', '⇧', 'V'], label: t('settings.shortcuts.labClipboard') },
-    { keys: ['⌘', 'B'], label: t('lab.topbar.history') },
-    { keys: ['/'], label: t('settings.shortcuts.focusSearch') },
-    { keys: ['⌘', '1–3'], label: t('settings.shortcuts.switchScreens') },
-    { keys: ['↑', '↓'], label: t('settings.shortcuts.navigateHistory') },
-    { keys: ['Esc'], label: t('settings.shortcuts.dismiss') },
-  ];
 
   const isGlassActive = uiPrefs.visualStyle !== 'crispStudio';
 
@@ -1347,8 +1453,105 @@ export function SettingsScreen() {
                           <SelectItem value="deep">
                             {t('lab.profile.deep')}
                           </SelectItem>
+                          <SelectItem value="custom">
+                            {t('lab.profile.custom')}
+                          </SelectItem>
                         </SelectContent>
                       </Select>
+                    </div>
+
+                    <div className="rc-row flex-col !items-stretch gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="settings-default-lab-prompt"
+                            className="text-[13px] font-medium text-foreground"
+                          >
+                            {t('settings.labDefaults.testPrompt')}
+                          </label>
+                          <p className="mt-0.5 text-[12px] text-muted-foreground">
+                            {t('settings.labDefaults.testPromptHelp')}
+                          </p>
+                        </div>
+                      </div>
+
+                      <textarea
+                        id="settings-default-lab-prompt"
+                        rows={3}
+                        value={uiPrefs.defaultLabPrompt}
+                        onChange={(e) =>
+                          updateUiPreferences({
+                            defaultLabPrompt: e.target.value,
+                          })
+                        }
+                        placeholder={t(
+                          'settings.labDefaults.testPromptPlaceholder',
+                        )}
+                        className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-[12.5px] leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus:border-primary/70 focus:outline-none focus:ring-2 focus:ring-ring/20"
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-muted-foreground">
+                            {t('settings.labDefaults.testPromptPresets')}:
+                          </span>
+                          {(
+                            [
+                              [
+                                'settings.labDefaults.testPromptPresetIdentity',
+                                language === 'zh-CN'
+                                  ? '用一句话简短回答：你是什么模型？由哪家公司开发？'
+                                  : 'Reply in one short sentence: What model are you and who developed you?',
+                              ],
+                              [
+                                'settings.labDefaults.testPromptPresetLogic',
+                                language === 'zh-CN'
+                                  ? '9.11 和 9.9 哪个数字更大？直接给出结论和一句理由。'
+                                  : 'Which number is larger, 9.11 or 9.9? Give the answer and a one-line reason.',
+                              ],
+                              [
+                                'settings.labDefaults.testPromptPresetCode',
+                                language === 'zh-CN'
+                                  ? '用 Python 写一行判断回文字符串的函数，不要多余解释。'
+                                  : 'Write a one-line Python function to check if a string is a palindrome. No extra prose.',
+                              ],
+                            ] as const
+                          ).map(([labelKey, promptText]) => (
+                            <button
+                              key={labelKey}
+                              type="button"
+                              onClick={() =>
+                                updateUiPreferences({
+                                  defaultLabPrompt: promptText,
+                                })
+                              }
+                              className={cn(
+                                'rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                                uiPrefs.defaultLabPrompt.trim() === promptText
+                                  ? 'border-primary/45 bg-primary/12 text-primary'
+                                  : 'border-border/70 bg-background/70 text-muted-foreground hover:border-foreground/25 hover:text-foreground',
+                              )}
+                            >
+                              {t(labelKey)}
+                            </button>
+                          ))}
+                        </div>
+
+                        {uiPrefs.defaultLabPrompt.trim().length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateUiPreferences({ defaultLabPrompt: '' })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden />
+                            <span>
+                              {t('settings.labDefaults.testPromptReset')}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="rc-row">
@@ -1442,7 +1645,228 @@ export function SettingsScreen() {
                 </div>
               </section>
 
-              {/* ── SECTION 3: DATA & SHORTCUTS ── */}
+              {/* ── SECTION 3: NETWORK PROXY ── */}
+              <section
+                className={
+                  section === 'proxy' ? 'flex flex-col gap-6' : 'hidden'
+                }
+              >
+                <div>
+                  <h3 className="rc-section-label">
+                    {t('settings.card.proxy.title')}
+                  </h3>
+                  <div className="rc-group">
+                    <div className="rc-row">
+                      <div className="min-w-0 pr-3">
+                        <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                          <Globe
+                            className="h-3.5 w-3.5 text-primary"
+                            aria-hidden
+                          />
+                          <span>{t('settings.proxy.mode')}</span>
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {proxyMode === 'system'
+                            ? t('settings.proxy.modeSystemHelp')
+                            : proxyMode === 'direct'
+                              ? t('settings.proxy.modeDirectHelp')
+                              : t('settings.proxy.modeCustomHelp')}
+                        </p>
+                      </div>
+                      <div
+                        role="tablist"
+                        aria-label={t('settings.proxy.mode')}
+                        className="rc-inline-seg shrink-0"
+                      >
+                        {(
+                          [
+                            ['system', 'settings.proxy.modeSystem'],
+                            ['direct', 'settings.proxy.modeDirect'],
+                            ['custom', 'settings.proxy.modeCustom'],
+                          ] as const
+                        ).map(([mode, labelKey]) => {
+                          const active = proxyMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              data-active={active}
+                              onClick={() => handleSelectProxyMode(mode)}
+                              className="rc-inline-seg-item px-2.5"
+                            >
+                              {t(labelKey)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {proxyMode === 'custom' && (
+                      <>
+                        <div className="rc-row flex-col !items-stretch gap-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="settings-proxy-url"
+                              className="text-[13px] font-medium text-foreground"
+                            >
+                              {t('settings.proxy.url')}
+                            </label>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="mr-0.5 text-[11px] text-muted-foreground">
+                                {t('settings.proxy.presets')}:
+                              </span>
+                              {(
+                                [
+                                  ['Clash :7890', 'http://127.0.0.1:7890'],
+                                  ['Verge :7897', 'http://127.0.0.1:7897'],
+                                  ['HTTP :1087', 'http://127.0.0.1:1087'],
+                                  ['SOCKS5 :1080', 'socks5h://127.0.0.1:1080'],
+                                ] as const
+                              ).map(([label, presetUrl]) => (
+                                <button
+                                  key={presetUrl}
+                                  type="button"
+                                  onClick={() => {
+                                    setProxyUrl(presetUrl);
+                                    setProxyTestResult(null);
+                                  }}
+                                  className={cn(
+                                    'rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors',
+                                    proxyUrl.trim() === presetUrl
+                                      ? 'border-primary/45 bg-primary/12 text-primary'
+                                      : 'border-border/70 bg-background/70 text-muted-foreground hover:border-foreground/25 hover:text-foreground',
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              commitProxyConfig({
+                                mode: 'custom',
+                                url: proxyUrl,
+                                bypassLocal: proxyBypassLocal,
+                              });
+                            }}
+                            className="flex items-center gap-2"
+                          >
+                            <input
+                              id="settings-proxy-url"
+                              type="text"
+                              value={proxyUrl}
+                              onChange={(e) => {
+                                setProxyUrl(e.target.value);
+                                setProxyTestResult(null);
+                              }}
+                              placeholder={t('settings.proxy.urlPlaceholder')}
+                              spellCheck={false}
+                              autoComplete="off"
+                              className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/60 focus:border-primary/70 focus:outline-none focus:ring-2 focus:ring-ring/20"
+                            />
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={
+                                !proxyUrl.trim() ||
+                                !proxyDirty ||
+                                updateSettings.isPending
+                              }
+                              className="h-8 shrink-0 px-3 text-[12px]"
+                            >
+                              {t('settings.proxy.save')}
+                            </Button>
+                          </form>
+                        </div>
+
+                        <div className="rc-row">
+                          <div className="min-w-0 pr-3">
+                            <div className="text-[13px] font-medium text-foreground">
+                              {t('settings.proxy.bypassLocal')}
+                            </div>
+                            <p className="mt-0.5 text-[12px] text-muted-foreground">
+                              {t('settings.proxy.bypassLocalHelp')}
+                            </p>
+                          </div>
+                          <Switch
+                            aria-label={t('settings.proxy.bypassLocal')}
+                            checked={proxyBypassLocal}
+                            onCheckedChange={handleToggleProxyBypassLocal}
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div className="rc-row">
+                      <div className="min-w-0 flex-1 pr-3">
+                        {proxyTestResult ? (
+                          <div
+                            className={cn(
+                              'flex items-center gap-1.5 text-[12px]',
+                              proxyTestResult.ok
+                                ? 'text-status-active'
+                                : 'text-status-dead',
+                            )}
+                          >
+                            {proxyTestResult.ok ? (
+                              <CheckCircle2
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden
+                              />
+                            ) : (
+                              <AlertCircle
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden
+                              />
+                            )}
+                            <span className="truncate font-medium">
+                              {proxyTestResult.ok
+                                ? t('settings.proxy.testOk', {
+                                    host: proxyTestResult.targetHost,
+                                    ms: proxyTestResult.latencyMs ?? 0,
+                                  })
+                                : `${t('settings.proxy.testFailed')}: ${proxyTestResult.message}`}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[12px] text-muted-foreground">
+                            {t('settings.card.proxy.desc')}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          testingProxy ||
+                          (proxyMode === 'custom' && !proxyUrl.trim())
+                        }
+                        onClick={() => void handleTestProxy()}
+                        className="h-8 shrink-0 gap-1.5 px-3 text-[12px]"
+                      >
+                        {testingProxy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {testingProxy
+                            ? t('settings.proxy.testing')
+                            : t('settings.proxy.test')}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* ── SECTION 3: DATA ── */}
               <section
                 className={
                   section === 'data' ? 'flex flex-col gap-6' : 'hidden'
@@ -1503,28 +1927,6 @@ export function SettingsScreen() {
                         <span>{t('settings.bar.reset')}</span>
                       </Button>
                     </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="rc-section-label">
-                    {t('settings.card.shortcuts.title')}
-                  </h3>
-                  <div className="rc-group">
-                    {shortcuts.map((item) => (
-                      <div key={item.label} className="rc-row py-2.5">
-                        <span className="text-[13px] text-foreground/90">
-                          {item.label}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1">
-                          {item.keys.map((k) => (
-                            <kbd key={k} className="rc-kbd">
-                              {k}
-                            </kbd>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
                   </div>
                 </div>
               </section>
