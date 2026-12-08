@@ -8,9 +8,11 @@ const pkg = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, './package.json'), 'utf8'),
 ) as { version: string };
 
+const resolvedAppVersion = process.env.RELEASE_VERSION?.trim() || pkg.version;
+
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(resolvedAppVersion),
   },
   plugins: [react()],
   resolve: {

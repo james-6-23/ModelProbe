@@ -88,6 +88,8 @@ jobs:
         run: cargo test --locked -p modelprobe-core -p modelprobe-cli
 
       - name: Install frontend dependencies & run verification gates
+        env:
+          RELEASE_VERSION: ${{ steps.source.outputs.version }}
         run: |
           pnpm install --frozen-lockfile
           pnpm format:check
