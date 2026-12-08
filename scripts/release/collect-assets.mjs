@@ -94,7 +94,8 @@ function findSingleFile(dir, suffix) {
   }
   const matches = readdirSync(dir)
     .filter((f) => f.toLowerCase().endsWith(suffix.toLowerCase()))
-    .map((f) => join(dir, f));
+    .map((f) => join(dir, f))
+    .filter((p) => statSync(p).isFile());
   if (matches.length !== 1) {
     throw new Error(
       `Expected exactly 1 *${suffix} in ${dir}, found ${matches.length}: ${matches.map((m) => basename(m)).join(', ')}`,
