@@ -2038,3 +2038,46 @@
   color: hsl(var(--popover-foreground));
   background: hsl(var(--foreground) / 0.08);
 }
+
+/* ── Windows (WebView2) performance profile ──────────────────────────────
+ * Chromium on Windows composites every backdrop-filter on the CPU/GPU path
+ * much more expensively than WKWebView on macOS, and a blurred topbar that
+ * sits over a scrolling list re-blurs on every scroll frame. On Windows we
+ * keep the glass look via flat, opaque surfaces and drop all blur. Plain
+ * (unlayered) rules with !important so Tailwind `backdrop-blur-*` utilities
+ * are overridden too. */
+/* Universal on purpose: many glass surfaces (popovers, toasts, cards) use
+ * backdrop-filter, and a per-class list keeps missing some of them. */
+html.tauri-win * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Decorative blurred glows (Settings preview): swap the CSS filter blur for a
+ * radial gradient, which is effectively free to paint. */
+html.tauri-win .preview-glow {
+  filter: none !important;
+  background: radial-gradient(
+    closest-side,
+    hsl(0 0% 100% / 0.3),
+    hsl(0 0% 100% / 0)
+  ) !important;
+}
+
+/* The topbar scrolls under content, so it must be opaque to stay readable. */
+html.tauri-win .app-topbar,
+html.tauri-win html[data-style='crispStudio'] .app-topbar {
+  background: hsl(var(--background)) !important;
+}
+
+/* Popovers and hover cards: solid surface instead of translucent-over-blur. */
+html.tauri-win [class*='backdrop-blur'][class*='bg-popover'] {
+  background-color: hsl(var(--popover)) !important;
+}
+
+/* Long run lists: the browser skips layout and paint for rows outside the
+ * viewport (content-visibility). Keeps DOM and scroll behaviour unchanged. */
+.history-lazy-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}

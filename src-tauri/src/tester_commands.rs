@@ -631,13 +631,40 @@ fn read_system_clipboard_text() -> Option<String> {
     None
 }
 
+/// Last clipboard peek, keyed by a hash of the text it was computed from. The
+/// Lab polls the clipboard every few seconds, so when the content is unchanged
+/// we return the cached summary and skip the parse entirely.
+static CLIPBOARD_PEEK_CACHE: Mutex<Option<(u64, TesterClipboardPeek)>> = Mutex::new(None);
+
+fn clipboard_peek_for(text: &str) -> TesterClipboardPeek {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let key = hasher.finish();
+
+    if let Ok(cache) = CLIPBOARD_PEEK_CACHE.lock() {
+        if let Some((cached_key, cached)) = cache.as_ref() {
+            if *cached_key == key {
+                return cached.clone();
+            }
+        }
+    }
+
+    let peek = peek_clipboard_text(text);
+    if let Ok(mut cache) = CLIPBOARD_PEEK_CACHE.lock() {
+        *cache = Some((key, peek.clone()));
+    }
+    peek
+}
+
 #[tauri::command]
 pub async fn tester_peek_clipboard() -> Result<TesterClipboardPeek, String> {
     let peek = tokio::task::spawn_blocking(|| {
         let Some(text) = read_system_clipboard_text() else {
             return empty_clipboard_peek();
         };
-        peek_clipboard_text(&text)
+        clipboard_peek_for(&text)
     })
     .await
     .unwrap_or_else(|_| empty_clipboard_peek());

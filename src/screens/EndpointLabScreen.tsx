@@ -29,6 +29,7 @@ import type {
   ProbeRunSummary,
   ProtocolKind,
   TesterClipboardPeek,
+  TesterProbeProgress,
 } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
 import {
@@ -70,6 +71,9 @@ import {
   type ProtocolSelection,
 } from '@/features/endpoint-lab/types';
 import { cn, formatRelative } from '@/lib/utils';
+
+/** Batch window for `tester:probe-progress` events (see flushPendingProgress). */
+const PROBE_PROGRESS_FLUSH_MS = 100;
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -434,11 +438,14 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           /* ignore outside Tauri */
         });
 
+      // Focus and visibility changes already refresh the peek immediately, so
+      // this interval only catches copies made while the window stays focused.
+      // Every poll is an IPC round trip (slower on WebView2), so keep it sparse.
       pollTimer = window.setInterval(() => {
         if (document.visibilityState === 'visible') {
           void refreshClipboardPeek();
         }
-      }, 2000);
+      }, 5000);
     }
 
     return () => {
@@ -453,6 +460,76 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   // Subscribe to streaming probe progress events. Strictly filtered by the
   // active run id: events from a cancelled/superseded run (or any run this
   // screen did not start) are dropped.
+  // Progress arrives as one event per model transition. Buffer them and apply
+  // the whole batch once per PROBE_PROGRESS_FLUSH_MS: a run with many models
+  // then costs one screen render per flush instead of one per event (each of
+  // which also copied the whole `results` map).
+  const pendingProgressRef = useRef<TesterProbeProgress[]>([]);
+  const progressFlushTimerRef = useRef<number | null>(null);
+
+  const discardPendingProgress = useCallback(() => {
+    if (progressFlushTimerRef.current !== null) {
+      window.clearTimeout(progressFlushTimerRef.current);
+      progressFlushTimerRef.current = null;
+    }
+    pendingProgressRef.current = [];
+  }, []);
+
+  const flushPendingProgress = useCallback(() => {
+    if (progressFlushTimerRef.current !== null) {
+      window.clearTimeout(progressFlushTimerRef.current);
+      progressFlushTimerRef.current = null;
+    }
+    const batch = pendingProgressRef.current;
+    pendingProgressRef.current = [];
+    // Re-check the active run: a batch must never apply after its run was
+    // cancelled or superseded.
+    const runId = activeRunIdRef.current;
+    const events =
+      runId === null ? [] : batch.filter((ev) => ev.runId === runId);
+    const last = events[events.length - 1];
+    if (!last) return;
+
+    setProbeProgress({ completed: last.completed, total: last.total });
+    setRunningModels((prev) => {
+      let next: Set<string> | null = null;
+      for (const ev of events) {
+        const current = next ?? prev;
+        if (ev.phase === 'running') {
+          if (current.has(ev.modelId)) continue;
+          next = next ?? new Set(prev);
+          next.add(ev.modelId);
+        } else {
+          if (!current.has(ev.modelId)) continue;
+          next = next ?? new Set(prev);
+          next.delete(ev.modelId);
+        }
+      }
+      return next ?? prev;
+    });
+
+    const finished = events.flatMap((ev) =>
+      ev.phase !== 'running' && ev.result ? [ev.result] : [],
+    );
+    if (finished.length > 0) {
+      setResults((prev) => {
+        const next = { ...prev };
+        for (const res of finished) next[res.modelId] = res;
+        return next;
+      });
+      setTestedOrder((prev) => {
+        let next = prev;
+        for (const res of finished) {
+          if (!next.includes(res.modelId)) {
+            next =
+              next === prev ? [...prev, res.modelId] : [...next, res.modelId];
+          }
+        }
+        return next;
+      });
+    }
+  }, []);
+
   useTauriEvent('tester:probe-progress', (ev) => {
     if (
       activeRunIdRef.current === null ||
@@ -460,30 +537,16 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     ) {
       return;
     }
-    setProbeProgress({ completed: ev.completed, total: ev.total });
-    if (ev.phase === 'running') {
-      setRunningModels((prev) => {
-        if (prev.has(ev.modelId)) return prev;
-        const next = new Set(prev);
-        next.add(ev.modelId);
-        return next;
-      });
-    } else {
-      setRunningModels((prev) => {
-        if (!prev.has(ev.modelId)) return prev;
-        const next = new Set(prev);
-        next.delete(ev.modelId);
-        return next;
-      });
-      if (ev.result) {
-        const res = ev.result;
-        setResults((prev) => ({ ...prev, [res.modelId]: res }));
-        setTestedOrder((prev) =>
-          prev.includes(res.modelId) ? prev : [...prev, res.modelId],
-        );
-      }
+    pendingProgressRef.current.push(ev);
+    if (progressFlushTimerRef.current === null) {
+      progressFlushTimerRef.current = window.setTimeout(
+        flushPendingProgress,
+        PROBE_PROGRESS_FLUSH_MS,
+      );
     }
   });
+
+  useEffect(() => discardPendingProgress, [discardPendingProgress]);
 
   /**
    * Abandon the in-flight probe run (if any): ask the backend to stop it and
@@ -493,6 +556,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     const runId = activeRunIdRef.current;
     if (runId === null) return;
     activeRunIdRef.current = null;
+    discardPendingProgress();
     void getIpc()
       .testerCancelProbe({ runId })
       .catch(() => {
@@ -501,7 +565,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     setActiveRunId(null);
     setRunningModels(new Set());
     setProbeProgress(null);
-  }, []);
+  }, [discardPendingProgress]);
 
   // Reset session when TopBar "New Session" is clicked
   useEffect(() => {
@@ -647,6 +711,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       } finally {
         // Only tear down state that still belongs to this run.
         if (activeRunIdRef.current === runId) {
+          // Apply any buffered events for this run before tearing it down,
+          // so the last results are not lost to the flush timer.
+          flushPendingProgress();
           activeRunIdRef.current = null;
           setActiveRunId(null);
           setRunningModels(new Set());
@@ -671,6 +738,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       invalidateHistory,
       t,
       wbActions,
+      flushPendingProgress,
     ],
   );
 

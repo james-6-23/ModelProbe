@@ -44,6 +44,11 @@ if (!isTrayWindow && isTauri() && /Mac/i.test(navigator.userAgent)) {
   document.documentElement.classList.add('tauri-mac');
 }
 
+// Windows (WebView2): drop backdrop-filter blur layers; see index.css.
+if (!isTrayWindow && isTauri() && /Windows/i.test(navigator.userAgent)) {
+  document.documentElement.classList.add('tauri-win');
+}
+
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing from index.html');
 

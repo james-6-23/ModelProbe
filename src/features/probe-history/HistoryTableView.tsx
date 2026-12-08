@@ -161,7 +161,7 @@ export function HistoryTableView({
           const isLastPinned = pinnedCount > 0 && idx === pinnedCount - 1;
 
           return (
-            <div key={run.id}>
+            <div key={run.id} className="history-lazy-row">
               <div
                 role="option"
                 tabIndex={0}

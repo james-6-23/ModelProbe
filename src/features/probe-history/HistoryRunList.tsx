@@ -90,7 +90,7 @@ const RunRow = memo(function RunRow({
   return (
     <div
       className={cn(
-        'group relative overflow-hidden rounded-xl border transition-all duration-200 ease-apple active:scale-[0.99]',
+        'history-lazy-row group relative overflow-hidden rounded-xl border transition-all duration-200 ease-apple active:scale-[0.99]',
         selected || compareRole !== null
           ? 'border-primary/30 bg-primary/[0.08] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.08),0_2px_12px_-6px_hsl(var(--primary)/0.35)]'
           : 'border-transparent hover:border-border/55 hover:bg-foreground/[0.035]',

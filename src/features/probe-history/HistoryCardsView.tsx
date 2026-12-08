@@ -73,7 +73,7 @@ const RunBentoCard = memo(function RunBentoCard({
   return (
     <div
       className={cn(
-        'group relative flex flex-col rounded-lg border transition-colors duration-150',
+        'history-lazy-row group relative flex flex-col rounded-lg border transition-colors duration-150',
         selected || compareRole !== null
           ? 'border-primary/40 bg-primary/[0.075] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.09),0_6px_22px_-12px_hsl(var(--primary)/0.45)]'
           : 'border-border/50 bg-foreground/[0.018] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.05)] hover:-translate-y-[1px] hover:border-border/80 hover:bg-foreground/[0.038] hover:shadow-soft dark:bg-white/[0.025] dark:hover:bg-white/[0.045]',

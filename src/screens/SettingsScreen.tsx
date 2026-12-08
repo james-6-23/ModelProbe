@@ -290,7 +290,7 @@ function MaterialArtwork({
             'radial-gradient(110% 95% at 15% 10%, #5B6CFF 0%, transparent 58%), radial-gradient(95% 95% at 88% 18%, #1E40AF 0%, transparent 62%), radial-gradient(100% 90% at 65% 95%, #3B82F6 0%, #0F172A 85%)',
         }}
       >
-        <div className="pointer-events-none absolute -left-3 top-2 h-12 w-20 rotate-[-14deg] rounded-full bg-white/25 blur-xl" />
+        <div className="preview-glow pointer-events-none absolute -left-3 top-2 h-12 w-20 rotate-[-14deg] rounded-full bg-white/25 blur-xl" />
         <div className="relative flex h-full w-full flex-col justify-between rounded-[7px] border border-white/25 bg-[#0D1322]/65 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(0,0,0,0.38)] backdrop-blur-md">
           <div className="flex items-center gap-1">
             <span className="h-1.5 w-1.5 rounded-full bg-white/45" />
@@ -320,7 +320,7 @@ function MaterialArtwork({
             'radial-gradient(95% 80% at 25% 15%, #757C88 0%, transparent 60%), radial-gradient(85% 90% at 82% 85%, #565C66 0%, transparent 62%), linear-gradient(145deg, #2D323A 0%, #1C1F24 55%, #373C45 100%)',
         }}
       >
-        <div className="pointer-events-none absolute inset-x-2 top-3 h-7 rotate-[-8deg] rounded-full bg-white/15 blur-lg" />
+        <div className="preview-glow pointer-events-none absolute inset-x-2 top-3 h-7 rotate-[-8deg] rounded-full bg-white/15 blur-lg" />
         <div className="relative flex h-full w-full items-center justify-center">
           <div className="flex h-6 w-[82%] items-center gap-1.5 rounded-[7px] border border-white/[0.18] bg-[#181B20]/[0.78] px-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_6px_14px_rgba(0,0,0,0.36)] backdrop-blur-md">
             <span className="h-2 w-2 rounded-full bg-white/45" />
