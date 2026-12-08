@@ -451,6 +451,44 @@ export function isLocalEndpointUrl(url: string | null): boolean {
 }
 
 /**
+ * Detects truncated / masked API key tokens in user-pasted text (such as
+ * `sk-ant-api0…TwAA`, `sk-proj-abc...1234`, `sk-****abcd`, or env assignments
+ * carrying ellipsis `…` / `...` / `***` / `•••`) so the UI can warn the user
+ * immediately instead of silently ignoring them.
+ */
+export function detectMaskedKeyTokens(rawText: string): string[] {
+  if (!rawText.trim()) return [];
+  const found = new Set<string>();
+
+  // 1) Prefix-recognizable tokens containing ellipsis, bullets, or asterisks
+  const prefixMaskedRe =
+    /\b((?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]{0,32}(?:…|\.{2,}|\*{2,}|•{2,})[A-Za-z0-9._*-]{0,24})/g;
+  let m: RegExpExecArray | null;
+  while ((m = prefixMaskedRe.exec(rawText)) !== null) {
+    const tok = stripOuterQuotesAndPunct(m[1] ?? '');
+    if (tok && !PLACEHOLDER_KEYS.has(tok.toLowerCase())) {
+      found.add(tok);
+    }
+  }
+
+  // 2) Env or Bearer header values explicitly containing `…`, `...`, `***`, or `•••`
+  const envOrHeaderMaskedRe =
+    /(?:Authorization\s*:\s*Bearer|[A-Z0-9_]*(?:API_KEY|AUTH_TOKEN))\s*[:=]\s*["']?([^\s"'`,;\\]+)["']?/gi;
+  while ((m = envOrHeaderMaskedRe.exec(rawText)) !== null) {
+    const tok = stripOuterQuotesAndPunct(m[1] ?? '');
+    if (
+      tok &&
+      !PLACEHOLDER_KEYS.has(tok.toLowerCase()) &&
+      /(?:…|\.{3,}|\*{3,}|•{2,})/.test(tok)
+    ) {
+      found.add(tok);
+    }
+  }
+
+  return [...found];
+}
+
+/**
  * Smart Input Parser matching CONTRACT.md §3.4.4 and `fixtures/tester_parser_fixtures.json`.
  */
 export function parseEndpointInput(rawText: string): ParsedEndpointInput {

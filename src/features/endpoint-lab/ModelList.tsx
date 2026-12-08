@@ -3,7 +3,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Claude, DeepSeek, Gemini, Ollama, OpenAI } from '@lobehub/icons';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   Cpu,
@@ -94,6 +97,8 @@ interface ModelListProps {
   onRetryWithProtocol: (modelId: string, protocol: ProtocolKind) => void;
   onCancelProbe: () => void;
   onInspectModel: (modelId: string, tab: 'playground' | 'inspect') => void;
+  inspectedModelId?: string | null;
+  onVisibleModelsChange?: (modelIds: string[]) => void;
 }
 
 const FILTER_CHIPS: readonly ModelFilterChip[] = [
@@ -220,6 +225,7 @@ interface ModelRowProps {
   checked: boolean;
   isManual: boolean;
   isCopied: boolean;
+  isInspected: boolean;
   /** True while any probe run is active: no new run may be started. */
   runDisabled: boolean;
   handlers: ModelRowHandlers;
@@ -232,6 +238,7 @@ const ModelRow = memo(function ModelRow({
   checked,
   isManual,
   isCopied,
+  isInspected,
   runDisabled,
   handlers,
 }: ModelRowProps) {
@@ -251,23 +258,28 @@ const ModelRow = memo(function ModelRow({
 
   return (
     <div
-      onDoubleClick={(e) => {
+      onClick={(e) => {
         if (
           e.target instanceof HTMLElement &&
-          e.target.closest('button, input, [role="checkbox"]')
+          e.target.closest('button, input, a, [role="checkbox"]')
         ) {
           return;
         }
         onInspectModel(model.id, result ? 'inspect' : 'playground');
       }}
       className={cn(
-        'row-hover group flex items-center border-b border-border/45 gap-x-3 gap-y-1.5 px-4 py-2 text-[12px] transition-colors',
-        result?.status === 'passed' && 'bg-status-active/[0.025]',
-        result?.status === 'failed' && 'bg-status-dead/[0.025]',
+        'model-row-density row-hover group flex cursor-pointer items-center gap-x-3 gap-y-1.5 border-b border-border/55 px-4 py-2 text-[12px] transition-colors',
+        isInspected
+          ? 'bg-primary/[0.09] shadow-[inset_2px_0_0_hsl(var(--primary))]'
+          : result?.status === 'passed'
+            ? 'bg-status-active/[0.025]'
+            : result?.status === 'failed'
+              ? 'bg-status-dead/[0.025]'
+              : '',
       )}
     >
       {/* Col 1: Checkbox + Icon + Model ID (single clean line) */}
-      <div className="flex min-w-[200px] max-w-[310px] flex-[1.25] items-center gap-2.5">
+      <div className="flex min-w-[150px] max-w-[260px] flex-[1.1] items-center gap-2">
         <Checkbox
           checked={checked}
           onCheckedChange={() => onToggleModel(model.id)}
@@ -275,7 +287,7 @@ const ModelRow = memo(function ModelRow({
             model: model.id,
           })}
         />
-        <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg border border-border/55 bg-background/70">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-[hsl(var(--surface-subtle))]">
           <ModelFamilyIcon modelId={model.id} />
         </span>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -303,15 +315,15 @@ const ModelRow = memo(function ModelRow({
         </div>
       </div>
 
-      {/* Col 2: Compact Vector Capability Icons (aligned column, zero wrapping) */}
-      <div className="flex w-[144px] shrink-0 items-center gap-1">
+      {/* Col 2: Compact Vector Capability Icons (auto-hidden when center pane < 600px) */}
+      <div className="matrix-col-caps w-[132px] shrink-0 items-center gap-1">
         {badges.map((badge) => (
           <CapabilityIconBadge key={badge.capability} badge={badge} />
         ))}
       </div>
 
       {/* Col 3: Telemetry / Reply Preview / Error Diagnosis */}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1.45]">
         {isRunning ? (
           <div className="flex items-center gap-1.5 text-[11.5px] text-primary">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -320,32 +332,43 @@ const ModelRow = memo(function ModelRow({
         ) : result ? (
           result.status === 'passed' ? (
             <div className="space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 font-medium text-status-active">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-status-active/25 bg-status-active/10 px-1.5 py-px font-medium text-status-active">
+                  <CheckCircle2 className="h-3 w-3" />
                   {t('lab.models.passed')}
                 </span>
-                <span className="tabular font-mono text-muted-foreground">
+                <span
+                  className={cn(
+                    'tabular shrink-0 whitespace-nowrap rounded border border-border/70 bg-muted/40 px-1.5 py-px font-mono text-[10.5px]',
+                    result.ttftMs !== null && result.ttftMs <= 600
+                      ? 'text-status-active'
+                      : result.ttftMs !== null && result.ttftMs >= 2200
+                        ? 'text-status-cooling'
+                        : 'text-muted-foreground',
+                  )}
+                >
                   TTFT {formatLatencyMs(result.ttftMs)}
                 </span>
-                <span className="tabular font-mono text-muted-foreground">
+                <span className="tabular shrink-0 whitespace-nowrap font-mono text-[10.5px] text-muted-foreground">
                   {formatLatencyMs(result.totalMs)}
                 </span>
                 {result.tokensPerSec !== null && (
-                  <span className="tabular font-mono text-foreground/85">
+                  <span className="tabular shrink-0 whitespace-nowrap rounded border border-border/70 bg-background px-1.5 py-px font-mono text-[10.5px] font-medium text-foreground/90">
                     {result.tokensPerSec.toFixed(1)} tok/s
                   </span>
                 )}
                 {result.modelMismatch && result.returnedModel && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-status-cooling/15 px-2 py-0.5 text-[10.5px] font-medium text-status-cooling">
-                    <AlertTriangle className="h-3 w-3" />
-                    {t('lab.models.returnedModelMismatch', {
-                      model: result.returnedModel,
-                    })}
+                  <span className="inline-flex max-w-full items-center gap-1 truncate rounded border border-status-cooling/30 bg-status-cooling/12 px-1.5 py-px text-[10.5px] font-medium text-status-cooling">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      {t('lab.models.returnedModelMismatch', {
+                        model: result.returnedModel,
+                      })}
+                    </span>
                   </span>
                 )}
                 {result.repetitionWarning && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-status-cooling/15 px-2 py-0.5 text-[10.5px] font-medium text-status-cooling">
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-status-cooling/30 bg-status-cooling/12 px-1.5 py-px text-[10.5px] font-medium text-status-cooling">
                     <Repeat2 className="h-3 w-3" />
                     {t('lab.models.repetitionWarning')}
                   </span>
@@ -361,7 +384,7 @@ const ModelRow = memo(function ModelRow({
             <div className="flex flex-wrap items-center gap-2">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-status-dead/12 px-2 py-0.5 text-[11px] font-medium text-status-dead">
+                  <span className="inline-flex items-center gap-1 rounded border border-status-dead/25 bg-status-dead/10 px-1.5 py-px text-[11px] font-medium text-status-dead">
                     <XCircle className="h-3 w-3 shrink-0" />
                     {result.httpStatus ? `${result.httpStatus} · ` : ''}
                     {result.errorCategory
@@ -386,7 +409,7 @@ const ModelRow = memo(function ModelRow({
                   onClick={() =>
                     onRetryWithProtocol(model.id, result.suggestedProtocol!)
                   }
-                  className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/18 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <ArrowRightLeft className="h-3 w-3" />
                   {t('lab.models.retryWithProtocol', {
@@ -413,31 +436,38 @@ const ModelRow = memo(function ModelRow({
       </div>
 
       {/* Col 4: Quick actions */}
-      <div className="flex shrink-0 items-center gap-1 opacity-80 transition-opacity group-hover:opacity-100">
+      <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="xs"
           disabled={isRunning || runDisabled}
           onClick={() => onRunSingle(model.id)}
-          className="h-7 gap-1 rounded-full px-2.5 text-[11px]"
+          className="h-6 gap-1 px-1.5 text-[11px]"
           title={t('lab.models.testOne')}
+          aria-label={t('lab.models.testOne')}
         >
-          <Play className="h-3 w-3" />
-          <span>{t('lab.models.testOne')}</span>
+          <Play className="h-3 w-3 shrink-0" />
+          <span className="matrix-action-label">{t('lab.models.testOne')}</span>
         </Button>
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
+          variant={isInspected ? 'secondary' : 'ghost'}
+          size="xs"
           onClick={() =>
             onInspectModel(model.id, result ? 'inspect' : 'playground')
           }
-          className="h-7 gap-1 rounded-full px-2.5 text-[11px]"
+          className={cn(
+            'h-6 gap-1 px-1.5 text-[11px]',
+            isInspected && 'text-primary',
+          )}
           title={t('lab.models.chatInspect')}
+          aria-label={t('lab.models.chatInspect')}
         >
-          <MessageSquare className="h-3 w-3" />
-          <span>{t('lab.models.chatInspect')}</span>
+          <MessageSquare className="h-3 w-3 shrink-0" />
+          <span className="matrix-action-label">
+            {t('lab.models.chatInspect')}
+          </span>
         </Button>
         {isManual && (
           <button
@@ -445,7 +475,7 @@ const ModelRow = memo(function ModelRow({
             onClick={() => onRemoveManualModel(model.id)}
             aria-label={t('lab.models.removeManual')}
             title={t('lab.models.removeManual')}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground/70 opacity-0 transition-all hover:bg-foreground/[0.08] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-all hover:bg-foreground/[0.08] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-3 w-3" />
           </button>
@@ -485,10 +515,16 @@ export function ModelList({
   onRetryWithProtocol,
   onCancelProbe,
   onInspectModel,
+  inspectedModelId = null,
+  onVisibleModelsChange,
 }: ModelListProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [chip, setChip] = useState<ModelFilterChip>('all');
+  const [sortKey, setSortKey] = useState<
+    'default' | 'name' | 'status' | 'ttft' | 'tps'
+  >('default');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [manualDraft, setManualDraft] = useState('');
   const [showInlineAdd, setShowInlineAdd] = useState(false);
@@ -541,7 +577,7 @@ export function ModelList({
 
   const filteredModels = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return models.filter((model) => {
+    const base = models.filter((model) => {
       if (q && !model.id.toLowerCase().includes(q)) return false;
       const res = results[model.id];
       switch (chip) {
@@ -564,7 +600,58 @@ export function ModelList({
         }
       }
     });
-  }, [models, results, search, chip]);
+
+    if (sortKey === 'default') return base;
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      const ra = results[a.id];
+      const rb = results[b.id];
+      if (sortKey === 'name') {
+        return a.id.localeCompare(b.id) * dir;
+      }
+      if (sortKey === 'status') {
+        const rank = (r: ProbeModelResult | undefined) =>
+          r?.status === 'passed' ? 0 : r?.status === 'failed' ? 1 : 2;
+        const diff = rank(ra) - rank(rb);
+        return diff !== 0 ? diff * dir : a.id.localeCompare(b.id);
+      }
+      if (sortKey === 'ttft') {
+        const va = ra?.ttftMs ?? null;
+        const vb = rb?.ttftMs ?? null;
+        if (va === null && vb === null) return a.id.localeCompare(b.id);
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return (va - vb) * dir;
+      }
+      // tps
+      const va = ra?.tokensPerSec ?? null;
+      const vb = rb?.tokensPerSec ?? null;
+      if (va === null && vb === null) return a.id.localeCompare(b.id);
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return (va - vb) * dir;
+    });
+  }, [models, results, search, chip, sortKey, sortDir]);
+
+  const toggleSort = (next: 'name' | 'status' | 'ttft' | 'tps') => {
+    if (sortKey !== next) {
+      setSortKey(next);
+      setSortDir(next === 'tps' ? 'desc' : 'asc');
+      return;
+    }
+    const defaultFirst = next === 'tps' ? 'desc' : 'asc';
+    if (sortDir === defaultFirst) {
+      setSortDir(defaultFirst === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortKey('default');
+      setSortDir('asc');
+    }
+  };
+
+  useEffect(() => {
+    onVisibleModelsChange?.(filteredModels.map((m) => m.id));
+  }, [filteredModels, onVisibleModelsChange]);
 
   const counts = useMemo(() => {
     let passed = 0;
@@ -685,9 +772,9 @@ export function ModelList({
   const hasModels = models.length > 0;
 
   return (
-    <div className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="model-matrix-container flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       {/* Toolbar Row 1: Probe mode + Concurrency + Run/Stop */}
-      <div className="panel-header gap-y-2.5">
+      <div className="glass-surface flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border/60 px-4 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
@@ -720,10 +807,10 @@ export function ModelList({
                   <label
                     key={cap}
                     className={cn(
-                      'inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors select-none',
+                      'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors select-none',
                       checked
                         ? 'border-primary/40 bg-primary/12 text-primary'
-                        : 'border-border/60 bg-background/50 text-muted-foreground hover:text-foreground',
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground',
                     )}
                   >
                     <Checkbox
@@ -751,7 +838,7 @@ export function ModelList({
               onChange={(e) => onCustomPromptChange(e.target.value)}
               placeholder={t('lab.profile.customPlaceholder')}
               aria-label={t('lab.profile.customPlaceholder')}
-              className="h-7 w-56 rounded-full bg-background/60 px-3 text-[11.5px]"
+              className="h-7 w-56 px-2.5 text-[11.5px]"
             />
           )}
         </div>
@@ -766,7 +853,7 @@ export function ModelList({
               value={concurrency}
               onChange={(e) => onConcurrencyChange(Number(e.target.value))}
               aria-label={t('lab.models.concurrency')}
-              className="h-7 rounded-full border border-border/65 bg-background/60 px-2 font-mono text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-7 rounded-md border border-border bg-background px-2 font-mono text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                 <option key={n} value={n}>
@@ -781,7 +868,7 @@ export function ModelList({
               type="button"
               variant="destructive"
               size="sm"
-              className="h-8 gap-1.5 rounded-full px-3.5 text-[12px]"
+              className="h-7 gap-1.5 px-3 text-[12px]"
               onClick={onCancelProbe}
             >
               <Square className="h-3 w-3 fill-current" />
@@ -794,7 +881,7 @@ export function ModelList({
             <Button
               type="button"
               size="sm"
-              className="h-8 gap-1.5 rounded-full px-3.5 text-[12px]"
+              className="h-7 gap-1.5 px-3 text-[12px]"
               disabled={selectedModels.size === 0}
               onClick={onRunSelected}
             >
@@ -807,12 +894,30 @@ export function ModelList({
         </div>
       </div>
 
+      {/* Live Batch Probe Hairline Progress Strip */}
+      {isProbing && (
+        <div
+          className="h-[2px] w-full overflow-hidden bg-primary/15"
+          aria-hidden
+        >
+          <div
+            style={{
+              width:
+                progress && progress.total > 0
+                  ? `${Math.max(6, Math.round((progress.completed / progress.total) * 100))}%`
+                  : '35%',
+            }}
+            className="h-full bg-primary transition-[width] duration-200 ease-out"
+          />
+        </div>
+      )}
+
       {/* Toolbar Row 2: Only render search/filter/batch controls when models exist */}
       {hasModels && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-1.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-              <div className="relative min-w-[170px] max-w-[230px] flex-1">
+              <div className="relative min-w-[130px] max-w-[230px] flex-1">
                 <Search
                   className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
                   aria-hidden
@@ -823,7 +928,7 @@ export function ModelList({
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t('lab.models.searchPlaceholder')}
                   aria-label={t('lab.models.searchPlaceholder')}
-                  className="h-7 w-full rounded-full border border-border/60 bg-background/55 pl-8 pr-7 text-[12px] text-foreground placeholder:text-muted-foreground transition-all focus-visible:border-primary/60 focus-visible:bg-background/80 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/15"
+                  className="h-7 w-full rounded-md border border-border bg-background pl-8 pr-7 text-[12px] text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20"
                 />
                 {search && (
                   <button
@@ -837,7 +942,7 @@ export function ModelList({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                 {FILTER_CHIPS.map((id) => {
                   const active = chip === id;
                   const suffix =
@@ -861,10 +966,10 @@ export function ModelList({
                       type="button"
                       onClick={() => setChip(id)}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                         active
                           ? 'bg-primary text-primary-foreground'
-                          : 'bg-foreground/[0.05] text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground',
+                          : 'bg-muted/70 text-muted-foreground hover:bg-accent hover:text-foreground',
                       )}
                     >
                       {chipCap && (
@@ -889,10 +994,10 @@ export function ModelList({
                 type="button"
                 onClick={() => setShowInlineAdd((v) => !v)}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'inline-flex h-6 items-center gap-1 rounded-md border px-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   showInlineAdd
-                    ? 'bg-primary/15 text-primary'
-                    : 'bg-foreground/[0.05] text-foreground/85 hover:bg-foreground/[0.1]',
+                    ? 'border-primary/40 bg-primary/12 text-primary'
+                    : 'border-border bg-card text-foreground/85 hover:border-foreground/20',
                 )}
               >
                 <Plus className="h-3 w-3" />
@@ -901,14 +1006,14 @@ export function ModelList({
               <button
                 type="button"
                 onClick={selectTop5}
-                className="rounded-full px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-6 rounded-md px-2 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {t('lab.models.selectTop5')}
               </button>
               <button
                 type="button"
                 onClick={selectAllFiltered}
-                className="rounded-full px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-6 rounded-md px-2 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {t('lab.models.selectFiltered')}
               </button>
@@ -916,7 +1021,7 @@ export function ModelList({
                 <button
                   type="button"
                   onClick={() => onSelectModels([])}
-                  className="rounded-full px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-6 rounded-md px-2 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {t('common.clear')}
                 </button>
@@ -930,7 +1035,7 @@ export function ModelList({
                 e.preventDefault();
                 submitManualModels(false);
               }}
-              className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-primary/[0.03] px-4 py-2"
+              className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/[0.04] px-4 py-2"
             >
               <ModelAutocompleteInput
                 value={manualDraft}
@@ -944,14 +1049,14 @@ export function ModelList({
                 placeholder={t('lab.models.manualPlaceholder')}
                 ariaLabel={t('lab.models.manualPlaceholder')}
                 containerClassName="min-w-[240px]"
-                inputClassName="h-[30px] w-full rounded-xl border border-border/65 bg-background/70 px-3 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 focus-visible:border-primary/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/15"
+                inputClassName="h-7 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 focus-visible:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20"
               />
               <Button
                 type="submit"
                 variant="outline"
                 size="sm"
                 disabled={!manualDraft.trim()}
-                className="h-[30px] gap-1 rounded-full px-3 text-[11.5px]"
+                className="h-7 gap-1 px-2.5 text-[11.5px]"
               >
                 <Plus className="h-3 w-3" />
                 {t('lab.models.addModel')}
@@ -961,12 +1066,102 @@ export function ModelList({
                 size="sm"
                 disabled={!manualDraft.trim() || isProbing}
                 onClick={() => submitManualModels(true)}
-                className="h-[30px] gap-1 rounded-full px-3 text-[11.5px]"
+                className="h-7 gap-1 px-2.5 text-[11.5px]"
               >
                 <Play className="h-3 w-3 fill-current" />
                 {t('lab.models.addAndTest')}
               </Button>
             </form>
+          )}
+
+          {/* Precision Column Header & Quick-Sort Band */}
+          {filteredModels.length > 0 && (
+            <div className="flex shrink-0 select-none items-center gap-x-3 border-b border-border bg-[hsl(var(--surface-subtle))]/75 px-4 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+              <div className="flex min-w-[150px] max-w-[260px] flex-[1.1] items-center gap-2">
+                <Checkbox
+                  checked={
+                    filteredModels.length > 0 &&
+                    filteredModels.every((m) => selectedModels.has(m.id))
+                  }
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      selectAllFiltered();
+                    } else {
+                      onSelectModels([]);
+                    }
+                  }}
+                  aria-label={t('lab.models.selectFiltered')}
+                />
+                <button
+                  type="button"
+                  onClick={() => toggleSort('name')}
+                  data-active={sortKey === 'name'}
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground data-[active=true]:text-primary"
+                >
+                  <span>MODEL</span>
+                  {sortKey === 'name' ? (
+                    sortDir === 'asc' ? (
+                      <ArrowUp className="h-2.5 w-2.5" />
+                    ) : (
+                      <ArrowDown className="h-2.5 w-2.5" />
+                    )
+                  ) : (
+                    <ArrowUpDown className="h-2.5 w-2.5 opacity-40" />
+                  )}
+                </button>
+              </div>
+
+              <div className="matrix-col-caps w-[132px] shrink-0">CAPS</div>
+
+              <div className="flex min-w-0 flex-[1.45] items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => toggleSort('status')}
+                  data-active={sortKey === 'status'}
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground data-[active=true]:text-primary"
+                >
+                  <span>STATUS</span>
+                  {sortKey === 'status' &&
+                    (sortDir === 'asc' ? (
+                      <ArrowUp className="h-2.5 w-2.5" />
+                    ) : (
+                      <ArrowDown className="h-2.5 w-2.5" />
+                    ))}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleSort('ttft')}
+                  data-active={sortKey === 'ttft'}
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground data-[active=true]:text-primary"
+                >
+                  <span>TTFT</span>
+                  {sortKey === 'ttft' &&
+                    (sortDir === 'asc' ? (
+                      <ArrowUp className="h-2.5 w-2.5" />
+                    ) : (
+                      <ArrowDown className="h-2.5 w-2.5" />
+                    ))}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleSort('tps')}
+                  data-active={sortKey === 'tps'}
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground data-[active=true]:text-primary"
+                >
+                  <span>TOK/S</span>
+                  {sortKey === 'tps' &&
+                    (sortDir === 'asc' ? (
+                      <ArrowUp className="h-2.5 w-2.5" />
+                    ) : (
+                      <ArrowDown className="h-2.5 w-2.5" />
+                    ))}
+                </button>
+              </div>
+
+              <div className="tabular shrink-0 font-mono text-[10px] text-muted-foreground/80">
+                {filteredModels.length}/{models.length}
+              </div>
+            </div>
           )}
         </>
       )}
@@ -979,10 +1174,10 @@ export function ModelList({
               <div className="flex flex-col items-center gap-2">
                 <span
                   className={cn(
-                    'flex h-11 w-11 items-center justify-center rounded-2xl border',
+                    'flex h-10 w-10 items-center justify-center rounded-lg border',
                     needsKeyHint
-                      ? 'border-status-cooling/30 bg-status-cooling/12 text-status-cooling'
-                      : 'border-primary/25 bg-primary/10 text-primary',
+                      ? 'border-status-cooling/35 bg-status-cooling/10 text-status-cooling'
+                      : 'border-primary/30 bg-primary/10 text-primary',
                   )}
                 >
                   {needsKeyHint ? (
@@ -1007,7 +1202,7 @@ export function ModelList({
                     variant="secondary"
                     size="sm"
                     onClick={onFocusApiKey}
-                    className="mt-1 h-8 gap-1.5 rounded-full px-4 text-[12px]"
+                    className="mt-1 h-8 gap-1.5 px-3.5 text-[12px]"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-status-cooling" />
                     {t('lab.models.focusApiKey')}
@@ -1021,7 +1216,7 @@ export function ModelList({
                   e.preventDefault();
                   submitManualModels(false);
                 }}
-                className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/60 bg-background/45 p-2 shadow-sm"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2 shadow-soft"
               >
                 <ModelAutocompleteInput
                   value={manualDraft}
@@ -1042,7 +1237,7 @@ export function ModelList({
                     variant="outline"
                     size="sm"
                     disabled={!manualDraft.trim()}
-                    className="h-8 gap-1 rounded-xl px-3 text-[12px]"
+                    className="h-8 gap-1 px-3 text-[12px]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {t('lab.models.addModel')}
@@ -1052,7 +1247,7 @@ export function ModelList({
                     size="sm"
                     disabled={!manualDraft.trim() || isProbing}
                     onClick={() => submitManualModels(true)}
-                    className="h-8 gap-1 rounded-xl px-3 text-[12px]"
+                    className="h-8 gap-1 px-3 text-[12px]"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     {t('lab.models.addAndTest')}
@@ -1088,7 +1283,7 @@ export function ModelList({
                       key={item.id}
                       type="button"
                       onClick={() => onAddManualModels([item.id], false)}
-                      className="glass-pill inline-flex h-[26px] items-center gap-1 rounded-full px-2.5 font-mono text-[11px] text-foreground/85 transition-all hover:border-primary/45 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 font-mono text-[11px] text-foreground/85 transition-colors hover:border-primary/45 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Plus className="h-2.5 w-2.5 opacity-70" />
                       <span>{item.id}</span>
@@ -1235,6 +1430,7 @@ export function ModelList({
                     checked={selectedModels.has(model.id)}
                     isManual={manualModelIds.has(model.id)}
                     isCopied={copiedId === model.id}
+                    isInspected={inspectedModelId === model.id}
                     runDisabled={isProbing}
                     handlers={rowHandlers}
                   />

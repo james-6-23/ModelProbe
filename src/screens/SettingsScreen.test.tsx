@@ -88,4 +88,73 @@ describe('SettingsScreen', () => {
     await user.click(await screen.findByRole('button', { name: /^Reset$/i }));
     expect(getUiPreferences().defaultLabConcurrency).not.toBe(8);
   });
+
+  it('switches macOS Appearance Studio materials, Apple accent colors, glass intensity, and navigation layout live', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    expect(
+      await screen.findByRole('heading', { name: /macOS Appearance Studio/i }),
+    ).toBeInTheDocument();
+
+    // Default material is macOS 27 Liquid Glass
+    expect(getUiPreferences().visualStyle).toBe('liquidGlass');
+    expect(document.documentElement.dataset.style).toBe('liquidGlass');
+
+    // Switch material to Frosted Crystal
+    await user.click(screen.getByRole('button', { name: /Frosted Crystal/i }));
+    expect(getUiPreferences().visualStyle).toBe('frostedCrystal');
+    expect(document.documentElement.dataset.style).toBe('frostedCrystal');
+
+    // Switch Apple Accent Color to Starlight Indigo
+    await user.click(screen.getByRole('button', { name: /Starlight Indigo/i }));
+    expect(getUiPreferences().accentColor).toBe('indigo');
+    expect(document.documentElement.dataset.accent).toBe('indigo');
+
+    // Switch Glass Intensity to Deep Frost
+    await user.click(screen.getByRole('tab', { name: /Deep Frost/i }));
+    expect(getUiPreferences().glassIntensity).toBe('deep');
+    expect(document.documentElement.dataset.glassIntensity).toBe('deep');
+
+    // Switch Navigation Layout to Classic Apple Floating Glass Sidebar
+    await user.click(
+      screen.getByRole('button', {
+        name: /Classic Apple Floating Glass Sidebar/i,
+      }),
+    );
+    expect(getUiPreferences().navLayout).toBe('floatingSidebar');
+    expect(document.documentElement.dataset.navLayout).toBe('floatingSidebar');
+  });
+
+  it('switches silk gradient themes via both quick swatches and the searchable Raycast Theme dropdown', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    expect(
+      await screen.findByRole('heading', { name: /macOS Appearance Studio/i }),
+    ).toBeInTheDocument();
+
+    // 1) Click the quick gradient swatch for Sunset (Dark Gradient)
+    await user.click(screen.getByRole('button', { name: /^Sunset$/i }));
+    expect(getUiPreferences().colorTheme).toBe('sunset');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.dataset.colorTheme).toBe('sunset');
+
+    // 2) Click the quick gradient swatch for Sunrise Dawn (Light Gradient)
+    await user.click(screen.getByRole('button', { name: /^Sunrise Dawn$/i }));
+    expect(getUiPreferences().colorTheme).toBe('dawn');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.dataset.colorTheme).toBe('dawn');
+
+    // 3) Open searchable Raycast Theme dropdown, filter to 'midnight', and pick Midnight
+    await user.click(screen.getByRole('button', { name: /^Theme$/i }));
+    const searchInput = await screen.findByPlaceholderText(/^Search\.\.\.$/i);
+    await user.type(searchInput, 'midnight');
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Midnight/i }),
+    );
+    expect(getUiPreferences().colorTheme).toBe('midnight');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.dataset.colorTheme).toBe('midnight');
+  });
 });

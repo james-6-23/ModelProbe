@@ -811,11 +811,11 @@ export function ProbeHistoryScreen() {
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden px-4 pb-3 pt-1">
-      {/* Unified Multi-Layout Workbench Card (Compact KPI + Filter Fusion) */}
-      <div className="surface-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+    <div className="flex h-full flex-col overflow-hidden bg-transparent">
+      {/* Multi-Layout History Workbench */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Band 1: Compact Interactive KPI Metrics + 4-Layout Mode Switcher */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border/45 bg-foreground/[0.018] px-3.5 py-1.5 text-[12px]">
+        <div className="glass-surface flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border/60 px-4 py-1.5 text-[12px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <button
               type="button"
@@ -836,7 +836,7 @@ export function ProbeHistoryScreen() {
                 {stats ? formatNumber(stats.runs) : '—'}
               </span>
               {filtersActive && (
-                <span className="rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
+                <span className="rounded bg-primary/12 px-1.5 py-px text-[10px] font-medium text-primary">
                   {t('history.stats.filtered')}
                 </span>
               )}
@@ -1044,7 +1044,7 @@ export function ProbeHistoryScreen() {
         </div>
 
         {/* Band 2: Unified Filter & View Toolbar (consistent controls across all 4 layouts) */}
-        <div className="toolbar flex-wrap items-center gap-1.5 px-3.5 py-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/55 bg-foreground/[0.015] px-4 py-1.5">
           <div className="relative min-w-[10.5rem] max-w-[15rem] flex-1">
             <Search
               className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
@@ -1056,7 +1056,7 @@ export function ProbeHistoryScreen() {
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t('history.searchPlaceholder')}
               aria-label={t('history.searchPlaceholder')}
-              className="h-[30px] rounded-full pl-8 pr-7 text-[12px]"
+              className="h-7 pl-8 pr-7 text-[12px]"
             />
             {searchInput && (
               <button
@@ -1095,7 +1095,7 @@ export function ProbeHistoryScreen() {
             onValueChange={(v) => setOutcome(v as ProbeHistoryOutcome)}
           >
             <SelectTrigger
-              className="h-[30px] w-[7.25rem] rounded-full text-[11.5px]"
+              className="h-7 w-[7.25rem] text-[11.5px]"
               aria-label={t('history.outcomeAria')}
             >
               <SelectValue />
@@ -1114,7 +1114,7 @@ export function ProbeHistoryScreen() {
             onValueChange={(v) => setProtocol(v as ProtocolKind | 'all')}
           >
             <SelectTrigger
-              className="h-[30px] w-[6.75rem] rounded-full text-[11.5px]"
+              className="h-7 w-[6.75rem] text-[11.5px]"
               aria-label={t('history.protocolAria')}
             >
               <SelectValue />
@@ -1136,7 +1136,7 @@ export function ProbeHistoryScreen() {
             aria-pressed={pinnedOnly}
             onClick={() => setPinnedOnly((v) => !v)}
             className={cn(
-              'h-[30px] gap-1.5 rounded-full px-2.5 text-[11.5px]',
+              'h-7 gap-1.5 px-2.5 text-[11.5px]',
               pinnedOnly && 'border-primary/40 bg-primary/10 text-primary',
             )}
           >
@@ -1197,7 +1197,7 @@ export function ProbeHistoryScreen() {
               });
             }}
             className={cn(
-              'inline-flex h-[30px] items-center gap-1 rounded-full border border-transparent px-2.5 text-[11.5px] font-medium transition-colors',
+              'inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 text-[11.5px] font-medium transition-colors',
               batchMode
                 ? 'border-primary/35 bg-primary/12 text-primary'
                 : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
@@ -1214,7 +1214,7 @@ export function ProbeHistoryScreen() {
                 variant="ghost"
                 size="sm"
                 onClick={resetFilters}
-                className="h-[30px] rounded-full px-2.5 text-[11.5px] text-muted-foreground"
+                className="h-7 px-2 text-[11.5px] text-muted-foreground"
               >
                 {t('history.resetFilters')}
               </Button>
@@ -1224,7 +1224,7 @@ export function ProbeHistoryScreen() {
               variant="outline"
               size="sm"
               onClick={() => void historyQuery.refetch()}
-              className="h-[30px] gap-1.5 rounded-full px-2.5 text-[11.5px]"
+              className="h-7 gap-1.5 px-2.5 text-[11.5px]"
             >
               <RefreshCw
                 className={cn(
@@ -1243,7 +1243,7 @@ export function ProbeHistoryScreen() {
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="h-[30px] w-[30px] rounded-full"
+                  className="h-7 w-7"
                   aria-label={t('history.moreActions')}
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -1301,7 +1301,7 @@ export function ProbeHistoryScreen() {
               <>
                 <aside
                   style={{ width: `${splitWidth}px` }}
-                  className="flex shrink-0 flex-col"
+                  className="rc-vibrancy-sidebar flex shrink-0 flex-col"
                 >
                   {renderComparePickBanner()}
                   {renderBatchBar()}
@@ -1371,7 +1371,7 @@ export function ProbeHistoryScreen() {
             {/* Right Detail or Compare Workspace */}
             <section
               style={{ overflowAnchor: 'none' }}
-              className="min-w-0 flex-1 overflow-y-auto px-5"
+              className="rc-canvas min-w-0 flex-1 overflow-y-auto px-5"
               aria-live="polite"
             >
               {renderDetailBody()}
@@ -1518,12 +1518,12 @@ export function ProbeHistoryScreen() {
                 <div
                   aria-hidden
                   onClick={() => setDrawerOpen(false)}
-                  className="absolute inset-0 z-20 bg-background/45 backdrop-blur-[2px] transition-opacity"
+                  className="absolute inset-0 z-20 bg-black/30 transition-opacity dark:bg-black/50"
                 />
                 <aside
                   role="dialog"
                   aria-label={t('history.layout.detailDrawerAria')}
-                  className="animate-sheet-in absolute inset-y-0 right-0 z-30 flex w-[min(820px,88%)] flex-col border-l border-border/60 bg-background/95 shadow-elevated backdrop-blur-xl"
+                  className="glass-elevated animate-sheet-in absolute inset-y-0 right-0 z-30 flex w-[min(820px,88%)] flex-col border-y-0 border-r-0 border-l"
                 >
                   <div
                     style={{ overflowAnchor: 'none' }}

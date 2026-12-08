@@ -1,76 +1,98 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { isTauri } from '@/lib/ipc';
+import { applyAppearanceAttributes } from '@/lib/preferences';
 
 export type Theme = 'dark' | 'light';
+export type ThemeMode = 'system' | 'dark' | 'light';
 
 const STORAGE_KEY = 'modelprobe:theme';
 
-/**
- * Theme lives in localStorage, not in `Settings`. CONTRACT.md §3.1 has no
- * theme field and this is pure presentation, so it does not need to round-trip
- * through the backend.
- *
- * A single module-level store keeps every `useTheme()` caller (sidebar footer,
- * ⌘K palette, Toaster) in sync — toggling from one place updates them all.
- */
-function readStoredTheme(): Theme {
+function readStoredMode(): ThemeMode {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark';
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+    return 'dark';
   } catch {
     return 'dark';
   }
 }
 
-let currentTheme: Theme = readStoredTheme();
+function systemPrefersDark(): boolean {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.matchMedia !== 'function'
+  ) {
+    return true;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function resolveTheme(mode: ThemeMode): Theme {
+  if (mode === 'system') {
+    return systemPrefersDark() ? 'dark' : 'light';
+  }
+  return mode;
+}
+
+let currentMode: ThemeMode = readStoredMode();
+let currentTheme: Theme = resolveTheme(currentMode);
 const listeners = new Set<() => void>();
 
-function applyTheme(theme: Theme, persist = true) {
-  document.documentElement.classList.toggle('dark', theme === 'dark');
+function applyResolvedTheme(mode: ThemeMode, persist = true) {
+  const resolved = resolveTheme(mode);
+  currentTheme = resolved;
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('dark', resolved === 'dark');
+    applyAppearanceAttributes();
+  }
   if (persist) {
     try {
-      localStorage.setItem(STORAGE_KEY, theme);
+      localStorage.setItem(STORAGE_KEY, mode);
     } catch {
       /* private mode */
     }
   }
-  // The sidebar/popover vibrancy material follows the native window appearance,
-  // not CSS, so keep every Tauri window in step with the in-app theme.
   if (isTauri()) {
     void import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(theme))
-      .catch(() => {
-        // Appearance sync is cosmetic; never surface it as an error.
-      });
+      .then(({ getCurrentWindow }) =>
+        getCurrentWindow().setTheme(mode === 'system' ? null : resolved),
+      )
+      .catch(() => {});
   }
 }
 
-function setTheme(theme: Theme, persist = true) {
-  if (theme === currentTheme) return;
-  currentTheme = theme;
-  applyTheme(theme, persist);
+export function setThemeMode(mode: ThemeMode, persist = true) {
+  if (mode === currentMode && resolveTheme(mode) === currentTheme) return;
+  currentMode = mode;
+  applyResolvedTheme(mode, persist);
   for (const listener of listeners) listener();
 }
 
-// Keep separate Tauri windows (main workbench <-> menu bar popover) in sync
-// whenever another window writes `modelprobe:theme` into shared localStorage.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key !== STORAGE_KEY) return;
-    const next: Theme = event.newValue === 'light' ? 'light' : 'dark';
-    setTheme(next, false);
+    const raw = event.newValue;
+    const next: ThemeMode =
+      raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'dark';
+    setThemeMode(next, false);
   });
+
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', () => {
+      if (currentMode === 'system') {
+        applyResolvedTheme('system', false);
+        for (const listener of listeners) listener();
+      }
+    });
+  }
 }
 
-/**
- * Apply the stored theme class synchronously, before React's first render.
- * `index.html` hardcodes `class="dark"` and the production CSP forbids an
- * inline boot script, so `main.tsx` calls this on module evaluation —
- * otherwise light-theme users see a dark flash until the lazy App chunk
- * loads and `useTheme`'s effect runs.
- */
 export function bootTheme(): void {
   if (typeof document === 'undefined') return;
+  currentTheme = resolveTheme(currentMode);
   document.documentElement.classList.toggle('dark', currentTheme === 'dark');
+  applyAppearanceAttributes();
 }
 
 function subscribe(listener: () => void) {
@@ -81,17 +103,30 @@ function subscribe(listener: () => void) {
 }
 
 const getSnapshot = () => currentTheme;
+const getModeSnapshot = () => currentMode;
+
+export function useThemeMode(): [ThemeMode, (next: ThemeMode) => void, Theme] {
+  const mode = useSyncExternalStore(
+    subscribe,
+    getModeSnapshot,
+    getModeSnapshot,
+  );
+  const resolved = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const update = useCallback((next: ThemeMode) => {
+    setThemeMode(next);
+  }, []);
+  return [mode, update, resolved];
+}
 
 export function useTheme(): [Theme, () => void] {
   const theme = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
-  // Ensure the DOM reflects the stored theme on first mount.
   useEffect(() => {
-    applyTheme(currentTheme);
+    applyResolvedTheme(currentMode, false);
   }, []);
 
   const toggle = useCallback(() => {
-    setTheme(currentTheme === 'dark' ? 'light' : 'dark');
+    setThemeMode(currentTheme === 'dark' ? 'light' : 'dark');
   }, []);
 
   return [theme, toggle];

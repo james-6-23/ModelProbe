@@ -125,7 +125,7 @@ export function HistoryTableView({
       {/* Sticky Sortable Header (Container-Query Responsive Columns) */}
       <div
         data-batch={batchMode ? 'true' : undefined}
-        className="history-table-grid sticky top-0 z-10 items-center gap-2.5 border-b border-border/50 bg-card/90 px-3 py-1.5 text-[11px] font-medium text-muted-foreground backdrop-blur-md"
+        className="history-table-grid sticky top-0 z-10 items-center gap-2.5 border-b border-border bg-[hsl(var(--surface-subtle))] px-3 py-1.5 text-[11px] font-medium text-muted-foreground"
       >
         {batchMode && <span />}
         <div>{renderSortBtn('host', t('history.table.host'))}</div>

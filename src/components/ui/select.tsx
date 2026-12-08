@@ -14,7 +14,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'glass-pill flex h-8 w-full items-center justify-between gap-2 whitespace-nowrap rounded-[10px] px-2.5 py-1 text-[12.5px] transition-[border-color,box-shadow,background-color,filter] hover:brightness-[1.03] focus:outline-none focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:border-primary/50 [&>span]:line-clamp-1',
+      'rc-pill-btn flex h-8 w-full items-center justify-between gap-2 whitespace-nowrap px-2.5 py-1 text-[12.5px] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1',
       className,
     )}
     {...props}
@@ -35,7 +35,7 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        'glass-elevated relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-[14px] text-popover-foreground',
+        'rc-frosted-popover relative z-50 max-h-96 min-w-[9rem] overflow-hidden rounded-[13px] text-popover-foreground',
         position === 'popper' && 'data-[side=bottom]:translate-y-1',
         className,
       )}
@@ -63,7 +63,7 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex w-full cursor-default select-none items-center rounded-[6px] py-1.5 pl-7 pr-2 text-[13px] outline-none data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&[data-highlighted]_.text-muted-foreground]:text-primary-foreground/75',
+      'relative flex w-full cursor-default select-none items-center rounded-[8px] py-1.5 pl-7 pr-2.5 text-[12.5px] outline-none transition-colors data-[highlighted]:bg-black/[0.065] data-[highlighted]:text-foreground dark:data-[highlighted]:bg-white/[0.11] dark:data-[highlighted]:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className,
     )}
     {...props}

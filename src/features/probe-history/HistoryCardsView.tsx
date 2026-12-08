@@ -72,7 +72,7 @@ const RunBentoCard = memo(function RunBentoCard({
   return (
     <div
       className={cn(
-        'group relative flex flex-col rounded-2xl border transition-all duration-150 ease-apple active:scale-[0.995]',
+        'group relative flex flex-col rounded-lg border transition-colors duration-150',
         selected || compareRole !== null
           ? 'border-primary/40 bg-primary/[0.075] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.09),0_6px_22px_-12px_hsl(var(--primary)/0.45)]'
           : 'border-border/50 bg-foreground/[0.018] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.05)] hover:-translate-y-[1px] hover:border-border/80 hover:bg-foreground/[0.038] hover:shadow-soft dark:bg-white/[0.025] dark:hover:bg-white/[0.045]',
@@ -253,7 +253,7 @@ const RunBentoCard = memo(function RunBentoCard({
 
       {/* Hover Quick Actions (cleanly occupy top-right timestamp slot without covering pass rate) */}
       {!batchMode && (onQuickPin || onQuickCompare) && (
-        <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-0.5 rounded-lg border border-border/60 bg-background/95 p-0.5 opacity-0 shadow-soft backdrop-blur-md transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-soft transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
           {onQuickPin && (
             <button
               type="button"
@@ -365,7 +365,7 @@ export function HistoryCardsView({
           return (
             <section
               key={g.host}
-              className="rounded-2xl border border-border/45 bg-foreground/[0.015] p-3"
+              className="rounded-lg border border-border bg-[hsl(var(--surface-subtle))] p-3"
             >
               <button
                 type="button"

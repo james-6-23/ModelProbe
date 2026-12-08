@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useState,
   type ClipboardEvent,
   type RefObject,
@@ -11,10 +12,12 @@ import {
   ChevronDown,
   ClipboardPaste,
   Coins,
+  Copy,
   Eye,
   EyeOff,
   Hash,
   KeyRound,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -43,7 +46,12 @@ import type {
   Language,
   TesterClipboardPeek,
 } from '@/lib/ipc/types';
-import { maskApiKey, parseEndpointInput } from '@/lib/tester/parser';
+import {
+  detectMaskedKeyTokens,
+  extractHost,
+  maskApiKey,
+  parseEndpointInput,
+} from '@/lib/tester/parser';
 import {
   BUILTIN_PROVIDER_PRESETS,
   FEATURED_PROVIDERS,
@@ -71,7 +79,6 @@ export interface OmniPasteBarProps {
 
   apiKeys: string[];
   activeKeyIndex: number;
-  onActiveKeyIndexChange: (idx: number) => void;
   onActiveKeyEdit: (value: string) => void;
   apiKeyInputRef?: RefObject<HTMLInputElement>;
   needsKeyHint?: boolean;
@@ -106,6 +113,12 @@ export interface OmniPasteBarProps {
   detecting: boolean;
   onPasteRawText: (raw: string) => void;
   onDetect: () => void;
+
+  onCopyFullKey?: () => void;
+  maskedKeySamples?: string[];
+  onDismissMaskedWarning?: () => void;
+  keyPoolOpen?: boolean;
+  onToggleKeyPool?: () => void;
 }
 
 const UNLIMITED_QUOTA_THRESHOLD = 10_000_000;
@@ -163,7 +176,6 @@ export function OmniPasteBar({
   onRawUrlModeChange,
   apiKeys,
   activeKeyIndex,
-  onActiveKeyIndexChange,
   onActiveKeyEdit,
   apiKeyInputRef,
   needsKeyHint = false,
@@ -187,6 +199,11 @@ export function OmniPasteBar({
   detecting,
   onPasteRawText,
   onDetect,
+  onCopyFullKey,
+  maskedKeySamples = [],
+  onDismissMaskedWarning,
+  keyPoolOpen = false,
+  onToggleKeyPool,
 }: OmniPasteBarProps) {
   const { t, i18n } = useTranslation();
   const lang: Language =
@@ -272,18 +289,54 @@ export function OmniPasteBar({
     ? BUILTIN_PROVIDER_PRESETS
     : FEATURED_PROVIDERS;
 
+  const draftPreview = useMemo(() => {
+    const raw = pasteDraft.trim();
+    if (!raw) return null;
+    const parsed = parseEndpointInput(raw);
+    const maskedTokens = detectMaskedKeyTokens(raw);
+    const host = extractHost(parsed.baseUrl);
+    if (
+      !host &&
+      parsed.apiKeys.length === 0 &&
+      parsed.candidateModels.length === 0 &&
+      maskedTokens.length === 0
+    ) {
+      return null;
+    }
+    return {
+      host: host || parsed.baseUrl || null,
+      vendorHint: parsed.vendorHint,
+      keyCount: parsed.apiKeys.length,
+      firstKeyMasked: parsed.apiKeys[0] ? maskApiKey(parsed.apiKeys[0]) : null,
+      modelCount: parsed.candidateModels.length,
+      rawUrlMode: parsed.rawUrlMode,
+      maskedTokens,
+    };
+  }, [pasteDraft]);
+
+  const isInlineSession = hasSession && !showPasteBox;
+
   return (
-    <div className="space-y-2.5">
+    <div
+      className={cn(
+        isInlineSession
+          ? 'glass-surface shrink-0 border-b border-border/65 px-4 py-2.5'
+          : 'space-y-3',
+      )}
+    >
       {showClipboardBanner && (
         <div
           role="region"
           aria-label={t('lab.clipboard.bannerAria')}
-          className="glass-pill animate-page-in flex items-center justify-between gap-2 rounded-2xl border-primary/30 bg-primary/[0.08] px-3.5 py-2 text-[12.5px] dark:bg-primary/[0.14]"
+          className={cn(
+            'animate-page-in flex items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/[0.08] px-3 py-2 text-[12px] dark:bg-primary/[0.12]',
+            isInlineSession && 'mb-2',
+          )}
         >
           <button
             type="button"
             onClick={onConsumeClipboard}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Zap className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
             <span className="truncate font-medium text-foreground">
@@ -293,11 +346,11 @@ export function OmniPasteBar({
               })}
             </span>
             {clipboardPeek.vendorHint && (
-              <span className="hidden rounded-full bg-background/70 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground sm:inline">
+              <span className="hidden rounded border border-border bg-background px-1.5 py-px font-mono text-[10px] font-medium text-muted-foreground sm:inline">
                 {clipboardPeek.vendorHint}
               </span>
             )}
-            <span className="ml-auto shrink-0 rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground">
+            <span className="ml-auto shrink-0 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground">
               {t('lab.clipboard.quickTest')}
             </span>
           </button>
@@ -305,25 +358,67 @@ export function OmniPasteBar({
             type="button"
             onClick={onDismissClipboard}
             aria-label={t('common.close')}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
+      {maskedKeySamples.length > 0 && (
+        <div
+          role="alert"
+          className={cn(
+            'animate-page-in flex items-start justify-between gap-2.5 rounded-xl border border-status-cooling/40 bg-status-cooling/[0.09] px-3.5 py-2.5 text-[12px] text-foreground',
+            isInlineSession && 'mb-2',
+          )}
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-status-cooling"
+              aria-hidden
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-status-cooling">
+                {t('keyCopy.maskedKeyDetectedTitle')}
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                {t('keyCopy.maskedKeyDetectedDesc', {
+                  samples: maskedKeySamples.slice(0, 2).join(', '),
+                })}
+              </p>
+            </div>
+          </div>
+          {onDismissMaskedWarning && (
+            <button
+              type="button"
+              onClick={onDismissMaskedWarning}
+              aria-label={t('common.close')}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 1-Click Provider Picker when user pastes a generic `sk-...` key with no URL */}
       {awaitingProviderChoice && apiKeys.length > 0 && (
-        <div className="panel animate-page-in border-primary/35 bg-primary/[0.04] p-3.5">
+        <div
+          className={cn(
+            'animate-page-in rounded-lg border border-primary/35 bg-primary/[0.05] p-3.5',
+            isInlineSession && 'mb-2',
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
                 <KeyRound className="h-3.5 w-3.5" aria-hidden />
               </span>
               <span className="truncate text-[12.5px] font-medium text-foreground">
                 {t('lab.paste.pickProviderTitle')}
               </span>
-              <span className="shrink-0 rounded-full bg-background/75 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
                 {maskApiKey(apiKeys[0]!)}
                 {apiKeys.length > 1 ? ` +${apiKeys.length - 1}` : ''}
               </span>
@@ -333,7 +428,7 @@ export function OmniPasteBar({
                 type="button"
                 onClick={onDismissProviderChoice}
                 aria-label={t('common.close')}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -349,9 +444,9 @@ export function OmniPasteBar({
                   setShowPasteBox(false);
                   onSelectBuiltinProvider?.(preset);
                 }}
-                className="glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-foreground transition-all hover:border-primary/50 hover:text-primary active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ProviderBrandIcon icon={preset.icon} size={14} />
+                <ProviderBrandIcon icon={preset.icon} size={13} />
                 <span>{providerDisplayName(preset, lang)}</span>
               </button>
             ))}
@@ -366,7 +461,7 @@ export function OmniPasteBar({
               }}
               className="flex min-w-[220px] flex-1 items-center gap-1.5"
             >
-              <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border/65 bg-background/70 px-3 focus-within:border-primary/60 focus-within:ring-[3px] focus-within:ring-primary/15">
+              <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20">
                 <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <input
                   type="text"
@@ -380,7 +475,7 @@ export function OmniPasteBar({
                 type="submit"
                 size="sm"
                 disabled={!pendingCustomUrl.trim() || detecting}
-                className="h-8 shrink-0 rounded-full px-3 text-[11.5px]"
+                className="h-7 shrink-0 px-3 text-[11.5px]"
               >
                 {t('lab.endpoint.detectInitial')}
               </Button>
@@ -390,11 +485,27 @@ export function OmniPasteBar({
       )}
 
       {!hasSession || showPasteBox ? (
-        <div className="panel p-4">
-          <div className="flex items-start justify-between gap-3">
+        <div
+          className={cn(
+            hasSession
+              ? 'glass-surface border-b border-black/[0.06] p-4 dark:border-white/[0.06]'
+              : 'rc-group shadow-elevated',
+          )}
+        >
+          {/* Command Header Strip */}
+          <div
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-3',
+              !hasSession &&
+                'border-b border-black/[0.055] px-5 py-3.5 dark:border-white/[0.05]',
+            )}
+          >
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/12 text-primary">
-                <ClipboardPaste className="h-4 w-4" aria-hidden />
+              <span className="rc-squircle !h-7 !w-7 !rounded-[7px] bg-gradient-to-b from-[#3B9EFF] to-[#126DFF]">
+                <ClipboardPaste
+                  className="h-3.5 w-3.5 text-white"
+                  aria-hidden
+                />
               </span>
               <div>
                 <h2 className="text-[13.5px] font-semibold tracking-tight text-foreground">
@@ -405,225 +516,281 @@ export function OmniPasteBar({
                 </p>
               </div>
             </div>
-            {hasSession && (
+            {hasSession ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 rounded-full px-2.5 text-[11.5px]"
+                className="h-7 px-2.5 text-[11.5px]"
                 onClick={() => setShowPasteBox(false)}
               >
                 {t('common.cancel')}
               </Button>
+            ) : (
+              <div className="hidden flex-wrap items-center gap-1 sm:flex">
+                <span className="code-chip text-[10.5px]">OpenAI Chat</span>
+                <span className="code-chip text-[10.5px]">Responses</span>
+                <span className="code-chip text-[10.5px]">Anthropic</span>
+                <span className="code-chip text-[10.5px]">Gemini</span>
+              </div>
             )}
           </div>
 
-          <textarea
-            value={pasteDraft}
-            onChange={(e) => setPasteDraft(e.target.value)}
-            onPaste={(e) => {
-              const pasted = e.clipboardData.getData('text');
-              if (pasted.trim()) {
-                e.preventDefault();
-                onPasteRawText(pasted);
-                setPasteDraft('');
-                setShowPasteBox(false);
-              }
-            }}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault();
-                submitDraft();
-              }
-            }}
-            rows={3}
-            placeholder={t('lab.paste.placeholder')}
-            aria-label={t('lab.paste.placeholder')}
-            className="mt-3 w-full resize-none rounded-xl border border-border/65 bg-background/55 px-3 py-2.5 font-mono text-[12px] leading-relaxed text-foreground placeholder:font-sans placeholder:text-muted-foreground/75 transition-all focus-visible:border-primary/60 focus-visible:bg-background/80 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/15"
-          />
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground select-none">
-              <Switch
-                checked={autoTestTop3}
-                onCheckedChange={onAutoTestTop3Change}
-                aria-label={t('lab.paste.autoTestTop3')}
-              />
-              <span>{t('lab.paste.autoTestTop3')}</span>
-            </label>
-
-            <div className="flex items-center gap-2.5">
-              <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                {t('lab.paste.zeroCostNote')}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 gap-1.5 rounded-full px-3.5 text-[12px]"
-                disabled={!pasteDraft.trim() || detecting}
-                onClick={submitDraft}
-              >
-                {detecting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                {t('lab.paste.parseAndDetect')}
-              </Button>
-            </div>
-          </div>
-
-          {!hasSession && (
-            <>
-              <div className="mt-3.5 flex items-center gap-3">
-                <div className="h-px flex-1 bg-border/50" />
-                <span className="text-[11px] text-muted-foreground/80">
-                  {t('lab.paste.orManual')}
-                </span>
-                <div className="h-px flex-1 bg-border/50" />
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitQuickManual();
+          <div className={cn(!hasSession ? 'p-5 pt-4' : 'pt-3')}>
+            <div className="relative">
+              <textarea
+                value={pasteDraft}
+                onChange={(e) => setPasteDraft(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  if (pasted.trim()) {
+                    e.preventDefault();
+                    onPasteRawText(pasted);
+                    setPasteDraft('');
+                    setShowPasteBox(false);
+                  }
                 }}
-                className="mt-3 flex flex-wrap items-center gap-2"
-              >
-                <div className="flex h-9 min-w-[220px] flex-[2] items-center gap-2 rounded-xl border border-border/65 bg-background/55 px-2.5 transition-all focus-within:border-primary/60 focus-within:bg-background/80 focus-within:ring-[3px] focus-within:ring-primary/15">
-                  <Link2
-                    className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    submitDraft();
+                  }
+                }}
+                rows={3}
+                placeholder={t('lab.paste.placeholder')}
+                aria-label={t('lab.paste.placeholder')}
+                className="w-full resize-none rounded-[10px] border border-black/[0.08] bg-black/[0.025] px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-foreground placeholder:font-sans placeholder:text-muted-foreground/65 transition-all focus-visible:border-primary/55 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/15 dark:border-white/[0.08] dark:bg-black/25 dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.2)] dark:focus-visible:border-white/[0.2] dark:focus-visible:bg-black/35"
+              />
+
+              {/* Live Real-Time Parse Telemetry Strip while typing */}
+              {draftPreview && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-border/80 bg-[hsl(var(--surface-subtle))] px-2.5 py-1 text-[11px]">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-active"
                     aria-hidden
                   />
-                  <input
-                    type="text"
-                    value={quickUrl}
-                    onChange={(e) => setQuickUrl(e.target.value)}
-                    onPaste={(e) => handleSmartFieldPaste(e, true)}
-                    placeholder="https://api.example.com/v1"
-                    className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
-                  />
+                  {draftPreview.vendorHint && (
+                    <span className="rounded bg-primary/12 px-1.5 py-px font-medium text-primary">
+                      {draftPreview.vendorHint}
+                    </span>
+                  )}
+                  {draftPreview.host && (
+                    <code className="truncate font-mono text-foreground/90">
+                      {draftPreview.host}
+                    </code>
+                  )}
+                  {draftPreview.keyCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
+                      <KeyRound className="h-2.5 w-2.5 text-status-active" />
+                      {draftPreview.firstKeyMasked}
+                      {draftPreview.keyCount > 1
+                        ? ` (+${draftPreview.keyCount - 1})`
+                        : ''}
+                    </span>
+                  )}
+                  {draftPreview.rawUrlMode && (
+                    <span className="rounded bg-primary/15 px-1.5 py-px font-mono text-[10px] font-semibold text-primary">
+                      # RAW
+                    </span>
+                  )}
+                  {draftPreview.maskedTokens.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded border border-status-cooling/35 bg-status-cooling/15 px-1.5 py-px font-mono text-[10.5px] font-medium text-status-cooling">
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      {draftPreview.maskedTokens[0]}
+                    </span>
+                  )}
+                  <span className="ml-auto hidden items-center gap-1 text-[10.5px] text-muted-foreground sm:inline-flex">
+                    <kbd className="kbd-chip">⌘↵</kbd>
+                  </span>
                 </div>
-                <div className="flex h-9 min-w-[180px] flex-[1.4] items-center gap-2 rounded-xl border border-border/65 bg-background/55 px-2.5 transition-all focus-within:border-primary/60 focus-within:bg-background/80 focus-within:ring-[3px] focus-within:ring-primary/15">
-                  <KeyRound
-                    className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <input
-                    type="password"
-                    value={quickKey}
-                    onChange={(e) => setQuickKey(e.target.value)}
-                    onPaste={(e) => handleSmartFieldPaste(e, true)}
-                    placeholder={t('lab.endpoint.apiKeyOptional')}
-                    className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/65 focus:outline-none"
-                  />
-                </div>
+              )}
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground select-none">
+                <Switch
+                  checked={autoTestTop3}
+                  onCheckedChange={onAutoTestTop3Change}
+                  aria-label={t('lab.paste.autoTestTop3')}
+                />
+                <span>{t('lab.paste.autoTestTop3')}</span>
+              </label>
+
+              <div className="flex items-center gap-2.5">
+                <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                  {t('lab.paste.zeroCostNote')}
+                </span>
                 <Button
-                  type="submit"
-                  variant="secondary"
+                  type="button"
                   size="sm"
-                  disabled={(!quickUrl.trim() && !quickKey.trim()) || detecting}
-                  className="h-9 shrink-0 gap-1.5 rounded-xl px-3.5 text-[12px]"
+                  className="h-8 gap-1.5 px-3.5 text-[12px]"
+                  disabled={!pasteDraft.trim() || detecting}
+                  onClick={submitDraft}
                 >
                   {detecting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <Sparkles className="h-3.5 w-3.5" />
                   )}
-                  {t('lab.endpoint.detectInitial')}
+                  <span>{t('lab.paste.parseAndDetect')}</span>
                 </Button>
-              </form>
+              </div>
+            </div>
 
-              {/* Built-in Popular Official Providers quick-launch strip */}
-              {onSelectBuiltinProvider && (
-                <div className="mt-3.5 space-y-2 border-t border-border/45 pt-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      {t('lab.paste.popularProviders')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowAllProviders((v) => !v)}
-                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      <span>
-                        {showAllProviders
-                          ? t('lab.paste.collapseProviders')
-                          : t('lab.paste.showAllProviders', {
-                              count: BUILTIN_PROVIDER_PRESETS.length,
-                            })}
-                      </span>
-                      <ChevronDown
-                        className={cn(
-                          'h-3 w-3 transition-transform',
-                          showAllProviders && 'rotate-180',
-                        )}
-                      />
-                    </button>
+            {!hasSession && (
+              <>
+                <div className="mt-4 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-border" />
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('lab.paste.orManual')}
+                  </span>
+                  <div className="h-px flex-1 bg-border" />
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitQuickManual();
+                  }}
+                  className="mt-3 flex flex-wrap items-center gap-2"
+                >
+                  <div className="flex h-8 min-w-[220px] flex-[2] items-center gap-2 rounded-md border border-border bg-background px-2.5 transition-colors focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20">
+                    <Link2
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <input
+                      type="text"
+                      value={quickUrl}
+                      onChange={(e) => setQuickUrl(e.target.value)}
+                      onPaste={(e) => handleSmartFieldPaste(e, true)}
+                      placeholder="https://api.example.com/v1"
+                      className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+                    />
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {displayedProviders.map((preset) => (
+                  <div className="flex h-8 min-w-[180px] flex-[1.4] items-center gap-2 rounded-md border border-border bg-background px-2.5 transition-colors focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20">
+                    <KeyRound
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <input
+                      type="password"
+                      value={quickKey}
+                      onChange={(e) => setQuickKey(e.target.value)}
+                      onPaste={(e) => handleSmartFieldPaste(e, true)}
+                      placeholder={t('lab.endpoint.apiKeyOptional')}
+                      className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/60 focus:outline-none"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      (!quickUrl.trim() && !quickKey.trim()) || detecting
+                    }
+                    className="h-8 shrink-0 gap-1.5 px-3 text-[12px]"
+                  >
+                    {detecting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {t('lab.endpoint.detectInitial')}
+                  </Button>
+                </form>
+
+                {/* Built-in Popular Official Providers quick-launch strip */}
+                {onSelectBuiltinProvider && (
+                  <div className="mt-4 space-y-2 border-t border-border pt-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        {t('lab.paste.popularProviders')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllProviders((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                      >
+                        <span>
+                          {showAllProviders
+                            ? t('lab.paste.collapseProviders')
+                            : t('lab.paste.showAllProviders', {
+                                count: BUILTIN_PROVIDER_PRESETS.length,
+                              })}
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            'h-3 w-3 transition-transform',
+                            showAllProviders && 'rotate-180',
+                          )}
+                        />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {displayedProviders.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setShowPasteBox(false);
+                            onSelectBuiltinProvider(
+                              preset,
+                              quickKey.trim() || undefined,
+                            );
+                          }}
+                          className="rc-pill-btn !h-[30px] !rounded-full !px-3 !py-0 !text-[11.5px] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ProviderBrandIcon icon={preset.icon} size={13} />
+                          <span>{providerDisplayName(preset, lang)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {presets.length > 0 && onLoadPreset && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <Bookmark className="h-3 w-3" aria-hidden />
+                      {t('lab.paste.recentPresets')}:
+                    </span>
+                    {presets.slice(0, 6).map((preset) => (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() => {
                           setShowPasteBox(false);
-                          onSelectBuiltinProvider(
-                            preset,
-                            quickKey.trim() || undefined,
-                          );
+                          onLoadPreset(preset);
                         }}
-                        className="glass-pill inline-flex h-[30px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-foreground/90 transition-all hover:border-primary/45 hover:text-primary active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="glass-pill inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-foreground/90 transition-all hover:border-primary/45 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <ProviderBrandIcon icon={preset.icon} size={14} />
-                        <span>{providerDisplayName(preset, lang)}</span>
+                        <VendorIcon
+                          vendorHint={preset.vendorHint}
+                          baseUrl={preset.baseUrl}
+                          size={12}
+                        />
+                        <span className="max-w-[140px] truncate">
+                          {preset.label}
+                        </span>
                       </button>
                     ))}
                   </div>
-                </div>
-              )}
-
-              {presets.length > 0 && onLoadPreset && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <Bookmark className="h-3 w-3" aria-hidden />
-                    {t('lab.paste.recentPresets')}:
-                  </span>
-                  {presets.slice(0, 4).map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        setShowPasteBox(false);
-                        onLoadPreset(preset);
-                      }}
-                      className="glass-pill inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-foreground/90 transition-all hover:border-primary/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <VendorIcon
-                        vendorHint={preset.vendorHint}
-                        baseUrl={preset.baseUrl}
-                        size={12}
-                      />
-                      <span className="max-w-[140px] truncate">
-                        {preset.label}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+                )}
+              </>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="panel px-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Interactive Vendor Switcher (switch official provider keeping current key, or load saved preset) */}
+        <div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Interactive Vendor Switcher */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label={t('lab.endpoint.switchProviderAria')}
-                  className="glass-pill inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium text-foreground transition-all hover:border-primary/40 hover:brightness-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <VendorIcon vendorHint={vendorHint} baseUrl={baseUrl} />
                   <span className="max-w-[120px] truncate">
@@ -681,7 +848,7 @@ export function OmniPasteBar({
             </DropdownMenu>
 
             {/* Unified Base URL + # Raw URL toggle */}
-            <div className="flex h-[34px] min-w-[220px] flex-[2] items-center gap-1.5 rounded-xl border border-border/65 bg-background/55 px-2.5 transition-all focus-within:border-primary/60 focus-within:bg-background/80 focus-within:ring-[3px] focus-within:ring-primary/15">
+            <div className="flex h-8 min-w-[145px] flex-[2] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 transition-colors focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20">
               <input
                 type="text"
                 value={baseUrl}
@@ -695,7 +862,7 @@ export function OmniPasteBar({
                 }}
                 aria-label={t('lab.endpoint.baseUrlAria')}
                 placeholder="https://api.example.com/v1"
-                className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
+                className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
               />
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -705,9 +872,9 @@ export function OmniPasteBar({
                     aria-pressed={rawUrlMode}
                     aria-label={t('lab.endpoint.rawUrlToggle')}
                     className={cn(
-                      'inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      'inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 font-mono text-[10.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       rawUrlMode
-                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        ? 'bg-primary text-primary-foreground'
                         : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.11] hover:text-foreground',
                     )}
                   >
@@ -724,10 +891,10 @@ export function OmniPasteBar({
             {/* Unified Key input / preset badge + multi-key switcher */}
             <div
               className={cn(
-                'flex h-[34px] min-w-[190px] flex-[1.4] items-center gap-1.5 rounded-xl border bg-background/55 px-2.5 transition-all focus-within:border-primary/60 focus-within:bg-background/80 focus-within:ring-[3px] focus-within:ring-primary/15',
+                'flex h-8 min-w-[130px] flex-[1.3] items-center gap-1.5 rounded-md border bg-background px-2.5 transition-colors focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20',
                 needsKeyHint
-                  ? 'border-status-cooling/55 bg-status-cooling/[0.04]'
-                  : 'border-border/65',
+                  ? 'border-status-cooling/60 bg-status-cooling/[0.05]'
+                  : 'border-border',
               )}
             >
               {usingPresetSecret ? (
@@ -736,10 +903,30 @@ export function OmniPasteBar({
                   <span className="truncate font-mono text-[11.5px] text-foreground/90">
                     {presetKeyMasked}
                   </span>
+                  {onCopyFullKey && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={onCopyFullKey}
+                          aria-label={t('keyCopy.copyFullKey')}
+                          className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-primary/85 transition-colors hover:bg-primary/12 hover:text-primary"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {t('keyCopy.copyFullKey')}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                   <button
                     type="button"
                     onClick={onClearPresetKey}
-                    className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+                    className={cn(
+                      'shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground',
+                      !onCopyFullKey && 'ml-auto',
+                    )}
                   >
                     {t('lab.endpoint.overrideKey')}
                   </button>
@@ -775,49 +962,78 @@ export function OmniPasteBar({
                           ? t('lab.endpoint.apiKeyNeeded')
                           : t('lab.endpoint.apiKeyOptional')
                     }
-                    className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 focus:outline-none"
+                    className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/65 focus:outline-none"
                   />
                   {activeKey && (
-                    <button
-                      type="button"
-                      onClick={() => setRevealKey((v) => !v)}
-                      aria-label={
-                        revealKey
-                          ? t('lab.endpoint.hideKey')
-                          : t('lab.endpoint.revealKey')
-                      }
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {revealKey ? (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setRevealKey((v) => !v)}
+                        aria-label={
+                          revealKey
+                            ? t('lab.endpoint.hideKey')
+                            : t('lab.endpoint.revealKey')
+                        }
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {revealKey ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      {onCopyFullKey && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type="button"
+                              onClick={onCopyFullKey}
+                              aria-label={t('keyCopy.copyFullKey')}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom">
+                            {t('keyCopy.copyFullKey')}
+                          </TooltipContent>
+                        </Tooltip>
                       )}
-                    </button>
+                    </>
                   )}
                 </>
               )}
 
-              {apiKeys.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onActiveKeyIndexChange(
-                      (activeKeyIndex + 1) % apiKeys.length,
-                    )
-                  }
-                  title={t('lab.endpoint.switchKeyHint')}
-                  className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {t('lab.endpoint.keyIndex', {
-                    current: activeKeyIndex + 1,
-                    total: apiKeys.length,
-                  })}
-                </button>
+              {onToggleKeyPool && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={onToggleKeyPool}
+                      aria-pressed={keyPoolOpen}
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        keyPoolOpen || apiKeys.length > 1
+                          ? 'bg-primary/15 text-primary hover:bg-primary/25'
+                          : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.11] hover:text-foreground',
+                      )}
+                    >
+                      <Layers className="h-2.5 w-2.5" />
+                      <span>
+                        {apiKeys.length > 1
+                          ? `${activeKeyIndex + 1}/${apiKeys.length}`
+                          : '+Keys'}
+                      </span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {t('keyPool.title')}
+                  </TooltipContent>
+                </Tooltip>
               )}
             </div>
 
-            {/* Balance pill */}
+            {/* Balance badge */}
             {balance &&
               (() => {
                 const formatted = formatBalanceText(
@@ -827,7 +1043,7 @@ export function OmniPasteBar({
                 return (
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div className="glass-pill tabular inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11.5px] font-medium text-status-active">
+                      <div className="tabular inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-status-active/25 bg-status-active/[0.08] px-2.5 font-mono text-[11.5px] font-medium text-status-active">
                         <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         <span>{formatted.compact}</span>
                       </div>
@@ -849,11 +1065,11 @@ export function OmniPasteBar({
               })()}
 
             {/* Actions: Detect + compact Paste New icon button */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <Button
                 type="button"
                 size="sm"
-                className="h-[34px] gap-1.5 rounded-xl px-3.5 text-[12px]"
+                className="h-8 gap-1.5 px-3 text-[12px]"
                 disabled={!baseUrl.trim() || detecting}
                 onClick={onDetect}
               >
@@ -869,13 +1085,13 @@ export function OmniPasteBar({
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="sm"
+                    variant="outline"
+                    size="icon"
                     aria-label={t('lab.endpoint.pasteNew')}
-                    className="h-[34px] w-[34px] rounded-xl p-0 text-muted-foreground hover:text-foreground"
+                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
                     onClick={() => setShowPasteBox(true)}
                   >
-                    <ClipboardPaste className="h-4 w-4" />
+                    <ClipboardPaste className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
@@ -886,7 +1102,7 @@ export function OmniPasteBar({
           </div>
 
           {visibleWarnings.length > 0 && (
-            <div className="mt-2 flex items-start gap-2 rounded-xl border border-status-cooling/25 bg-status-cooling/[0.07] px-3 py-1.5 text-[11.5px] text-status-cooling">
+            <div className="mt-2 flex items-start gap-2 rounded-md border border-status-cooling/30 bg-status-cooling/[0.07] px-2.5 py-1.5 text-[11.5px] text-status-cooling">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="min-w-0 space-y-0.5">
                 {visibleWarnings.map((w, idx) => (

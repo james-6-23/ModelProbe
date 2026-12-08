@@ -260,10 +260,10 @@ export function HttpExchangeViewer({
     <div
       ref={rootRef}
       style={{ overflowAnchor: 'none' }}
-      className="overflow-hidden rounded-xl border border-border/55 bg-background/60 dark:bg-white/[0.02]"
+      className="overflow-hidden rounded-lg border border-border bg-card"
     >
       {/* Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/45 bg-foreground/[0.02] px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[hsl(var(--surface-subtle))] px-2.5 py-1.5">
         <div className="flex items-center gap-1" role="tablist">
           <button
             type="button"
@@ -272,7 +272,7 @@ export function HttpExchangeViewer({
             onMouseDown={preventMouseFocusJump}
             onClick={() => switchTab('response')}
             className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors',
+              'inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors',
               tab === 'response'
                 ? 'bg-primary/14 text-primary'
                 : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
@@ -301,7 +301,7 @@ export function HttpExchangeViewer({
             onMouseDown={preventMouseFocusJump}
             onClick={() => switchTab('request')}
             className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors',
+              'inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors',
               tab === 'request'
                 ? 'bg-primary/14 text-primary'
                 : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
@@ -318,7 +318,7 @@ export function HttpExchangeViewer({
             onMouseDown={preventMouseFocusJump}
             onClick={() => switchTab('headers')}
             className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors',
+              'inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors',
               tab === 'headers'
                 ? 'bg-primary/14 text-primary'
                 : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
@@ -337,7 +337,7 @@ export function HttpExchangeViewer({
           {tab === 'response' &&
             formattedResponse?.isSseStream &&
             formattedResponse.prettyJson && (
-              <div className="flex items-center rounded-lg border border-border/50 bg-background/70 p-0.5 text-[10px]">
+              <div className="flex items-center rounded-md border border-border bg-background p-0.5 text-[10px]">
                 <button
                   type="button"
                   onMouseDown={preventMouseFocusJump}

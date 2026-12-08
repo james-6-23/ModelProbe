@@ -3,14 +3,16 @@ import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isTauri } from '@/lib/ipc';
 import { bootTheme } from '@/hooks/useTheme';
+import { applyAppearanceAttributes } from '@/lib/preferences';
 import { ErrorBoundary, RootErrorFallback } from '@/components/ErrorBoundary';
 // Side-effect import: initialises i18next before any component renders, so the
 // first paint is already in a language rather than flashing keys.
 import '@/lib/i18n';
 import './index.css';
 
-// Before anything renders: avoid a dark flash for light-theme users.
+// Before anything renders: apply theme + appearance studio attributes synchronously.
 bootTheme();
+applyAppearanceAttributes();
 
 const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
 
@@ -24,10 +26,9 @@ const queryClient = new QueryClient({
   },
 });
 
-// The native window paints macOS sidebar vibrancy behind a transparent
-// webview; only then may the shell drop its opaque backgrounds.
+// Mark macOS Tauri runtime so the unified topbar reserves traffic-light inset.
 if (isTauri() && /Mac/i.test(navigator.userAgent)) {
-  document.documentElement.classList.add('vibrancy');
+  document.documentElement.classList.add('tauri-mac');
 }
 
 const root = document.getElementById('root');

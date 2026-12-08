@@ -1,5 +1,7 @@
-import type { ProtocolKind } from '@/lib/ipc/types';
+import { getIpc } from '@/lib/ipc';
+import type { EndpointAuth, ProtocolKind } from '@/lib/ipc/types';
 import { maskApiKey } from './parser';
+import { API_KEY_PLACEHOLDER } from './report';
 
 export type ClientSnippetTarget =
   'claudeCode' | 'openaiCodex' | 'cherryStudio' | 'curl';
@@ -182,4 +184,50 @@ export function buildClientSnippet(
       ].join('\n');
     }
   }
+}
+
+/**
+ * Builds both a masked fallback snippet and a `{{API_KEY}}`-templated snippet
+ * so Rust (`testerCopyReport`) can substitute the real plaintext secret from
+ * ephemeral input, a saved Preset, or a recorded History Run directly into the
+ * OS clipboard without ever leaking `sk-ant-…TwAA` into exported client configs.
+ */
+export async function copyClientSnippetViaBackend(
+  target: ClientSnippetTarget,
+  opts: Omit<ClientSnippetOptions, 'includeSecret'>,
+  auth: EndpointAuth,
+): Promise<void> {
+  const reportMasked = buildClientSnippet(target, {
+    ...opts,
+    includeSecret: false,
+  });
+  const reportTemplateWithKeyPlaceholder = buildClientSnippet(target, {
+    ...opts,
+    apiKey: API_KEY_PLACEHOLDER,
+    includeSecret: true,
+  });
+  await getIpc().testerCopyReport({
+    reportMasked,
+    reportTemplateWithKeyPlaceholder,
+    includeFullKey: true,
+    auth,
+  });
+}
+
+/**
+ * Copies the raw unmasked API key directly to the OS clipboard via Rust IPC
+ * (works for ephemeral keys, saved presets, and recorded history runs).
+ */
+export async function copyFullKeyViaBackend(
+  auth: EndpointAuth,
+  maskedFallback: string | null = null,
+): Promise<boolean> {
+  if (auth.kind === 'none') return false;
+  await getIpc().testerCopyReport({
+    reportMasked: maskedFallback ?? '',
+    reportTemplateWithKeyPlaceholder: API_KEY_PLACEHOLDER,
+    includeFullKey: true,
+    auth,
+  });
+  return true;
 }

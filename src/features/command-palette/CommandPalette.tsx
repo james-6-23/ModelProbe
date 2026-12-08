@@ -30,6 +30,7 @@ interface CommandItem {
   shortcut?: string;
   keywords: string;
   icon: React.ReactNode;
+  squircleClass: string;
   run: () => void;
 }
 
@@ -54,21 +55,25 @@ export function CommandPalette() {
     const navItems: Array<{
       id: ScreenId;
       icon: React.ReactNode;
+      squircleClass: string;
       shortcut: string;
     }> = [
       {
         id: 'lab',
-        icon: <FlaskConical className="h-3.5 w-3.5" />,
+        icon: <FlaskConical className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#3B9EFF] to-[#126DFF]',
         shortcut: '⌘1',
       },
       {
         id: 'history',
-        icon: <History className="h-3.5 w-3.5" />,
+        icon: <History className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#0D9488]',
         shortcut: '⌘2',
       },
       {
         id: 'settings',
-        icon: <Settings2 className="h-3.5 w-3.5" />,
+        icon: <Settings2 className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#7C8594] to-[#48505E]',
         shortcut: '⌘3',
       },
     ];
@@ -92,7 +97,8 @@ export function CommandPalette() {
               ? `${parsed.vendorHint ? `${parsed.vendorHint} · ` : ''}${t('workbench.command.keyCount', { count: parsed.apiKeys.length })}`
               : (parsed.vendorHint ?? parsed.baseUrl),
           keywords: rawTrimmed,
-          icon: <Zap className="h-3.5 w-3.5 text-primary" />,
+          icon: <Zap className="h-3.5 w-3.5 text-white" />,
+          squircleClass: 'bg-gradient-to-b from-[#FF6B6B] to-[#E11D48]',
           run: () => {
             wb.openLabWithAction({ kind: 'pasteText', text: rawTrimmed });
             close();
@@ -107,7 +113,8 @@ export function CommandPalette() {
             count: parsed.apiKeys.length,
           }),
           keywords: rawTrimmed,
-          icon: <Zap className="h-3.5 w-3.5 text-primary" />,
+          icon: <Zap className="h-3.5 w-3.5 text-white" />,
+          squircleClass: 'bg-gradient-to-b from-[#FF6B6B] to-[#E11D48]',
           run: () => {
             wb.openLabWithAction({ kind: 'pasteText', text: rawTrimmed });
             close();
@@ -125,6 +132,7 @@ export function CommandPalette() {
         shortcut: n.shortcut,
         keywords: `${n.id} ${t(`app.nav.${n.id}`)} ${n.id === 'lab' ? 'endpoint lab tester 验真 测活' : n.id === 'history' ? 'probe history records 验真历史 记录' : ''}`,
         icon: n.icon,
+        squircleClass: n.squircleClass,
         run: () => {
           wb.navigate(n.id);
           close();
@@ -136,7 +144,8 @@ export function CommandPalette() {
         label: t('workbench.command.quickTestClipboard'),
         shortcut: '⌘⇧V',
         keywords: 'clipboard test endpoint lab paste 剪贴板 秒测 验真',
-        icon: <ClipboardPaste className="h-3.5 w-3.5 text-primary" />,
+        icon: <ClipboardPaste className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#FFB938] to-[#EA580C]',
         run: () => {
           wb.openLabWithAction({ kind: 'consumeClipboard' });
           close();
@@ -149,10 +158,11 @@ export function CommandPalette() {
         keywords: 'theme dark light 主题 暗色 浅色',
         icon:
           theme === 'dark' ? (
-            <Sun className="h-3.5 w-3.5" />
+            <Sun className="h-3.5 w-3.5 text-white" />
           ) : (
-            <Moon className="h-3.5 w-3.5" />
+            <Moon className="h-3.5 w-3.5 text-white" />
           ),
+        squircleClass: 'bg-gradient-to-b from-[#818CF8] to-[#4F46E5]',
         run: () => {
           toggleTheme();
           close();
@@ -163,7 +173,8 @@ export function CommandPalette() {
         group: 'actions',
         label: t('workbench.command.toggleLang'),
         keywords: 'language chinese english 语言 中文 英文',
-        icon: <Languages className="h-3.5 w-3.5" />,
+        icon: <Languages className="h-3.5 w-3.5 text-white" />,
+        squircleClass: 'bg-gradient-to-b from-[#C084FC] to-[#9333EA]',
         run: () => {
           const nextLang = i18n.language === 'zh-CN' ? 'en' : 'zh-CN';
           setLanguage(nextLang);
@@ -229,15 +240,15 @@ export function CommandPalette() {
       <DialogContent
         hideClose
         aria-describedby={undefined}
-        className="top-[18%] max-w-[35rem] translate-y-0 gap-0 overflow-hidden rounded-[22px] p-0"
+        className="top-[15%] max-w-[36.5rem] translate-y-0 gap-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white/[0.96] p-0 shadow-[0_24px_68px_-12px_rgba(15,23,42,0.28),inset_0_1px_0_#fff] backdrop-blur-3xl dark:border-white/[0.11] dark:bg-[#191D23]/[0.94] dark:shadow-[0_28px_72px_-12px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.12)]"
         onKeyDown={onKeyDown}
       >
         <DialogTitle className="sr-only">
           {t('workbench.command.trigger')}
         </DialogTitle>
-        <div className="flex items-center gap-2.5 border-b border-border/50 px-4 py-3">
+        <div className="flex items-center gap-3 border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.06]">
           <Search
-            className="h-4 w-4 shrink-0 text-muted-foreground"
+            className="h-4 w-4 shrink-0 text-muted-foreground/80"
             aria-hidden
           />
           <input
@@ -246,11 +257,9 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('workbench.command.placeholder')}
-            className="h-7 w-full bg-transparent text-[13.5px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="h-7 w-full bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
           />
-          <kbd className="rounded-full border border-border/60 bg-foreground/[0.05] px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-            ESC
-          </kbd>
+          <kbd className="rc-kbd !h-[21px] !px-1.5 !text-[10.5px]">Esc</kbd>
         </div>
 
         <div className="max-h-[min(24rem,60vh)] overflow-y-auto p-2">
@@ -266,7 +275,7 @@ export function CommandPalette() {
               if (groupItems.length === 0) return null;
               return (
                 <div key={group.id} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/80">
+                  <div className="px-2.5 py-1 text-[11px] font-semibold tracking-tight text-muted-foreground/85">
                     {group.title}
                   </div>
                   {groupItems.map((item) => {
@@ -280,18 +289,13 @@ export function CommandPalette() {
                         onMouseEnter={() => setSelectedIndex(idx)}
                         onClick={item.run}
                         className={cn(
-                          'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] transition-all duration-150',
+                          'flex w-full items-center gap-3 rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors duration-100',
                           active
-                            ? 'bg-primary/[0.13] text-foreground dark:bg-primary/[0.2]'
-                            : 'text-foreground/85 hover:bg-foreground/[0.045]',
+                            ? 'bg-black/[0.065] text-foreground dark:bg-white/[0.095] dark:text-white dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                            : 'text-foreground/85 hover:bg-black/[0.035] dark:hover:bg-white/[0.045]',
                         )}
                       >
-                        <span
-                          className={cn(
-                            'flex h-5 w-5 shrink-0 items-center justify-center',
-                            active ? 'text-primary' : 'text-muted-foreground',
-                          )}
-                        >
+                        <span className={cn('rc-squircle', item.squircleClass)}>
                           {item.icon}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-medium">
@@ -303,7 +307,7 @@ export function CommandPalette() {
                           </span>
                         )}
                         {item.shortcut && (
-                          <kbd className="rounded-full border border-border/60 bg-foreground/[0.05] px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <kbd className="rc-kbd !h-[21px] !px-1.5 !text-[10.5px]">
                             {item.shortcut}
                           </kbd>
                         )}
@@ -314,6 +318,19 @@ export function CommandPalette() {
               );
             })
           )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-black/[0.06] bg-black/[0.02] px-4 py-2 text-[11px] text-muted-foreground dark:border-white/[0.06] dark:bg-white/[0.02]">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rc-kbd !h-[20px] !px-1.5 !text-[10px]">↑</kbd>
+              <kbd className="rc-kbd !h-[20px] !px-1.5 !text-[10px]">↓</kbd>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="kbd-chip">↵</kbd>
+            </span>
+          </div>
+          <span className="font-mono text-[10px] opacity-75">ModelProbe</span>
         </div>
       </DialogContent>
     </Dialog>

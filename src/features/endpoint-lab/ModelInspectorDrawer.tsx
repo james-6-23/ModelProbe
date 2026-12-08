@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   AlertTriangle,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eraser,
   FileSearch,
   Loader2,
   MessageSquare,
+  Play,
   Send,
   Square,
+  X,
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -23,12 +33,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet';
 import { getIpc } from '@/lib/ipc';
 import type {
   CatalogModel,
@@ -39,7 +43,7 @@ import type {
   ProtocolKind,
   ReasoningEffort,
 } from '@/lib/ipc/types';
-import { buildClientSnippet } from '@/lib/tester/clientSnippets';
+import { copyClientSnippetViaBackend } from '@/lib/tester/clientSnippets';
 import { useTranslation } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { CapabilityIcon } from './CapabilityIcon';
@@ -103,6 +107,19 @@ const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   { value: 'xhigh', labelKey: 'lab.drawer.reasoningEffortXhigh' },
 ];
 
+const INSPECTOR_WIDTH_KEY = 'modelprobe:inspector-width';
+const DEFAULT_INSPECTOR_WIDTH = 450;
+
+function readStoredInspectorWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= 340 && raw <= 680) return raw;
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_INSPECTOR_WIDTH;
+}
+
 export interface ModelInspectorDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -116,6 +133,11 @@ export interface ModelInspectorDrawerProps {
   ephemeralApiKey: string | null;
   keyMasked: string | null;
   probeResult: ProbeModelResult | null;
+  onStepModel?: (delta: -1 | 1) => void;
+  canStepPrev?: boolean;
+  canStepNext?: boolean;
+  onRetestModel?: () => void;
+  isModelRunning?: boolean;
 }
 
 export function ModelInspectorDrawer({
@@ -131,8 +153,17 @@ export function ModelInspectorDrawer({
   ephemeralApiKey,
   keyMasked,
   probeResult,
+  onStepModel,
+  canStepPrev = false,
+  canStepNext = false,
+  onRetestModel,
+  isModelRunning = false,
 }: ModelInspectorDrawerProps) {
   const { t } = useTranslation();
+  const [panelWidth, setPanelWidth] = useState<number>(
+    readStoredInspectorWidth,
+  );
+  const [isDraggingWidth, setIsDraggingWidth] = useState(false);
   const [tab, setTab] = useState<'playground' | 'inspect'>(initialTab);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [temperature, setTemperature] = useState<string>('0.7');
@@ -427,552 +458,688 @@ export function ModelInspectorDrawer({
 
   const copyCurl = () => {
     if (!modelId) return;
-    const snippet = buildClientSnippet('curl', {
-      baseUrl,
-      rawUrlMode,
-      protocol,
-      apiKey: ephemeralApiKey,
-      keyMasked,
-      modelId,
-      includeSecret: false,
-    });
-    void navigator.clipboard
-      ?.writeText(snippet)
+    void copyClientSnippetViaBackend(
+      'curl',
+      {
+        baseUrl,
+        rawUrlMode,
+        protocol,
+        apiKey: ephemeralApiKey,
+        keyMasked,
+        modelId,
+      },
+      auth,
+    )
       .then(() => toast.success(t('lab.drawer.copiedCurl')))
       .catch(() => toast.error(t('common.copyFailed')));
   };
 
+  const startResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = panelWidth;
+      let latestW = startW;
+      setIsDraggingWidth(true);
+
+      const onMove = (ev: PointerEvent) => {
+        // Dragging left edge: moving pointer left (smaller clientX) widens the right pane
+        const next = Math.min(
+          680,
+          Math.max(340, Math.round(startW + (startX - ev.clientX))),
+        );
+        latestW = next;
+        setPanelWidth(next);
+      };
+      const onUp = () => {
+        setIsDraggingWidth(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        try {
+          localStorage.setItem(INSPECTOR_WIDTH_KEY, String(latestW));
+        } catch {
+          /* ignore */
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [panelWidth],
+  );
+
+  useEffect(() => {
+    if (!open || modelId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const target = e.target;
+        if (
+          target instanceof HTMLElement &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        onOpenChange(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, modelId, onOpenChange]);
+
+  if (!open || modelId === null) return null;
+
   return (
-    <Sheet open={open && modelId !== null} onOpenChange={onOpenChange}>
-      {modelId !== null && (
-        <SheetContent
-          closeLabel={t('common.close')}
-          className="w-[480px] sm:w-[560px]"
-        >
-          {/* Drawer Header */}
-          <div className="border-b border-border/60 px-4 pb-3 pt-4">
-            <div className="pr-8">
-              <SheetTitle className="truncate font-mono text-[13.5px] font-semibold">
-                {modelId}
-              </SheetTitle>
-              <SheetDescription className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
-                {t(protocolShortLabelKey(protocol))} · {baseUrl}
-              </SheetDescription>
-              {catalogSpec && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-                  {formatContextWindow(catalogSpec.contextLimit) && (
-                    <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5">
-                      {formatContextWindow(catalogSpec.contextLimit)} ctx
+    <aside
+      aria-label={modelId}
+      style={{ width: `${panelWidth}px` }}
+      className="glass-surface animate-sheet-in relative flex max-w-[52vw] shrink-0 flex-col overflow-hidden border-l border-border/65"
+    >
+      {/* Draggable Left-Edge Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onPointerDown={startResize}
+        onDoubleClick={() => {
+          setPanelWidth(DEFAULT_INSPECTOR_WIDTH);
+          try {
+            localStorage.setItem(
+              INSPECTOR_WIDTH_KEY,
+              String(DEFAULT_INSPECTOR_WIDTH),
+            );
+          } catch {
+            /* ignore */
+          }
+        }}
+        className="group absolute inset-y-0 left-0 z-20 flex w-1.5 cursor-col-resize items-center justify-center select-none"
+      >
+        <span
+          aria-hidden
+          className={cn(
+            'h-10 w-[3px] rounded-full transition-opacity',
+            isDraggingWidth
+              ? 'bg-primary opacity-100'
+              : 'bg-primary/65 opacity-0 group-hover:opacity-100',
+          )}
+        />
+      </div>
+
+      {/* Inline Inspector Header */}
+      <div className="border-b border-border/60 bg-foreground/[0.02] px-4 pb-2.5 pt-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate font-mono text-[13px] font-semibold tracking-tight text-foreground">
+              {modelId}
+            </h2>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+              {t(protocolShortLabelKey(protocol))} · {baseUrl}
+            </p>
+            {catalogSpec && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-muted-foreground">
+                {formatContextWindow(catalogSpec.contextLimit) && (
+                  <span className="rounded border border-border bg-background px-1.5 py-px">
+                    {formatContextWindow(catalogSpec.contextLimit)} ctx
+                  </span>
+                )}
+                {formatModelCost(
+                  catalogSpec.inputCostPerM,
+                  catalogSpec.outputCostPerM,
+                ) && (
+                  <span className="rounded border border-border bg-background px-1.5 py-px">
+                    {formatModelCost(
+                      catalogSpec.inputCostPerM,
+                      catalogSpec.outputCostPerM,
+                    )}
+                    /1M
+                  </span>
+                )}
+                {catalogSpec.releaseDate && (
+                  <span className="rounded border border-border bg-background px-1.5 py-px">
+                    {catalogSpec.releaseDate}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onStepModel && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={!canStepPrev}
+                  onClick={() => onStepModel(-1)}
+                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                  title="Previous model"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={!canStepNext}
+                  onClick={() => onStepModel(1)}
+                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                  title="Next model"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+              onClick={() => onOpenChange(false)}
+              aria-label={t('common.close')}
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div role="tablist" className="seg-track">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'playground'}
+              data-active={tab === 'playground'}
+              onClick={() => setTab('playground')}
+              className="seg-item px-2.5 text-[11.5px]"
+            >
+              <MessageSquare className="h-3 w-3" />
+              {t('lab.drawer.tabPlayground')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'inspect'}
+              data-active={tab === 'inspect'}
+              onClick={() => setTab('inspect')}
+              className="seg-item px-2.5 text-[11.5px]"
+            >
+              <FileSearch className="h-3 w-3" />
+              {t('lab.drawer.tabInspect')}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {onRetestModel && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={isModelRunning}
+                className="h-6 gap-1 px-2 text-[11px]"
+                onClick={onRetestModel}
+              >
+                {isModelRunning ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                ) : (
+                  <Play className="h-2.5 w-2.5 text-primary" />
+                )}
+                <span>{t('lab.models.testOne')}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="h-6 gap-1 px-2 text-[11px]"
+              onClick={copyCurl}
+            >
+              <Copy className="h-3 w-3" />
+              cURL
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {tab === 'playground' ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* Compact controls */}
+          <div className="space-y-2 border-b border-border/50 px-4 py-2.5 text-[11.5px]">
+            <Input
+              value={systemPrompt}
+              onChange={(e) => setSystemPrompt(e.target.value)}
+              placeholder={t('lab.drawer.systemPromptPlaceholder')}
+              aria-label={t('lab.drawer.systemPrompt')}
+              className="h-7 bg-background/60 text-[11.5px]"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span>{t('lab.drawer.temperature')}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={temperature}
+                  onChange={(e) => setTemperature(e.target.value)}
+                  className="h-6 w-14 rounded-md border border-border/70 bg-background/60 px-1.5 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+
+              <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <Brain
+                  className={cn(
+                    'h-3.5 w-3.5 transition-colors',
+                    reasoningEffort !== 'default' &&
+                      reasoningEffort !== 'off' &&
+                      reasoningEffort !== 'none' &&
+                      'text-primary',
+                  )}
+                />
+                <span>{t('lab.drawer.reasoning')}</span>
+                <Select
+                  value={reasoningEffort}
+                  onValueChange={(v) =>
+                    setReasoningEffort(v as ReasoningEffortOption)
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={t('lab.drawer.reasoningEffort')}
+                    className="h-6 w-auto min-w-[96px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 text-[11px] text-foreground"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {REASONING_EFFORT_OPTIONS.map((opt) => (
+                      <SelectItem
+                        key={opt.value}
+                        value={opt.value}
+                        className="text-[12px]"
+                      >
+                        {t(opt.labelKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {entries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopStream();
+                    setEntries([]);
+                    setTelemetry(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+                >
+                  <Eraser className="h-3 w-3" />
+                  {t('common.clear')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Message transcript */}
+          <div
+            ref={scrollRef}
+            className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
+          >
+            {entries.length === 0 ? (
+              <div className="py-10 text-center text-[12px] text-muted-foreground">
+                {t('lab.drawer.playgroundEmpty')}
+              </div>
+            ) : (
+              entries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={cn(
+                    'rounded-lg px-3 py-2 text-[12px] leading-relaxed',
+                    entry.role === 'user'
+                      ? 'ml-8 bg-primary text-primary-foreground'
+                      : 'mr-3 border border-border bg-background text-foreground',
+                  )}
+                >
+                  {entry.reasoning && (
+                    <details className="mb-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer font-medium select-none">
+                        {t('lab.drawer.thinkingTrace')}
+                      </summary>
+                      <MarkdownContent
+                        content={entry.reasoning}
+                        className="mt-1.5 space-y-1.5 text-[11px] text-muted-foreground"
+                      />
+                    </details>
+                  )}
+                  {entry.error ? (
+                    <div className="flex items-start gap-1.5 text-status-dead">
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="break-words">{entry.error}</span>
+                    </div>
+                  ) : entry.content ? (
+                    entry.role === 'assistant' ? (
+                      <MarkdownContent content={entry.content} />
+                    ) : (
+                      <div className="whitespace-pre-wrap break-words">
+                        {entry.content}
+                      </div>
+                    )
+                  ) : streaming ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                  ) : (
+                    ''
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Telemetry footer + composer */}
+          <div className="border-t border-border/60 px-4 py-3 space-y-2">
+            {telemetry && (
+              <div className="tabular flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-muted-foreground">
+                <span>TTFT {formatLatencyMs(telemetry.ttftMs)}</span>
+                {telemetry.totalMs !== null && (
+                  <span>Total {formatLatencyMs(telemetry.totalMs)}</span>
+                )}
+                {telemetry.tokensPerSec !== null && (
+                  <span>{telemetry.tokensPerSec.toFixed(1)} tok/s</span>
+                )}
+                {telemetry.returnedModel &&
+                  telemetry.returnedModel !== modelId && (
+                    <span className="text-status-cooling">
+                      → {telemetry.returnedModel}
                     </span>
                   )}
-                  {formatModelCost(
-                    catalogSpec.inputCostPerM,
-                    catalogSpec.outputCostPerM,
-                  ) && (
-                    <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5">
+              </div>
+            )}
+
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendMessage();
+              }}
+            >
+              <Input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={t('lab.drawer.chatPlaceholder')}
+                aria-label={t('lab.drawer.chatPlaceholder')}
+                className="h-8 flex-1 px-2.5 text-[12px]"
+              />
+              {streaming || activeRunId ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  onClick={stopStream}
+                  aria-label={t('lab.models.stop')}
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={!draft.trim()}
+                  className="h-8 w-8 shrink-0"
+                  aria-label={t('lab.drawer.send')}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </form>
+          </div>
+        </div>
+      ) : (
+        /* Inspect Tab */
+        <div
+          style={{ overflowAnchor: 'none' }}
+          className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-4 text-[12px]"
+        >
+          {catalogSpec && (
+            <section>
+              <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
+                {t('lab.drawer.catalogSpecTitle')}
+              </h3>
+              <div className="overflow-hidden rounded-lg border border-border bg-background divide-y divide-border">
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.catalogSpecProvider')}
+                  </span>
+                  <span className="truncate font-medium">
+                    {catalogSpec.providerName} · {catalogSpec.name}
+                  </span>
+                </div>
+                {catalogSpec.releaseDate && (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.catalogSpecRelease')}
+                    </span>
+                    <span className="tabular font-mono text-[11.5px]">
+                      {catalogSpec.releaseDate}
+                    </span>
+                  </div>
+                )}
+                {catalogSpec.knowledge && (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.catalogSpecKnowledge')}
+                    </span>
+                    <span className="tabular font-mono text-[11.5px]">
+                      {catalogSpec.knowledge}
+                    </span>
+                  </div>
+                )}
+                {(catalogSpec.contextLimit || catalogSpec.outputLimit) && (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.catalogSpecContext')}
+                    </span>
+                    <span className="tabular font-mono text-[11.5px]">
+                      {formatContextWindow(catalogSpec.contextLimit) ?? '—'} /{' '}
+                      {formatContextWindow(catalogSpec.outputLimit) ?? '—'}
+                    </span>
+                  </div>
+                )}
+                {formatModelCost(
+                  catalogSpec.inputCostPerM,
+                  catalogSpec.outputCostPerM,
+                ) && (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.catalogSpecPrice')}
+                    </span>
+                    <span className="tabular font-mono text-[11.5px]">
                       {formatModelCost(
                         catalogSpec.inputCostPerM,
                         catalogSpec.outputCostPerM,
                       )}
-                      /1M
+                      {catalogSpec.cacheReadCostPerM != null
+                        ? ` (${t('lab.drawer.catalogSpecCacheRead')} $${Number(catalogSpec.cacheReadCostPerM.toFixed(3))})`
+                        : ''}
                     </span>
-                  )}
-                  {catalogSpec.releaseDate && (
-                    <span className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5">
-                      {catalogSpec.releaseDate}
+                  </div>
+                )}
+                {catalogModelToCapabilities(catalogSpec).length > 0 && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.catalogSpecCapabilities')}
                     </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <div role="tablist" className="seg-track">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'playground'}
-                  data-active={tab === 'playground'}
-                  onClick={() => setTab('playground')}
-                  className="seg-item px-3 text-[11.5px]"
-                >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  {t('lab.drawer.tabPlayground')}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'inspect'}
-                  data-active={tab === 'inspect'}
-                  onClick={() => setTab('inspect')}
-                  className="seg-item px-3 text-[11.5px]"
-                >
-                  <FileSearch className="h-3.5 w-3.5" />
-                  {t('lab.drawer.tabInspect')}
-                </button>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 rounded-full px-2.5 text-[11px]"
-                onClick={copyCurl}
-              >
-                <Copy className="h-3 w-3" />
-                cURL
-              </Button>
-            </div>
-          </div>
-
-          {tab === 'playground' ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              {/* Compact controls */}
-              <div className="space-y-2 border-b border-border/50 px-4 py-2.5 text-[11.5px]">
-                <Input
-                  value={systemPrompt}
-                  onChange={(e) => setSystemPrompt(e.target.value)}
-                  placeholder={t('lab.drawer.systemPromptPlaceholder')}
-                  aria-label={t('lab.drawer.systemPrompt')}
-                  className="h-7 bg-background/60 text-[11.5px]"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <span>{t('lab.drawer.temperature')}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={2}
-                      step={0.1}
-                      value={temperature}
-                      onChange={(e) => setTemperature(e.target.value)}
-                      className="h-6 w-14 rounded-md border border-border/70 bg-background/60 px-1.5 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </label>
-
-                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <Brain
-                      className={cn(
-                        'h-3.5 w-3.5 transition-colors',
-                        reasoningEffort !== 'default' &&
-                          reasoningEffort !== 'off' &&
-                          reasoningEffort !== 'none' &&
-                          'text-primary',
-                      )}
-                    />
-                    <span>{t('lab.drawer.reasoning')}</span>
-                    <Select
-                      value={reasoningEffort}
-                      onValueChange={(v) =>
-                        setReasoningEffort(v as ReasoningEffortOption)
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label={t('lab.drawer.reasoningEffort')}
-                        className="h-6 w-auto min-w-[96px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 text-[11px] text-foreground"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent align="end">
-                        {REASONING_EFFORT_OPTIONS.map((opt) => (
-                          <SelectItem
-                            key={opt.value}
-                            value={opt.value}
-                            className="text-[12px]"
-                          >
-                            {t(opt.labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {entries.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        stopStream();
-                        setEntries([]);
-                        setTelemetry(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      <Eraser className="h-3 w-3" />
-                      {t('common.clear')}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Message transcript */}
-              <div
-                ref={scrollRef}
-                className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
-              >
-                {entries.length === 0 ? (
-                  <div className="py-10 text-center text-[12px] text-muted-foreground">
-                    {t('lab.drawer.playgroundEmpty')}
-                  </div>
-                ) : (
-                  entries.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className={cn(
-                        'rounded-2xl px-3 py-2 text-[12px] leading-relaxed',
-                        entry.role === 'user'
-                          ? 'ml-8 bg-primary text-primary-foreground'
-                          : 'surface-card mr-4 text-foreground',
-                      )}
-                    >
-                      {entry.reasoning && (
-                        <details className="mb-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                          <summary className="cursor-pointer font-medium select-none">
-                            {t('lab.drawer.thinkingTrace')}
-                          </summary>
-                          <MarkdownContent
-                            content={entry.reasoning}
-                            className="mt-1.5 space-y-1.5 text-[11px] text-muted-foreground"
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {catalogModelToCapabilities(catalogSpec).map((b) => (
+                        <span
+                          key={b.capability}
+                          className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[10.5px]"
+                        >
+                          <CapabilityIcon
+                            capability={b.capability}
+                            colored
+                            className="h-3 w-3"
                           />
-                        </details>
-                      )}
-                      {entry.error ? (
-                        <div className="flex items-start gap-1.5 text-status-dead">
-                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span className="break-words">{entry.error}</span>
-                        </div>
-                      ) : entry.content ? (
-                        entry.role === 'assistant' ? (
-                          <MarkdownContent content={entry.content} />
-                        ) : (
-                          <div className="whitespace-pre-wrap break-words">
-                            {entry.content}
-                          </div>
-                        )
-                      ) : streaming ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                      ) : (
-                        ''
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Telemetry footer + composer */}
-              <div className="border-t border-border/60 px-4 py-3 space-y-2">
-                {telemetry && (
-                  <div className="tabular flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-muted-foreground">
-                    <span>TTFT {formatLatencyMs(telemetry.ttftMs)}</span>
-                    {telemetry.totalMs !== null && (
-                      <span>Total {formatLatencyMs(telemetry.totalMs)}</span>
-                    )}
-                    {telemetry.tokensPerSec !== null && (
-                      <span>{telemetry.tokensPerSec.toFixed(1)} tok/s</span>
-                    )}
-                    {telemetry.returnedModel &&
-                      telemetry.returnedModel !== modelId && (
-                        <span className="text-status-cooling">
-                          → {telemetry.returnedModel}
+                          <span>{t(capabilityLabelKey(b.capability))}</span>
                         </span>
-                      )}
+                      ))}
+                    </div>
                   </div>
                 )}
-
-                <form
-                  className="flex items-center gap-1.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void sendMessage();
-                  }}
-                >
-                  <Input
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder={t('lab.drawer.chatPlaceholder')}
-                    aria-label={t('lab.drawer.chatPlaceholder')}
-                    className="h-8 flex-1 rounded-full bg-background/70 px-3 text-[12px]"
-                  />
-                  {streaming || activeRunId ? (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="icon"
-                      className="h-8 w-8 shrink-0 rounded-full"
-                      onClick={stopStream}
-                      aria-label={t('lab.models.stop')}
-                    >
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                    </Button>
-                  ) : (
-                    <Button
-                      type="submit"
-                      size="icon"
-                      disabled={!draft.trim()}
-                      className="h-8 w-8 shrink-0 rounded-full"
-                      aria-label={t('lab.drawer.send')}
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
-                </form>
               </div>
+            </section>
+          )}
+
+          {!probeResult ? (
+            <div className="py-10 text-center text-muted-foreground">
+              {t('lab.drawer.inspectEmpty')}
             </div>
           ) : (
-            /* Inspect Tab */
-            <div
-              style={{ overflowAnchor: 'none' }}
-              className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-4 text-[12px]"
-            >
-              {catalogSpec && (
+            <>
+              {/* Status & Model identity comparison */}
+              <div className="overflow-hidden rounded-lg border border-border bg-background divide-y divide-border">
+                <div className="flex items-center justify-between px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.status')}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 font-medium',
+                      probeResult.status === 'passed'
+                        ? 'text-status-active'
+                        : 'text-status-dead',
+                    )}
+                  >
+                    {probeResult.status === 'passed' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5" />
+                    )}
+                    {probeResult.httpStatus ?? '—'} ·{' '}
+                    {probeResult.status === 'passed'
+                      ? t('lab.models.passed')
+                      : probeResult.errorCategory
+                        ? t(errorCategoryLabelKey(probeResult.errorCategory))
+                        : t('lab.models.failed')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.requestedModel')}
+                  </span>
+                  <code className="truncate font-mono text-[11.5px]">
+                    {probeResult.modelId}
+                  </code>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.returnedModel')}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 truncate font-mono text-[11.5px]',
+                      probeResult.modelMismatch &&
+                        'font-semibold text-status-cooling',
+                    )}
+                  >
+                    {probeResult.modelMismatch && (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {probeResult.returnedModel ?? '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.latency')}
+                  </span>
+                  <span className="tabular font-mono text-[11.5px]">
+                    TTFT {formatLatencyMs(probeResult.ttftMs)} / Total{' '}
+                    {formatLatencyMs(probeResult.totalMs)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {t('lab.drawer.tokens')}
+                  </span>
+                  <span className="tabular font-mono text-[11.5px]">
+                    {probeResult.inputTokens ?? '—'} in /{' '}
+                    {probeResult.outputTokens ?? '—'} out
+                    {probeResult.tokensPerSec !== null
+                      ? ` (${probeResult.tokensPerSec.toFixed(1)} tok/s)`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+
+              {/* Full reply or error detail */}
+              <section>
+                <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
+                  {probeResult.status === 'passed'
+                    ? t('lab.drawer.fullReply')
+                    : t('lab.drawer.errorDetail')}
+                </h3>
+                <div className="rounded-lg border border-border bg-background p-3">
+                  <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                    {probeResult.fullReply ??
+                      probeResult.replyPreview ??
+                      probeResult.errorDetail ??
+                      '—'}
+                  </pre>
+                </div>
+              </section>
+
+              {/* Active probes breakdown */}
+              {probeResult.activeProbes.length > 0 && (
                 <section>
                   <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-                    {t('lab.drawer.catalogSpecTitle')}
+                    {t('lab.drawer.activeProbes')}
                   </h3>
-                  <div className="surface-card overflow-hidden rounded-xl divide-y divide-border/50">
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.catalogSpecProvider')}
-                      </span>
-                      <span className="truncate font-medium">
-                        {catalogSpec.providerName} · {catalogSpec.name}
-                      </span>
-                    </div>
-                    {catalogSpec.releaseDate && (
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-muted-foreground">
-                          {t('lab.drawer.catalogSpecRelease')}
-                        </span>
-                        <span className="tabular font-mono text-[11.5px]">
-                          {catalogSpec.releaseDate}
-                        </span>
-                      </div>
-                    )}
-                    {catalogSpec.knowledge && (
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-muted-foreground">
-                          {t('lab.drawer.catalogSpecKnowledge')}
-                        </span>
-                        <span className="tabular font-mono text-[11.5px]">
-                          {catalogSpec.knowledge}
-                        </span>
-                      </div>
-                    )}
-                    {(catalogSpec.contextLimit || catalogSpec.outputLimit) && (
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-muted-foreground">
-                          {t('lab.drawer.catalogSpecContext')}
-                        </span>
-                        <span className="tabular font-mono text-[11.5px]">
-                          {formatContextWindow(catalogSpec.contextLimit) ?? '—'}{' '}
-                          /{' '}
-                          {formatContextWindow(catalogSpec.outputLimit) ?? '—'}
-                        </span>
-                      </div>
-                    )}
-                    {formatModelCost(
-                      catalogSpec.inputCostPerM,
-                      catalogSpec.outputCostPerM,
-                    ) && (
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-muted-foreground">
-                          {t('lab.drawer.catalogSpecPrice')}
-                        </span>
-                        <span className="tabular font-mono text-[11.5px]">
-                          {formatModelCost(
-                            catalogSpec.inputCostPerM,
-                            catalogSpec.outputCostPerM,
+                  <div className="overflow-hidden rounded-lg border border-border bg-background divide-y divide-border">
+                    {probeResult.activeProbes.map((ap) => (
+                      <div
+                        key={ap.capability}
+                        className="flex items-start justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="inline-flex items-center gap-1.5 font-medium">
+                            <CapabilityIcon
+                              capability={ap.capability}
+                              className="h-3.5 w-3.5"
+                            />
+                            <span>{t(capabilityLabelKey(ap.capability))}</span>
+                          </div>
+                          {ap.detail && (
+                            <div className="text-[11px] text-muted-foreground">
+                              {ap.detail}
+                            </div>
                           )}
-                          {catalogSpec.cacheReadCostPerM != null
-                            ? ` (${t('lab.drawer.catalogSpecCacheRead')} $${Number(catalogSpec.cacheReadCostPerM.toFixed(3))})`
-                            : ''}
-                        </span>
-                      </div>
-                    )}
-                    {catalogModelToCapabilities(catalogSpec).length > 0 && (
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">
-                          {t('lab.drawer.catalogSpecCapabilities')}
-                        </span>
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          {catalogModelToCapabilities(catalogSpec).map((b) => (
-                            <span
-                              key={b.capability}
-                              className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.05] px-2 py-0.5 text-[10.5px]"
-                            >
-                              <CapabilityIcon
-                                capability={b.capability}
-                                colored
-                                className="h-3 w-3"
-                              />
-                              <span>{t(capabilityLabelKey(b.capability))}</span>
-                            </span>
-                          ))}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                          <span className="text-muted-foreground">
+                            {formatLatencyMs(ap.latencyMs)}
+                          </span>
+                          {ap.passed ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-status-active" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5 text-status-dead" />
+                          )}
                         </div>
                       </div>
-                    )}
+                    ))}
                   </div>
                 </section>
               )}
 
-              {!probeResult ? (
-                <div className="py-10 text-center text-muted-foreground">
-                  {t('lab.drawer.inspectEmpty')}
-                </div>
-              ) : (
-                <>
-                  {/* Status & Model identity comparison */}
-                  <div className="surface-card overflow-hidden rounded-xl divide-y divide-border/50">
-                    <div className="flex items-center justify-between px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.status')}
-                      </span>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 font-medium',
-                          probeResult.status === 'passed'
-                            ? 'text-status-active'
-                            : 'text-status-dead',
-                        )}
-                      >
-                        {probeResult.status === 'passed' ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" />
-                        )}
-                        {probeResult.httpStatus ?? '—'} ·{' '}
-                        {probeResult.status === 'passed'
-                          ? t('lab.models.passed')
-                          : probeResult.errorCategory
-                            ? t(
-                                errorCategoryLabelKey(
-                                  probeResult.errorCategory,
-                                ),
-                              )
-                            : t('lab.models.failed')}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.requestedModel')}
-                      </span>
-                      <code className="truncate font-mono text-[11.5px]">
-                        {probeResult.modelId}
-                      </code>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.returnedModel')}
-                      </span>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 truncate font-mono text-[11.5px]',
-                          probeResult.modelMismatch &&
-                            'font-semibold text-status-cooling',
-                        )}
-                      >
-                        {probeResult.modelMismatch && (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        {probeResult.returnedModel ?? '—'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.latency')}
-                      </span>
-                      <span className="tabular font-mono text-[11.5px]">
-                        TTFT {formatLatencyMs(probeResult.ttftMs)} / Total{' '}
-                        {formatLatencyMs(probeResult.totalMs)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between px-3 py-2">
-                      <span className="text-muted-foreground">
-                        {t('lab.drawer.tokens')}
-                      </span>
-                      <span className="tabular font-mono text-[11.5px]">
-                        {probeResult.inputTokens ?? '—'} in /{' '}
-                        {probeResult.outputTokens ?? '—'} out
-                        {probeResult.tokensPerSec !== null
-                          ? ` (${probeResult.tokensPerSec.toFixed(1)} tok/s)`
-                          : ''}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Full reply or error detail */}
-                  <section>
-                    <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-                      {probeResult.status === 'passed'
-                        ? t('lab.drawer.fullReply')
-                        : t('lab.drawer.errorDetail')}
-                    </h3>
-                    <div className="surface-card rounded-xl p-3">
-                      <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                        {probeResult.fullReply ??
-                          probeResult.replyPreview ??
-                          probeResult.errorDetail ??
-                          '—'}
-                      </pre>
-                    </div>
-                  </section>
-
-                  {/* Active probes breakdown */}
-                  {probeResult.activeProbes.length > 0 && (
-                    <section>
-                      <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-                        {t('lab.drawer.activeProbes')}
-                      </h3>
-                      <div className="surface-card overflow-hidden rounded-xl divide-y divide-border/50">
-                        {probeResult.activeProbes.map((ap) => (
-                          <div
-                            key={ap.capability}
-                            className="flex items-start justify-between gap-2 px-3 py-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="inline-flex items-center gap-1.5 font-medium">
-                                <CapabilityIcon
-                                  capability={ap.capability}
-                                  className="h-3.5 w-3.5"
-                                />
-                                <span>
-                                  {t(capabilityLabelKey(ap.capability))}
-                                </span>
-                              </div>
-                              {ap.detail && (
-                                <div className="text-[11px] text-muted-foreground">
-                                  {ap.detail}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
-                              <span className="text-muted-foreground">
-                                {formatLatencyMs(ap.latencyMs)}
-                              </span>
-                              {ap.passed ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 text-status-active" />
-                              ) : (
-                                <XCircle className="h-3.5 w-3.5 text-status-dead" />
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Full HTTP Request & Response Exchange (JSON / Raw SSE / Headers) */}
-                  <section>
-                    <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-                      {t('lab.exchange.title')}
-                    </h3>
-                    <HttpExchangeViewer result={probeResult} />
-                  </section>
-                </>
-              )}
-            </div>
+              {/* Full HTTP Request & Response Exchange (JSON / Raw SSE / Headers) */}
+              <section>
+                <h3 className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">
+                  {t('lab.exchange.title')}
+                </h3>
+                <HttpExchangeViewer result={probeResult} />
+              </section>
+            </>
           )}
-        </SheetContent>
+        </div>
       )}
-    </Sheet>
+    </aside>
   );
 }

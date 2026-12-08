@@ -22,6 +22,7 @@ export interface LabSessionStatus {
   hasSession: boolean;
   isProbing: boolean;
   progress: { completed: number; total: number } | null;
+  host?: string | null;
 }
 
 export interface UnsavedNavPrompt {
@@ -84,7 +85,12 @@ const INITIAL_STATE: WorkbenchState = {
   pendingLabAction: null,
   labHistoryOpen: false,
   labResetNonce: 0,
-  labStatus: { hasSession: false, isProbing: false, progress: null },
+  labStatus: {
+    hasSession: false,
+    isProbing: false,
+    progress: null,
+    host: null,
+  },
   historyFocusRunId: null,
   unsavedPrompt: null,
 };

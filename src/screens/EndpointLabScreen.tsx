@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  Loader2,
+  Play,
+  RefreshCw,
+  XCircle,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useInvalidateProbeHistory } from '@/hooks/useIpc';
@@ -23,10 +32,12 @@ import type {
 } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
 import {
-  buildClientSnippet,
+  copyClientSnippetViaBackend,
+  copyFullKeyViaBackend,
   type ClientSnippetTarget,
 } from '@/lib/tester/clientSnippets';
 import {
+  detectMaskedKeyTokens,
   extractHost,
   maskApiKey,
   parseEndpointInput,
@@ -37,6 +48,7 @@ import {
 } from '@/lib/tester/providerCatalog';
 import { buildCopyReportPayload, type ReportFormat } from '@/lib/tester/report';
 import { useWorkbench, useWorkbenchActions } from '@/stores/workbenchStore';
+import { KeyPoolPanel } from '@/features/endpoint-lab/KeyPoolPanel';
 import { LabActionBar } from '@/features/endpoint-lab/LabActionBar';
 import { LabHistoryRail } from '@/features/endpoint-lab/LabHistoryRail';
 import { ModelInspectorDrawer } from '@/features/endpoint-lab/ModelInspectorDrawer';
@@ -46,9 +58,11 @@ import { ProtocolStrip } from '@/features/endpoint-lab/ProtocolStrip';
 import { catalogModelToCapabilities } from '@/features/endpoint-lab/catalogUtils';
 import {
   DEEP_PROBE_CAPABILITIES,
+  protocolShortLabelKey,
   type DeepProbeCapability,
   type ProtocolSelection,
 } from '@/features/endpoint-lab/types';
+import { cn, formatRelative } from '@/lib/utils';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -235,6 +249,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [inspectorTab, setInspectorTab] = useState<'playground' | 'inspect'>(
     'playground',
   );
+  const [visibleModelIds, setVisibleModelIds] = useState<string[]>([]);
+  const [maskedKeySamples, setMaskedKeySamples] = useState<string[]>([]);
+  const [keyPoolOpen, setKeyPoolOpen] = useState(false);
 
   // Presets & History rail data
   const [presets, setPresets] = useState<EndpointPresetSummary[]>([]);
@@ -415,6 +432,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     setRunningModels(new Set());
     setProbeProgress(null);
     setInspectedModelId(null);
+    setMaskedKeySamples([]);
+    setKeyPoolOpen(false);
   }, [wb.labResetNonce, cancelActiveRun]);
 
   const runProbeForModels = useCallback(
@@ -688,7 +707,15 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
 
   const handlePasteRawText = useCallback(
     (raw: string) => {
+      const masked = detectMaskedKeyTokens(raw);
+      setMaskedKeySamples(masked);
       const parsed = parseEndpointInput(raw);
+      if (parsed.apiKeys.length > 1) {
+        setKeyPoolOpen(true);
+      }
+      if (!parsed.baseUrl && parsed.apiKeys.length === 0 && masked.length > 0) {
+        return;
+      }
       const hadExplicitUrl = /https?:\/\//i.test(raw);
       applyParsedInput(parsed, { hadExplicitUrl });
     },
@@ -1120,24 +1147,43 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       [...selectedModels][0] ??
       detected?.models[0]?.id ??
       'gpt-5';
-    // Honour the "include full key" toggle: with it off the snippet only
-    // ever carries a masked key, exactly like the copied report.
     const plainKey = activeKey.trim();
-    const snippet = buildClientSnippet(target, {
-      baseUrl: baseUrl || detected?.normalizedBaseUrl || '',
-      rawUrlMode,
-      protocol: effectiveProtocol,
-      apiKey: includeFullKey && plainKey ? plainKey : null,
-      keyMasked: plainKey ? maskApiKey(plainKey) : storedKeyMasked,
-      modelId: firstModel,
-      vendorHint,
-      includeSecret: includeFullKey && Boolean(plainKey),
-    });
-    void navigator.clipboard
-      ?.writeText(snippet)
-      .then(() => toast.success(t('lab.toast.configCopied')))
+    const auth = buildAuth();
+    void copyClientSnippetViaBackend(
+      target,
+      {
+        baseUrl: baseUrl || detected?.normalizedBaseUrl || '',
+        rawUrlMode,
+        protocol: effectiveProtocol,
+        apiKey: plainKey || null,
+        keyMasked: plainKey ? maskApiKey(plainKey) : storedKeyMasked,
+        modelId: firstModel,
+        vendorHint,
+      },
+      auth,
+    )
+      .then(() =>
+        toast.success(
+          auth.kind !== 'none'
+            ? t('keyCopy.configCopiedWithFullKey')
+            : t('lab.toast.configCopied'),
+        ),
+      )
       .catch(() => toast.error(t('common.copyFailed')));
   };
+
+  const handleCopyFullKey = useCallback(() => {
+    const auth = buildAuth();
+    const plainKey = activeKey.trim();
+    const maskedFallback = plainKey ? maskApiKey(plainKey) : storedKeyMasked;
+    if (auth.kind === 'none') {
+      toast.info(t('keyCopy.noKeyAvailable'));
+      return;
+    }
+    void copyFullKeyViaBackend(auth, maskedFallback)
+      .then(() => toast.success(t('keyCopy.copiedFullKey')))
+      .catch(() => toast.error(t('common.copyFailed')));
+  }, [activeKey, buildAuth, storedKeyMasked, t]);
 
   const hasSession = Boolean(baseUrl.trim() || detected);
   const manualModelIds = useMemo(
@@ -1262,270 +1308,440 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     [activeKeyIndex],
   );
 
-  // Report live session / background-probing state to TopBar and Sidebar
+  // Report live session / background-probing state to TopBar
   const setLabStatus = wb.setLabStatus;
+  const sessionHost = useMemo(() => {
+    if (!hasSession) return null;
+    return (
+      presetLabel ||
+      vendorHint ||
+      extractHost(baseUrl || detected?.normalizedBaseUrl || '') ||
+      null
+    );
+  }, [hasSession, presetLabel, vendorHint, baseUrl, detected]);
+
   useEffect(() => {
     setLabStatus({
       hasSession,
       isProbing,
       progress: probeProgress,
+      host: sessionHost,
     });
-  }, [setLabStatus, hasSession, isProbing, probeProgress]);
+  }, [setLabStatus, hasSession, isProbing, probeProgress, sessionHost]);
+
+  const omniBarProps = {
+    clipboardPeek,
+    clipboardDismissed,
+    onDismissClipboard: () => setClipboardDismissed(true),
+    onConsumeClipboard: () => void handleConsumeClipboard(),
+    hasSession,
+    baseUrl,
+    onBaseUrlChange: setBaseUrl,
+    rawUrlMode,
+    onRawUrlModeChange: setRawUrlMode,
+    apiKeys,
+    activeKeyIndex,
+    onActiveKeyEdit: handleActiveKeyEdit,
+    apiKeyInputRef,
+    needsKeyHint,
+    awaitingProviderChoice,
+    onDismissProviderChoice: () => setAwaitingProviderChoice(false),
+    onSelectBuiltinProvider: handleSelectBuiltinProvider,
+    onSubmitCustomUrlWithPendingKeys: handleSubmitCustomUrlWithPendingKeys,
+    presetId,
+    presetLabel,
+    presetKeyMasked: storedKeyMasked,
+    hasStoredSecret: historyRunId !== null && historyRunKeyMasked !== null,
+    onClearPresetKey: () => {
+      setPresetKeyMasked(null);
+      setHistoryRunId(null);
+      setHistoryRunKeyMasked(null);
+      setApiKeys(['']);
+      setActiveKeyIndex(0);
+      window.setTimeout(() => apiKeyInputRef.current?.focus(), 0);
+    },
+    presets,
+    onLoadPreset: handleLoadPreset,
+    vendorHint,
+    balance: detected?.balance ?? null,
+    warnings: detected?.warnings ?? [],
+    modelsCount: models.length,
+    autoTestTop3,
+    onAutoTestTop3Change: setAutoTestTop3,
+    detecting,
+    onPasteRawText: handlePasteRawText,
+    onDetect: handleManualDetect,
+    onCopyFullKey: hasAnyAuth ? handleCopyFullKey : undefined,
+    maskedKeySamples,
+    onDismissMaskedWarning: () => setMaskedKeySamples([]),
+    keyPoolOpen,
+    onToggleKeyPool: () => setKeyPoolOpen((v) => !v),
+  };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="mx-auto flex min-h-0 w-full max-w-[74rem] flex-1 flex-col gap-3 px-5 pb-4 pt-3">
-        <OmniPasteBar
-          clipboardPeek={clipboardPeek}
-          clipboardDismissed={clipboardDismissed}
-          onDismissClipboard={() => setClipboardDismissed(true)}
-          onConsumeClipboard={() => void handleConsumeClipboard()}
-          hasSession={hasSession}
-          baseUrl={baseUrl}
-          onBaseUrlChange={setBaseUrl}
-          rawUrlMode={rawUrlMode}
-          onRawUrlModeChange={setRawUrlMode}
-          apiKeys={apiKeys}
-          activeKeyIndex={activeKeyIndex}
-          onActiveKeyIndexChange={setActiveKeyIndex}
-          onActiveKeyEdit={handleActiveKeyEdit}
-          apiKeyInputRef={apiKeyInputRef}
-          needsKeyHint={needsKeyHint}
-          awaitingProviderChoice={awaitingProviderChoice}
-          onDismissProviderChoice={() => setAwaitingProviderChoice(false)}
-          onSelectBuiltinProvider={handleSelectBuiltinProvider}
-          onSubmitCustomUrlWithPendingKeys={
-            handleSubmitCustomUrlWithPendingKeys
-          }
-          presetId={presetId}
-          presetLabel={presetLabel}
-          presetKeyMasked={storedKeyMasked}
-          hasStoredSecret={
-            historyRunId !== null && historyRunKeyMasked !== null
-          }
-          onClearPresetKey={() => {
-            setPresetKeyMasked(null);
-            setHistoryRunId(null);
-            setHistoryRunKeyMasked(null);
-            setApiKeys(['']);
-            setActiveKeyIndex(0);
-            window.setTimeout(() => apiKeyInputRef.current?.focus(), 0);
-          }}
-          presets={presets}
-          onLoadPreset={handleLoadPreset}
-          vendorHint={vendorHint}
-          balance={detected?.balance ?? null}
-          warnings={detected?.warnings ?? []}
-          modelsCount={models.length}
-          autoTestTop3={autoTestTop3}
-          onAutoTestTop3Change={setAutoTestTop3}
-          detecting={detecting}
-          onPasteRawText={handlePasteRawText}
-          onDetect={handleManualDetect}
-        />
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-transparent">
+      {/* Left Collapsible Inline Presets & Recent Runs Rail */}
+      <LabHistoryRail
+        open={isActive && wb.labHistoryOpen}
+        onOpenChange={(open) => {
+          if (isActive || !open) wb.setLabHistoryOpen(open);
+        }}
+        presets={presets}
+        history={history}
+        onLoadPreset={handleLoadPreset}
+        onRenamePreset={(preset, nextLabel) =>
+          void handleRenamePreset(preset, nextLabel)
+        }
+        onDeletePreset={(id) => void handleDeletePreset(id)}
+        onLoadHistoryRun={(run) => void handleLoadHistoryRun(run)}
+        onOpenHistoryRun={(id) => wbActions.openHistoryRun(id)}
+        onDeleteHistoryRun={(id) => void handleDeleteHistoryRun(id)}
+      />
 
-        {detecting && !detected ? (
-          <div className="panel flex flex-1 flex-col items-center justify-center gap-2.5 text-[12.5px] text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin text-primary" />
-            <span>{t('lab.detecting')}</span>
+      {/* Center Workspace: Raycast Launchpad when idle -> Full-Bleed Workbench when active */}
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-hidden',
+          inspectedModelId ? 'min-w-[420px]' : 'min-w-0',
+        )}
+      >
+        {!hasSession && !detecting ? (
+          <div className="launchpad-canvas min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-6 py-8">
+              {/* Centered Smart Paste & Built-in Providers Command Card */}
+              <OmniPasteBar {...omniBarProps} />
+
+              {/* Recent Runs Quick-Access Grid with Pass-Rate Micro-Bars */}
+              {history.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h3 className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                      <Clock className="h-3 w-3" aria-hidden />
+                      {t('lab.history.runsTab')}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => wbActions.openHistoryRun(null)}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <span>{t('lab.history.openFullHistory')}</span>
+                      <ArrowUpRight className="h-3 w-3" aria-hidden />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {history.slice(0, 4).map((run) => {
+                      const ratio =
+                        run.modelsTotal > 0
+                          ? Math.round(
+                              (run.modelsPassed / run.modelsTotal) * 100,
+                            )
+                          : 0;
+                      return (
+                        <button
+                          key={run.id}
+                          type="button"
+                          onClick={() => void handleLoadHistoryRun(run)}
+                          className="rc-group group relative flex flex-col justify-between gap-2 px-4 py-3 text-left transition-all duration-150 ease-apple hover:bg-white dark:hover:bg-white/[0.06] active:scale-[0.992] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <VendorIcon
+                                vendorHint={null}
+                                baseUrl={run.baseUrl}
+                                size={14}
+                              />
+                              <span className="truncate text-[12.5px] font-medium text-foreground">
+                                {run.host}
+                              </span>
+                              <span className="shrink-0 rounded border border-border bg-background px-1.5 py-px font-mono text-[9.5px] text-muted-foreground">
+                                {t(protocolShortLabelKey(run.protocol))}
+                              </span>
+                            </div>
+                            <Play className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-colors group-hover:text-primary" />
+                          </div>
+
+                          <div className="flex w-full items-center gap-2.5">
+                            <div className="tabular flex items-center gap-2 font-mono text-[11px]">
+                              <span className="inline-flex items-center gap-1 text-status-active">
+                                <CheckCircle2 className="h-3 w-3" />
+                                {run.modelsPassed}
+                              </span>
+                              {run.modelsFailed > 0 && (
+                                <span className="inline-flex items-center gap-1 text-status-dead">
+                                  <XCircle className="h-3 w-3" />
+                                  {run.modelsFailed}
+                                </span>
+                              )}
+                              <span className="text-muted-foreground">
+                                / {run.modelsTotal}
+                              </span>
+                            </div>
+
+                            {run.modelsTotal > 0 && (
+                              <div className="h-1 w-14 overflow-hidden rounded-full bg-foreground/[0.08]">
+                                <div
+                                  style={{ width: `${ratio}%` }}
+                                  className={cn(
+                                    'h-full rounded-full transition-[width]',
+                                    run.modelsFailed === 0
+                                      ? 'bg-status-active'
+                                      : run.modelsPassed > 0
+                                        ? 'bg-status-cooling'
+                                        : 'bg-status-dead',
+                                  )}
+                                />
+                              </div>
+                            )}
+
+                            <span className="ml-auto text-[10.5px] text-muted-foreground">
+                              {formatRelative(t, run.createdAt)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </div>
           </div>
-        ) : detected ? (
+        ) : (
           <>
-            <ProtocolStrip
-              selected={protocolSelection}
-              effectiveProtocol={effectiveProtocol}
-              detections={detected.protocols}
-              onSelect={setProtocolSelection}
-              autoTestTop3={autoTestTop3}
-              onAutoTestTop3Change={setAutoTestTop3}
-            />
+            <OmniPasteBar {...omniBarProps} />
 
-            <ModelList
-              models={models}
-              manualModelIds={manualModelIds}
-              results={results}
-              runningModels={runningModels}
-              selectedModels={selectedModels}
-              onToggleModel={(id) =>
-                setSelectedModels((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(id)) next.delete(id);
-                  else next.add(id);
-                  return next;
-                })
-              }
-              onSelectModels={(ids) => setSelectedModels(new Set(ids))}
-              effectiveProtocol={effectiveProtocol}
+            <KeyPoolPanel
+              open={keyPoolOpen}
+              onOpenChange={setKeyPoolOpen}
               baseUrl={baseUrl || detected?.normalizedBaseUrl || ''}
+              rawUrlMode={rawUrlMode}
+              protocol={effectiveProtocol}
               vendorHint={vendorHint || detected?.vendorHint || null}
-              needsKeyHint={needsKeyHint}
-              onFocusApiKey={() => apiKeyInputRef.current?.focus()}
-              onAddManualModels={handleAddManualModels}
-              onRemoveManualModel={handleRemoveManualModel}
-              profile={profile}
-              onProfileChange={setProfile}
-              deepCapabilities={deepCapabilities}
-              onToggleDeepCapability={(cap) =>
-                setDeepCapabilities((prev) =>
-                  prev.includes(cap)
-                    ? prev.filter((c) => c !== cap)
-                    : [...prev, cap],
-                )
-              }
-              customPrompt={customPrompt}
-              onCustomPromptChange={setCustomPrompt}
-              concurrency={concurrency}
-              onConcurrencyChange={setConcurrency}
-              isProbing={isProbing}
-              progress={probeProgress}
-              onRunSelected={() => void runProbeForModels([...selectedModels])}
-              onRunSingle={(id) => void runProbeForModels([id])}
-              onRetryWithProtocol={handleRetryWithProtocol}
-              onCancelProbe={handleCancelProbe}
-              onInspectModel={(id, tab) => {
-                setInspectedModelId(id);
-                setInspectorTab(tab);
+              apiKeys={apiKeys}
+              activeKeyIndex={activeKeyIndex}
+              onSelectActiveKey={(idx, snapshot) => {
+                setActiveKeyIndex(idx);
+                if (snapshot) {
+                  setDetected(snapshot);
+                } else {
+                  const chosen = apiKeys[idx]?.trim();
+                  if (chosen && (baseUrl || detected?.normalizedBaseUrl)) {
+                    void runDetect({
+                      baseUrl: baseUrl || detected?.normalizedBaseUrl || '',
+                      rawUrlMode,
+                      auth: { kind: 'ephemeral', apiKey: chosen },
+                      protocolHint:
+                        protocolSelection === 'auto' ? null : protocolSelection,
+                      vendorHint,
+                      candidateModels,
+                      presetId: null,
+                      triggerAutoTest: false,
+                    });
+                  }
+                }
               }}
+              onUpdateKeys={(nextKeys, nextActiveIdx) => {
+                setApiKeys(nextKeys);
+                if (nextActiveIdx !== undefined) {
+                  setActiveKeyIndex(nextActiveIdx);
+                }
+              }}
+              availableModels={models}
+              concurrency={concurrency}
             />
 
-            <LabActionBar
-              passedCount={passedCount}
-              failedCount={failedCount}
-              totalModels={models.length}
-              reportFormat={reportFormat}
-              onReportFormatChange={setReportFormat}
-              includeFullKey={includeFullKey}
-              onIncludeFullKeyChange={setIncludeFullKey}
-              testedOnly={testedOnly}
-              onTestedOnlyChange={setTestedOnly}
-              onCopyReport={() => void handleCopyReport()}
-              defaultPresetLabel={
-                presetLabel ||
-                vendorHint ||
-                extractHost(baseUrl) ||
-                t('lab.vendorCustom')
-              }
-              savingPreset={savingPreset}
-              onSavePreset={(label) => void handleSavePreset(label)}
-              onCopyClientConfig={handleCopyClientConfig}
-            />
-          </>
-        ) : hasSession ? (
-          <div className="panel flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-            <div className="w-full max-w-md space-y-4">
-              <div className="flex flex-col items-center gap-2.5">
-                <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10">
-                  {detecting ? (
-                    <Loader2
-                      className="h-5 w-5 animate-spin text-primary"
-                      aria-hidden
-                    />
-                  ) : (
-                    <VendorIcon
-                      vendorHint={vendorHint}
-                      baseUrl={baseUrl}
-                      size={22}
-                    />
-                  )}
-                </span>
-                <div className="space-y-1">
-                  <h3 className="text-[14px] font-semibold tracking-tight text-foreground">
-                    {detecting
-                      ? t('lab.readyForKey.detectingTitle', {
-                          vendor:
-                            presetLabel ||
-                            vendorHint ||
-                            extractHost(baseUrl) ||
-                            t('lab.vendorCustom'),
-                        })
-                      : t('lab.readyForKey.title', {
+            {detecting && !detected ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-[12.5px] text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <span>{t('lab.detecting')}</span>
+              </div>
+            ) : detected ? (
+              <>
+                <ProtocolStrip
+                  selected={protocolSelection}
+                  effectiveProtocol={effectiveProtocol}
+                  detections={detected.protocols}
+                  onSelect={setProtocolSelection}
+                  autoTestTop3={autoTestTop3}
+                  onAutoTestTop3Change={setAutoTestTop3}
+                />
+
+                <ModelList
+                  models={models}
+                  manualModelIds={manualModelIds}
+                  results={results}
+                  runningModels={runningModels}
+                  selectedModels={selectedModels}
+                  inspectedModelId={inspectedModelId}
+                  onVisibleModelsChange={setVisibleModelIds}
+                  onToggleModel={(id) =>
+                    setSelectedModels((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  onSelectModels={(ids) => setSelectedModels(new Set(ids))}
+                  effectiveProtocol={effectiveProtocol}
+                  baseUrl={baseUrl || detected?.normalizedBaseUrl || ''}
+                  vendorHint={vendorHint || detected?.vendorHint || null}
+                  needsKeyHint={needsKeyHint}
+                  onFocusApiKey={() => apiKeyInputRef.current?.focus()}
+                  onAddManualModels={handleAddManualModels}
+                  onRemoveManualModel={handleRemoveManualModel}
+                  profile={profile}
+                  onProfileChange={setProfile}
+                  deepCapabilities={deepCapabilities}
+                  onToggleDeepCapability={(cap) =>
+                    setDeepCapabilities((prev) =>
+                      prev.includes(cap)
+                        ? prev.filter((c) => c !== cap)
+                        : [...prev, cap],
+                    )
+                  }
+                  customPrompt={customPrompt}
+                  onCustomPromptChange={setCustomPrompt}
+                  concurrency={concurrency}
+                  onConcurrencyChange={setConcurrency}
+                  isProbing={isProbing}
+                  progress={probeProgress}
+                  onRunSelected={() =>
+                    void runProbeForModels([...selectedModels])
+                  }
+                  onRunSingle={(id) => void runProbeForModels([id])}
+                  onRetryWithProtocol={handleRetryWithProtocol}
+                  onCancelProbe={handleCancelProbe}
+                  onInspectModel={(id, tab) => {
+                    setInspectedModelId(id);
+                    setInspectorTab(tab);
+                  }}
+                />
+
+                <LabActionBar
+                  passedCount={passedCount}
+                  failedCount={failedCount}
+                  totalModels={models.length}
+                  reportFormat={reportFormat}
+                  onReportFormatChange={setReportFormat}
+                  includeFullKey={includeFullKey}
+                  onIncludeFullKeyChange={setIncludeFullKey}
+                  testedOnly={testedOnly}
+                  onTestedOnlyChange={setTestedOnly}
+                  onCopyReport={() => void handleCopyReport()}
+                  defaultPresetLabel={
+                    presetLabel ||
+                    vendorHint ||
+                    extractHost(baseUrl) ||
+                    t('lab.vendorCustom')
+                  }
+                  savingPreset={savingPreset}
+                  onSavePreset={(label) => void handleSavePreset(label)}
+                  onCopyClientConfig={handleCopyClientConfig}
+                  hasAnyKey={hasAnyAuth}
+                  onCopyFullKey={handleCopyFullKey}
+                />
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+                <div className="surface-card w-full max-w-md space-y-4 rounded-2xl p-6 shadow-elevated">
+                  <div className="flex flex-col items-center gap-2.5">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-primary/25 bg-primary/10">
+                      {detecting ? (
+                        <Loader2
+                          className="h-5 w-5 animate-spin text-primary"
+                          aria-hidden
+                        />
+                      ) : (
+                        <VendorIcon
+                          vendorHint={vendorHint}
+                          baseUrl={baseUrl}
+                          size={22}
+                        />
+                      )}
+                    </span>
+                    <div className="space-y-1">
+                      <h3 className="text-[14px] font-semibold tracking-tight text-foreground">
+                        {detecting
+                          ? t('lab.readyForKey.detectingTitle', {
+                              vendor:
+                                presetLabel ||
+                                vendorHint ||
+                                extractHost(baseUrl) ||
+                                t('lab.vendorCustom'),
+                            })
+                          : t('lab.readyForKey.title', {
+                              vendor:
+                                presetLabel ||
+                                vendorHint ||
+                                extractHost(baseUrl) ||
+                                t('lab.vendorCustom'),
+                            })}
+                      </h3>
+                      <p className="text-[12px] leading-relaxed text-muted-foreground">
+                        {detecting
+                          ? t('lab.detecting')
+                          : t('lab.readyForKey.desc')}
+                      </p>
+                      {baseUrl.trim() && (
+                        <p className="truncate font-mono text-[11px] text-muted-foreground/80">
+                          {baseUrl}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {!detecting && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleManualDetect();
+                      }}
+                      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background p-1.5 focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-ring/20"
+                    >
+                      <KeyRound
+                        className="ml-1.5 h-3.5 w-3.5 shrink-0 text-primary/80"
+                        aria-hidden
+                      />
+                      <input
+                        type="password"
+                        autoFocus
+                        value={activeKey}
+                        onChange={(e) => handleActiveKeyEdit(e.target.value)}
+                        placeholder={t('lab.readyForKey.placeholder', {
                           vendor:
                             presetLabel ||
                             vendorHint ||
                             extractHost(baseUrl) ||
                             t('lab.vendorCustom'),
                         })}
-                  </h3>
-                  <p className="text-[12px] leading-relaxed text-muted-foreground">
-                    {detecting ? t('lab.detecting') : t('lab.readyForKey.desc')}
-                  </p>
-                  {baseUrl.trim() && (
-                    <p className="truncate font-mono text-[11px] text-muted-foreground/80">
-                      {baseUrl}
-                    </p>
+                        aria-label={t('lab.readyForKey.placeholder', {
+                          vendor:
+                            presetLabel ||
+                            vendorHint ||
+                            extractHost(baseUrl) ||
+                            t('lab.vendorCustom'),
+                        })}
+                        className="h-8 min-w-[160px] flex-1 bg-transparent px-1 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 focus:outline-none"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={!baseUrl.trim() || detecting}
+                        className="h-8 shrink-0 gap-1.5 px-3 text-[12px]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {t('lab.endpoint.detectInitial')}
+                      </Button>
+                    </form>
                   )}
                 </div>
               </div>
-
-              {!detecting && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleManualDetect();
-                  }}
-                  className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/65 bg-background/55 p-2 shadow-sm focus-within:border-primary/60 focus-within:ring-[3px] focus-within:ring-primary/15"
-                >
-                  <KeyRound
-                    className="ml-1.5 h-4 w-4 shrink-0 text-primary/80"
-                    aria-hidden
-                  />
-                  <input
-                    type="password"
-                    autoFocus
-                    value={activeKey}
-                    onChange={(e) => handleActiveKeyEdit(e.target.value)}
-                    placeholder={t('lab.readyForKey.placeholder', {
-                      vendor:
-                        presetLabel ||
-                        vendorHint ||
-                        extractHost(baseUrl) ||
-                        t('lab.vendorCustom'),
-                    })}
-                    aria-label={t('lab.readyForKey.placeholder', {
-                      vendor:
-                        presetLabel ||
-                        vendorHint ||
-                        extractHost(baseUrl) ||
-                        t('lab.vendorCustom'),
-                    })}
-                    className="h-[34px] min-w-[180px] flex-1 bg-transparent px-1 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 focus:outline-none"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={!baseUrl.trim() || detecting}
-                    className="h-8 shrink-0 gap-1.5 rounded-xl px-3.5 text-[12px]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    {t('lab.endpoint.detectInitial')}
-                  </Button>
-                </form>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="panel flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-              <Sparkles className="h-5 w-5" aria-hidden />
-            </span>
-            <div className="max-w-md space-y-1">
-              <h3 className="text-[13.5px] font-semibold tracking-tight text-foreground">
-                {t('lab.empty.title')}
-              </h3>
-              <p className="text-[12px] leading-relaxed text-muted-foreground">
-                {t('lab.empty.desc')}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className="code-chip">OpenAI Chat</span>
-              <span className="code-chip">Responses</span>
-              <span className="code-chip">Anthropic Messages</span>
-              <span className="code-chip">Gemini Native</span>
-            </div>
-          </div>
+            )}
+          </>
         )}
       </div>
 
+      {/* Right Inline Docked Inspector / Playground Split Pane */}
       <ModelInspectorDrawer
         open={isActive && inspectedModelId !== null}
         onOpenChange={(open) => {
@@ -1545,23 +1761,41 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         probeResult={
           inspectedModelId ? (results[inspectedModelId] ?? null) : null
         }
-      />
-
-      <LabHistoryRail
-        open={isActive && wb.labHistoryOpen}
-        onOpenChange={(open) => {
-          if (isActive || !open) wb.setLabHistoryOpen(open);
+        canStepPrev={(() => {
+          if (inspectedModelId === null) return false;
+          const order =
+            visibleModelIds.length > 0
+              ? visibleModelIds
+              : models.map((m) => m.id);
+          return order.indexOf(inspectedModelId) > 0;
+        })()}
+        canStepNext={(() => {
+          if (inspectedModelId === null) return false;
+          const order =
+            visibleModelIds.length > 0
+              ? visibleModelIds
+              : models.map((m) => m.id);
+          const idx = order.indexOf(inspectedModelId);
+          return idx >= 0 && idx < order.length - 1;
+        })()}
+        onStepModel={(delta) => {
+          if (!inspectedModelId) return;
+          const order =
+            visibleModelIds.length > 0
+              ? visibleModelIds
+              : models.map((m) => m.id);
+          const idx = order.indexOf(inspectedModelId);
+          const targetId = order[idx + delta];
+          if (targetId) setInspectedModelId(targetId);
         }}
-        presets={presets}
-        history={history}
-        onLoadPreset={handleLoadPreset}
-        onRenamePreset={(preset, nextLabel) =>
-          void handleRenamePreset(preset, nextLabel)
+        onRetestModel={
+          inspectedModelId && !isProbing
+            ? () => void runProbeForModels([inspectedModelId])
+            : undefined
         }
-        onDeletePreset={(id) => void handleDeletePreset(id)}
-        onLoadHistoryRun={(run) => void handleLoadHistoryRun(run)}
-        onOpenHistoryRun={(id) => wbActions.openHistoryRun(id)}
-        onDeleteHistoryRun={(id) => void handleDeleteHistoryRun(id)}
+        isModelRunning={
+          inspectedModelId !== null && runningModels.has(inspectedModelId)
+        }
       />
     </div>
   );

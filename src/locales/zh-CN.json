@@ -651,5 +651,127 @@
     "description": "ModelProbe 的其他部分仍在正常运行。可以重新加载此页面；若反复出错，请重启应用。",
     "reloadScreen": "重新加载页面",
     "reloadApp": "重新加载应用"
+  },
+  "keyCopy": {
+    "copyFullKey": "复制完整 Key",
+    "copiedFullKey": "已复制完整 API Key 到剪贴板",
+    "noKeyAvailable": "当前会话未保存可用的完整密钥",
+    "configCopiedWithFullKey": "已复制含完整真实密钥的客户端配置",
+    "maskedKeyDetectedTitle": "检测到已脱敏 / 被截断的半截密钥（无法用于真实鉴权）",
+    "maskedKeyDetectedDesc": "你粘贴的内容包含被打码的密钥（{{samples}}），其中的省略号（… / ...）或星号无法还原。请从原始密钥来源复制完整未脱敏的 Key；若这是从本软件「收藏预设 / 历史记录」导出的，请直接点击「复制配置」或「复制完整 Key」获取真实密钥。"
+  },
+  "keyPool": {
+    "title": "批量密钥池",
+    "badgeCount": "{{count}} 把 Key",
+    "summaryCounts": "有效 {{active}} · 异常 {{failed}} / 共 {{total}} 把",
+    "totalBalance": "合计余额 {{amount}}",
+    "modePing": "真测活（余额 + 1-Token 实测）",
+    "modeZeroCost": "零消耗（仅查列表与余额）",
+    "benchmarkModel": "基准模型",
+    "benchmarkAuto": "自动选轻量模型",
+    "runAll": "并发测全部 ({{count}})",
+    "stop": "停止 ({{done}}/{{total}})",
+    "addKeys": "追加 Key",
+    "addKeysPlaceholder": "粘贴多把 Key（支持换行、逗号、空格或混合聊天文本）…",
+    "appendBtn": "加入密钥池",
+    "copyValid": "复制有效 Key ({{count}})",
+    "copyNewline": "按换行分隔（每行一把）",
+    "copyComma": "按逗号分隔（One-API / New-API 渠道格式）",
+    "pruneInvalid": "剔除失效 ({{count}})",
+    "prunedToast": "已剔除 {{count}} 把失效密钥",
+    "copiedValidToast": "已复制 {{count}} 把有效密钥",
+    "copySummary": "复制批量汇总",
+    "copiedSummaryToast": "已复制批量测 Key 汇总报告",
+    "expandPool": "展开密钥矩阵",
+    "collapsePool": "收起矩阵",
+    "activeInUse": "当前使用",
+    "switchToKey": "切此 Key",
+    "status": {
+      "untested": "待检测",
+      "testing": "检测中…",
+      "active": "有效真活",
+      "reachable": "列表可达",
+      "quota": "额度耗尽",
+      "rateLimited": "429 限流",
+      "invalid": "401 失效",
+      "error": "请求异常"
+    }
+  },
+  "appearanceStudio": {
+    "studioTitle": "macOS 外观工作室",
+    "studioDesc": "实时调校材质折射、明暗色彩、苹果强调色与空间布局，所有改动毫秒级即时生效。",
+    "materialTitle": "视觉材质流派",
+    "materials": {
+      "liquidGlass": {
+        "name": "macOS 27 液态玻璃",
+        "desc": "高折射光学高光边缘、柔彩流光底韵与原生毛玻璃层叠"
+      },
+      "frostedCrystal": {
+        "name": "柔光磨砂水晶",
+        "desc": "温润细腻的雾面半透明亚克力，专注长时阅读与低视觉干扰"
+      },
+      "crispStudio": {
+        "name": "极简纯色工程",
+        "desc": "零模糊高对比实色表面与 1px 锐利分割线（Linear 极客风）"
+      }
+    },
+    "colorModeTitle": "明暗外观模式",
+    "colorModes": {
+      "system": "跟随系统",
+      "light": "浅色日光",
+      "dark": "深色暗夜"
+    },
+    "accentTitle": "苹果系统强调色",
+    "accents": {
+      "appleBlue": "经典苹果蓝",
+      "indigo": "星光靛紫",
+      "violet": "极光魅紫",
+      "emerald": "翡翠青绿",
+      "amber": "落日琥珀",
+      "rose": "胭脂绯红",
+      "graphite": "深空石墨"
+    },
+    "glassTuningTitle": "液态玻璃光学细节",
+    "intensityLabel": "玻璃通透与模糊深度",
+    "intensities": {
+      "airy": "灵动高透",
+      "balanced": "均衡原厂",
+      "deep": "沉稳浓雾"
+    },
+    "ambientGlow": "极光环境流光折射",
+    "ambientGlowHelp": "在玻璃画布底层注入随强调色联动的微弱光学折射散射场",
+    "desktopVibrancy": "macOS 原生桌面透底（Vibrancy）",
+    "desktopVibrancyHelp": "允许桌面壁纸柔和透入应用悬浮边栏与背景层（仅桌面端生效）",
+    "layoutDensityTitle": "导航骨架与排版密度",
+    "navLayoutLabel": "主导航栏形态",
+    "navLayouts": {
+      "topCapsules": "macOS 27 悬浮玻璃胶囊顶栏",
+      "floatingSidebar": "Apple 经典悬浮毛玻璃左侧栏"
+    },
+    "densityLabel": "界面空间与圆角密度",
+    "densities": {
+      "comfortable": "苹果舒展圆润",
+      "compact": "紧凑高密工程"
+    },
+    "gradientThemes": {
+      "themeLabel": "主题与渐变质感",
+      "themeSub": "支持极简静谧纯底与多层次丝绸流光渐变主题",
+      "searchThemes": "搜索主题…",
+      "darkGroup": "深色与流光主题",
+      "lightGroup": "浅色与晨雾主题",
+      "noThemeMatch": "未找到匹配的主题",
+      "items": {
+        "raycastDark": "Raycast 经典炭黑",
+        "sky": "Sky · 苍穹海蓝",
+        "sunset": "Sunset · 落日暮光",
+        "midnight": "Midnight · 星夜极紫",
+        "aurora": "Aurora · 极光森屿",
+        "crimson": "Crimson · 绯红曜石",
+        "raycastLight": "Raycast 纯净日光",
+        "skyLight": "Sky Light · 晴空冰蓝",
+        "dawn": "Dawn · 晨曦桃粉",
+        "mintLight": "Mint · 薄荷青雾"
+      }
+    }
   }
 }

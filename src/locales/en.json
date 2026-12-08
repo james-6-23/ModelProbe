@@ -652,5 +652,127 @@
     "description": "The rest of ModelProbe is still running. You can reload this view; if it keeps failing, restart the app.",
     "reloadScreen": "Reload screen",
     "reloadApp": "Reload app"
+  },
+  "keyCopy": {
+    "copyFullKey": "Copy Full Key",
+    "copiedFullKey": "Full API Key copied to clipboard",
+    "noKeyAvailable": "No stored full API key is available for this session",
+    "configCopiedWithFullKey": "Client config copied with full API key",
+    "maskedKeyDetectedTitle": "Masked / truncated API key detected (cannot authenticate)",
+    "maskedKeyDetectedDesc": "Your pasted text contains masked key(s) ({{samples}}) with ellipsis (… / ...) or asterisks. Masked characters cannot be recovered—paste the full unmasked key from your provider, or use 'Copy Config' / 'Copy Full Key' on a saved preset or history run."
+  },
+  "keyPool": {
+    "title": "Batch Key Pool",
+    "badgeCount": "{{count}} Keys",
+    "summaryCounts": "{{active}} Valid · {{failed}} Failed / {{total}} Total",
+    "totalBalance": "Total Balance {{amount}}",
+    "modePing": "Live Ping (Balance + 1-Token Test)",
+    "modeZeroCost": "Zero-Cost (/models + Balance Only)",
+    "benchmarkModel": "Benchmark Model",
+    "benchmarkAuto": "Auto lightweight model",
+    "runAll": "Test All Keys ({{count}})",
+    "stop": "Stop ({{done}}/{{total}})",
+    "addKeys": "Append Keys",
+    "addKeysPlaceholder": "Paste multiple API keys (newlines, commas, spaces, or chat text)…",
+    "appendBtn": "Add to Pool",
+    "copyValid": "Copy Valid Keys ({{count}})",
+    "copyNewline": "Newline-separated (one per line)",
+    "copyComma": "Comma-separated (One-API / New-API pool)",
+    "pruneInvalid": "Remove Invalid ({{count}})",
+    "prunedToast": "Removed {{count}} invalid key(s)",
+    "copiedValidToast": "Copied {{count}} valid key(s)",
+    "copySummary": "Copy Pool Summary",
+    "copiedSummaryToast": "Batch key summary copied",
+    "expandPool": "Expand Key Matrix",
+    "collapsePool": "Collapse Matrix",
+    "activeInUse": "In Use",
+    "switchToKey": "Use Key",
+    "status": {
+      "untested": "Untested",
+      "testing": "Testing…",
+      "active": "Verified Live",
+      "reachable": "List Reachable",
+      "quota": "Quota Exhausted",
+      "rateLimited": "429 Rate Limit",
+      "invalid": "401 Invalid",
+      "error": "Error"
+    }
+  },
+  "appearanceStudio": {
+    "studioTitle": "macOS Appearance Studio",
+    "studioDesc": "Customize optical glass refraction, color mode, Apple accent tint, and workspace geometry with instant live feedback.",
+    "materialTitle": "Surface Material Style",
+    "materials": {
+      "liquidGlass": {
+        "name": "macOS 27 Liquid Glass",
+        "desc": "Optical specular rims, ambient refraction wash, and layered translucent glass islands"
+      },
+      "frostedCrystal": {
+        "name": "Frosted Crystal",
+        "desc": "Soft satin-matte translucent acrylic tuned for calm, low-distraction reading"
+      },
+      "crispStudio": {
+        "name": "Crisp Studio (Opaque)",
+        "desc": "Zero-blur high-contrast solid micro-layers with razor-sharp 1px hairlines"
+      }
+    },
+    "colorModeTitle": "Appearance Mode",
+    "colorModes": {
+      "system": "Auto (System)",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "accentTitle": "Apple Accent Color",
+    "accents": {
+      "appleBlue": "Apple Blue",
+      "indigo": "Starlight Indigo",
+      "violet": "Aurora Violet",
+      "emerald": "Emerald Green",
+      "amber": "Sunset Amber",
+      "rose": "Crimson Rose",
+      "graphite": "Space Graphite"
+    },
+    "glassTuningTitle": "Liquid Glass Optics",
+    "intensityLabel": "Translucency & Blur Depth",
+    "intensities": {
+      "airy": "Airy & Clear",
+      "balanced": "Balanced Native",
+      "deep": "Deep Frost"
+    },
+    "ambientGlow": "Ambient Refraction Glow",
+    "ambientGlowHelp": "Subtle accent-tinted atmospheric wash refracting behind glass islands",
+    "desktopVibrancy": "macOS Desktop Wallpaper Vibrancy",
+    "desktopVibrancyHelp": "Allow native macOS desktop wallpaper to softly tint the window background",
+    "layoutDensityTitle": "Navigation & Workspace Density",
+    "navLayoutLabel": "Primary Navigation Layout",
+    "navLayouts": {
+      "topCapsules": "macOS 27 Floating Glass Top Capsules",
+      "floatingSidebar": "Classic Apple Floating Glass Sidebar"
+    },
+    "densityLabel": "Spacing & Curvature Density",
+    "densities": {
+      "comfortable": "Apple Comfortable",
+      "compact": "Compact Pro"
+    },
+    "gradientThemes": {
+      "themeLabel": "Theme",
+      "themeSub": "Choose between pure studio neutrals and multi-layered silk gradient themes",
+      "searchThemes": "Search...",
+      "darkGroup": "Dark Themes",
+      "lightGroup": "Light Themes",
+      "noThemeMatch": "No matching themes",
+      "items": {
+        "raycastDark": "Raycast Dark",
+        "sky": "Sky",
+        "sunset": "Sunset",
+        "midnight": "Midnight",
+        "aurora": "Aurora",
+        "crimson": "Crimson",
+        "raycastLight": "Raycast Light",
+        "skyLight": "Sky Light",
+        "dawn": "Sunrise Dawn",
+        "mintLight": "Mint Mist"
+      }
+    }
   }
 }

@@ -239,7 +239,7 @@ export function ModelAutocompleteInput({
           id={listboxId}
           role="listbox"
           aria-label={t('lab.models.autocompleteAria')}
-          className="popover-surface absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-[260px] overflow-y-auto rounded-xl border border-border/70 bg-popover/95 p-1 shadow-lg backdrop-blur-md"
+          className="glass-elevated absolute left-0 right-0 top-[calc(100%+4px)] z-50 max-h-[260px] overflow-y-auto rounded-lg p-1"
         >
           {loading && suggestions.length === 0 ? (
             <div className="flex items-center justify-center gap-1.5 py-3 text-[11px] text-muted-foreground">

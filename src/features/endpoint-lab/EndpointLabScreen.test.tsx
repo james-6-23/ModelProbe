@@ -955,4 +955,119 @@ describe('EndpointLabScreen', () => {
       auth: { kind: 'none' },
     });
   });
+
+  it('copies client config (Claude Code .env) and Copy Full Key with real unmasked key via testerCopyReport', async () => {
+    const user = userEvent.setup();
+    const copyReportSpy = vi.spyOn(ipc, 'testerCopyReport');
+
+    renderLab({ openHistoryOnMount: true });
+    await user.click(screen.getByTestId('open-history-rail'));
+
+    // Load saved preset whose plaintext key lives in backend SQLite
+    const loadPresetBtn = await screen.findByRole('button', {
+      name: /Load preset/i,
+    });
+    await user.click(loadPresetBtn);
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+
+    // 1) Open Copy Config menu -> click Claude Code (.env)
+    await user.click(screen.getByRole('button', { name: /Copy Config/i }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Claude Code \(\.env\)/i }),
+    );
+
+    await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(1));
+    const snippetCall = copyReportSpy.mock.calls[0]![0];
+    expect(snippetCall.includeFullKey).toBe(true);
+    expect(snippetCall.auth).toEqual({
+      kind: 'preset',
+      presetId: 'preset-newapi-demo',
+    });
+    expect(snippetCall.reportTemplateWithKeyPlaceholder).toContain(
+      'export ANTHROPIC_AUTH_TOKEN="{{API_KEY}}"',
+    );
+
+    // 2) Click inline Copy Full Key button inside the locked preset key field
+    const copyFullKeyButtons = screen.getAllByRole('button', {
+      name: /Copy Full Key/i,
+    });
+    await user.click(copyFullKeyButtons[0]!);
+    await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(2));
+    expect(copyReportSpy.mock.calls[1]![0]).toMatchObject({
+      includeFullKey: true,
+      reportTemplateWithKeyPlaceholder: '{{API_KEY}}',
+      auth: { kind: 'preset', presetId: 'preset-newapi-demo' },
+    });
+  });
+
+  it('warns immediately when pasting a masked / truncated API key snippet', async () => {
+    const user = userEvent.setup();
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(
+      textarea,
+      'export ANTHROPIC_BASE_URL="https://api.anthropic.com"\nexport ANTHROPIC_AUTH_TOKEN="sk-ant-api0…TwAA"\nexport ANTHROPIC_API_KEY=""',
+    );
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      /Masked \/ truncated API key detected \(cannot authenticate\)/i,
+    );
+    expect(alert).toHaveTextContent('sk-ant-api0…TwAA');
+  });
+
+  it('auto-opens Batch Key Pool when pasting multiple keys and runs live concurrent key testing', async () => {
+    const user = userEvent.setup();
+    const keyGood = 'sk-batchGoodKey00000000000000000000001111';
+    const keyBad = 'sk-batchDeadKey00000000000000000000002222';
+
+    const baseDetect = ipc.testerDetectEndpoint.bind(ipc);
+    vi.spyOn(ipc, 'testerDetectEndpoint').mockImplementation(async (args) => {
+      if (args.auth.kind === 'ephemeral' && args.auth.apiKey === keyBad) {
+        throw new Error('HTTP 401 unauthorized: invalid api key');
+      }
+      return baseDetect(args);
+    });
+    const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
+
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(textarea, `https://jojocode.com/v1\n${keyGood}\n${keyBad}`);
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    // Batch Key Pool auto-opens with 2 keys
+    expect(await screen.findByText(/Batch Key Pool/i)).toBeInTheDocument();
+    const runAllBtn = await screen.findByRole('button', {
+      name: /Test All Keys \(2\)/i,
+    });
+    await user.click(runAllBtn);
+
+    // Good key receives 1-token live ping probe and passes; bad key is classified 401 Invalid
+    await waitFor(() =>
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auth: { kind: 'ephemeral', apiKey: keyGood },
+          profile: 'ping',
+        }),
+      ),
+    );
+    expect(await screen.findByText(/Verified Live/i)).toBeInTheDocument();
+    expect(await screen.findByText(/401 Invalid/i)).toBeInTheDocument();
+
+    // Remove invalid keys prunes keyBad and keeps keyGood
+    const pruneBtn = await screen.findByRole('button', {
+      name: /Remove Invalid \(1\)/i,
+    });
+    await user.click(pruneBtn);
+    await waitFor(() =>
+      expect(screen.queryByText(/401 Invalid/i)).not.toBeInTheDocument(),
+    );
+  });
 });

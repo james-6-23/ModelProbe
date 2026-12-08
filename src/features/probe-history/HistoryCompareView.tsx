@@ -39,7 +39,7 @@ function RunSideBadge({
   const { t } = useTranslation();
   const { run } = detail;
   return (
-    <div className="surface-card rounded-2xl p-3.5">
+    <div className="surface-card rounded-lg p-3.5">
       <div className="flex items-center gap-2">
         <span
           className={cn(
@@ -226,7 +226,7 @@ export function HistoryCompareView({
   return (
     <div className="history-compare-container space-y-4 pb-4">
       {/* Sticky compare header */}
-      <header className="sticky top-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-background/85 px-5 py-2.5 backdrop-blur-md">
+      <header className="sticky top-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/12 text-primary">
             <GitCompareArrows className="h-4 w-4" aria-hidden />
@@ -327,7 +327,7 @@ export function HistoryCompareView({
           {t('history.compare.noDiff')}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/55 divide-y divide-border/45">
+        <div className="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border/70">
           <div className="history-compare-matrix-row items-center gap-3 bg-foreground/[0.03] px-3.5 py-2 text-[10.5px] font-medium text-muted-foreground">
             <span>{t('history.detail.resultsTitle')}</span>
             <span>{t('history.compare.baseline')}</span>

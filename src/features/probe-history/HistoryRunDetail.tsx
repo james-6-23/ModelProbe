@@ -58,9 +58,11 @@ import type {
 import { copyTextViaBackend } from '@/hooks/useIpc';
 import { useTranslation } from '@/lib/i18n';
 import {
-  buildClientSnippet,
+  copyClientSnippetViaBackend,
+  copyFullKeyViaBackend,
   type ClientSnippetTarget,
 } from '@/lib/tester/clientSnippets';
+import type { EndpointAuth } from '@/lib/ipc/types';
 import { cn, formatDateTime } from '@/lib/utils';
 import { CapabilityIcon } from '@/features/endpoint-lab/CapabilityIcon';
 import { HttpExchangeViewer } from '@/features/endpoint-lab/HttpExchangeViewer';
@@ -594,19 +596,48 @@ export function HistoryRunDetail({
     }
   };
 
+  const resolveRunAuth = (): EndpointAuth =>
+    run.hasKey
+      ? { kind: 'historyRun', runId: run.id }
+      : run.presetId
+        ? { kind: 'preset', presetId: run.presetId }
+        : { kind: 'none' };
+
   const handleCopyClientConfig = (target: ClientSnippetTarget) => {
     const firstModel = passedModels[0] ?? results[0]?.modelId ?? 'gpt-5';
-    const snippet = buildClientSnippet(target, {
-      baseUrl: run.baseUrl,
-      rawUrlMode: run.rawUrlMode,
-      protocol: run.protocol,
-      apiKey: null,
-      keyMasked: run.keyMasked,
-      modelId: firstModel,
-      vendorHint: run.vendorHint,
-      includeSecret: false,
-    });
-    void copy(snippet, t('lab.toast.configCopied'));
+    const auth = resolveRunAuth();
+    void copyClientSnippetViaBackend(
+      target,
+      {
+        baseUrl: run.baseUrl,
+        rawUrlMode: run.rawUrlMode,
+        protocol: run.protocol,
+        apiKey: null,
+        keyMasked: run.keyMasked,
+        modelId: firstModel,
+        vendorHint: run.vendorHint,
+      },
+      auth,
+    )
+      .then(() =>
+        toast.success(
+          auth.kind !== 'none'
+            ? t('keyCopy.configCopiedWithFullKey')
+            : t('lab.toast.configCopied'),
+        ),
+      )
+      .catch(() => toast.error(t('common.copyFailed')));
+  };
+
+  const handleCopyFullKey = () => {
+    const auth = resolveRunAuth();
+    if (auth.kind === 'none') {
+      toast.info(t('keyCopy.noKeyAvailable'));
+      return;
+    }
+    void copyFullKeyViaBackend(auth, run.keyMasked)
+      .then(() => toast.success(t('keyCopy.copiedFullKey')))
+      .catch(() => toast.error(t('common.copyFailed')));
   };
 
   // Keyboard shortcut bridges from parent (`e` = toggle expand all, `c` = copy telegram report)
@@ -644,7 +675,7 @@ export function HistoryRunDetail({
       {/* Sticky Liquid Glass Header: Identity + Consolidated Actions (+ Drawer Nav when in slide-over) */}
       <header
         className={cn(
-          'sticky top-0 z-10 -mx-5 border-b border-border/50 bg-background/85 px-5 backdrop-blur-md',
+          'sticky top-0 z-10 -mx-5 border-b border-border bg-background px-5',
           compact ? 'py-2' : 'py-2.5',
         )}
       >
@@ -833,6 +864,15 @@ export function HistoryRunDetail({
                 <DropdownMenuLabel>
                   {t('history.detail.exportConfigs')}
                 </DropdownMenuLabel>
+                {(run.hasKey || run.presetId !== null) && (
+                  <DropdownMenuItem
+                    onSelect={handleCopyFullKey}
+                    className="font-medium text-primary"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden />
+                    {t('keyCopy.copyFullKey')}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   onSelect={() => handleCopyClientConfig('claudeCode')}
                 >
@@ -971,7 +1011,7 @@ export function HistoryRunDetail({
       )}
 
       {/* Unified Liquid Glass Hero Summary Card (KPI + Meta + Collapsible Run Parameters) */}
-      <section className="overflow-hidden rounded-2xl border border-border/55 bg-background/45 shadow-soft">
+      <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div
           className={cn(
             'flex flex-wrap items-center gap-x-4 gap-y-1',

@@ -74,6 +74,17 @@ export default {
       fontSize: {
         '2xs': ['0.6875rem', { lineHeight: '1rem' }],
       },
+      opacity: {
+        12: '0.12',
+        14: '0.14',
+        16: '0.16',
+        18: '0.18',
+        22: '0.22',
+        78: '0.78',
+        82: '0.82',
+        88: '0.88',
+        92: '0.92',
+      },
       boxShadow: {
         elevated: 'var(--shadow-md)',
         float: 'var(--shadow-lg)',

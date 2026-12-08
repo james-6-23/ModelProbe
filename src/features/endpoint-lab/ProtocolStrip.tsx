@@ -88,7 +88,7 @@ export function ProtocolStrip({
     activeInfo?.status ?? 'untested';
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.015] px-4 py-1.5">
       <div
         role="tablist"
         aria-label={t('lab.protocol.aria')}
@@ -105,7 +105,7 @@ export function ProtocolStrip({
           <Sparkles className="h-3 w-3 text-primary" aria-hidden />
           <span>{t('lab.protocol.auto')}</span>
           {selected === 'auto' && (
-            <span className="rounded-full bg-primary/12 px-1.5 py-[1px] text-[10px] font-medium text-primary">
+            <span className="rounded bg-primary/15 px-1.5 py-px font-mono text-[10px] font-medium text-primary">
               {t(protocolShortLabelKey(effectiveProtocol))}
             </span>
           )}
@@ -162,7 +162,7 @@ export function ProtocolStrip({
         {activeInfo && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <div className="hidden min-w-0 items-center gap-1.5 rounded-full border border-border/55 bg-background/45 px-2.5 py-1 text-[11px] text-muted-foreground lg:inline-flex">
+              <div className="hidden min-w-0 items-center gap-1.5 rounded-md border border-border bg-[hsl(var(--surface-subtle))] px-2 py-1 text-[11px] text-muted-foreground lg:inline-flex">
                 <span
                   className={cn(
                     'h-1.5 w-1.5 shrink-0 rounded-full',
@@ -199,10 +199,10 @@ export function ProtocolStrip({
               aria-label={t('lab.paste.autoTestTop3')}
               onClick={() => onAutoTestTop3Change(!autoTestTop3)}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 autoTestTop3
-                  ? 'border-primary/40 bg-primary/14 text-primary'
-                  : 'border-border/55 bg-background/45 text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
+                  ? 'border-primary/40 bg-primary/12 text-primary'
+                  : 'border-border bg-card text-muted-foreground hover:border-foreground/20 hover:text-foreground',
               )}
             >
               <Zap

@@ -33,7 +33,7 @@ export function EmptyState({
     >
       {icon !== undefined && (
         <div
-          className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-[14px] border border-border/70 bg-gradient-to-b from-card to-muted/70 text-muted-foreground shadow-soft"
+          className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-[hsl(var(--surface-subtle))] text-muted-foreground shadow-soft"
           aria-hidden
         >
           {icon}

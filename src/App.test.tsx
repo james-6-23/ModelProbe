@@ -7,8 +7,6 @@ import { __setIpcForTests } from '@/lib/ipc';
 import { createMockIpc } from '@/lib/ipc/mock';
 import { setLanguage } from '@/lib/i18n';
 
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'modelprobe:sidebar-collapsed';
-
 function renderApp() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -23,7 +21,6 @@ function renderApp() {
 
 describe('App workbench shell', () => {
   beforeEach(async () => {
-    localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
     setLanguage('en');
 
     const ipc = createMockIpc({ latency: 0, liveEvents: false });
@@ -32,11 +29,10 @@ describe('App workbench shell', () => {
   });
 
   afterEach(() => {
-    localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
     __setIpcForTests(null);
   });
 
-  it('shows only the Lab, History and Settings screens in the sidebar', async () => {
+  it('shows only the Lab, History and Settings screens in the unified top navigation', async () => {
     renderApp();
 
     const nav = await screen.findByRole('navigation');
@@ -46,25 +42,31 @@ describe('App workbench shell', () => {
     expect(labels).toEqual(['Endpoint Lab', 'History', 'Settings']);
   });
 
-  it('collapses and restores the sidebar with a persisted preference', async () => {
+  it('toggles the inline Lab Presets & History rail via topbar button and ⌘B', async () => {
     const user = userEvent.setup();
     renderApp();
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Collapse sidebar' }),
+    // Wait for lazy-loaded EndpointLabScreen to finish mounting
+    await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+      {},
+      { timeout: 4000 },
     );
 
-    await waitFor(() => {
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
+    const railBtn = await screen.findByRole('button', {
+      name: /Presets & History/i,
     });
+    expect(railBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(railBtn);
+    expect(railBtn).toHaveAttribute('aria-pressed', 'true');
     expect(
-      await screen.findByRole('button', { name: 'Expand sidebar' }),
+      await screen.findByRole('complementary', { name: /Presets & History/i }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
-
+    await user.keyboard('{Meta>}b{/Meta}');
     await waitFor(() => {
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
+      expect(railBtn).toHaveAttribute('aria-pressed', 'false');
     });
   });
 

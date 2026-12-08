@@ -267,7 +267,7 @@ const RunRow = memo(function RunRow({
 
       {/* Hover quick actions (clean swap over right timestamp cluster) */}
       {!batchMode && (onQuickPin || onQuickCompare) && (
-        <div className="pointer-events-none absolute right-2 top-1.5 flex items-center gap-0.5 rounded-lg border border-border/65 bg-background/95 p-0.5 opacity-0 shadow-soft backdrop-blur-md transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <div className="pointer-events-none absolute right-2 top-1.5 flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-soft transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
           {onQuickPin && (
             <button
               type="button"
@@ -459,7 +459,7 @@ export function HistoryRunList({
     >
       {separatePinned && (
         <section className="space-y-1">
-          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-card/90 px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-primary/90 backdrop-blur-md">
+          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-background px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-primary">
             <span className="inline-flex items-center gap-1">
               <Pin className="h-2.5 w-2.5 fill-current" aria-hidden />
               {t('history.pinnedSection')}
@@ -487,7 +487,7 @@ export function HistoryRunList({
 
       {dayGroups.map((group) => (
         <section key={group.day} className="space-y-1">
-          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-card/90 px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-muted-foreground/75 backdrop-blur-md">
+          <h3 className="sticky top-0 z-[1] flex items-center justify-between bg-background px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-muted-foreground">
             <span>
               {group.kind === 'today'
                 ? t('history.today')

@@ -6,6 +6,69 @@ export type DefaultScreenPref = 'lab' | 'history';
 export type DefaultLabProfilePref = Exclude<ProbeProfile, 'custom'>;
 export type HistoryLayoutMode = 'split' | 'cards' | 'table' | 'stacked';
 
+export type VisualStylePref = 'liquidGlass' | 'frostedCrystal' | 'crispStudio';
+export type ColorThemePref =
+  | 'raycastDark'
+  | 'sky'
+  | 'sunset'
+  | 'midnight'
+  | 'aurora'
+  | 'crimson'
+  | 'raycastLight'
+  | 'skyLight'
+  | 'dawn'
+  | 'mintLight';
+export type AccentColorPref =
+  'appleBlue' | 'indigo' | 'violet' | 'emerald' | 'amber' | 'rose' | 'graphite';
+export type GlassIntensityPref = 'airy' | 'balanced' | 'deep';
+export type NavLayoutPref = 'topCapsules' | 'floatingSidebar';
+export type UiDensityPref = 'comfortable' | 'compact';
+
+export const COLOR_THEME_MODE: Record<ColorThemePref, 'dark' | 'light'> = {
+  raycastDark: 'dark',
+  sky: 'dark',
+  sunset: 'dark',
+  midnight: 'dark',
+  aurora: 'dark',
+  crimson: 'dark',
+  raycastLight: 'light',
+  skyLight: 'light',
+  dawn: 'light',
+  mintLight: 'light',
+};
+
+export function resolveEffectiveColorTheme(
+  colorTheme: ColorThemePref,
+  isDark: boolean,
+): ColorThemePref {
+  if (isDark) {
+    if (COLOR_THEME_MODE[colorTheme] === 'dark') return colorTheme;
+    switch (colorTheme) {
+      case 'skyLight':
+        return 'sky';
+      case 'dawn':
+        return 'sunset';
+      case 'mintLight':
+        return 'aurora';
+      default:
+        return 'raycastDark';
+    }
+  }
+  if (COLOR_THEME_MODE[colorTheme] === 'light') return colorTheme;
+  switch (colorTheme) {
+    case 'sky':
+    case 'midnight':
+      return 'skyLight';
+    case 'sunset':
+    case 'crimson':
+      return 'dawn';
+    case 'aurora':
+      return 'mintLight';
+    default:
+      return 'raycastLight';
+  }
+}
+
 export interface UiPreferences {
   defaultScreen: DefaultScreenPref;
   defaultLabProfile: DefaultLabProfilePref;
@@ -16,6 +79,16 @@ export interface UiPreferences {
   historyLayout: HistoryLayoutMode;
   historySplitWidth: number;
   historyStackedHeight: number;
+
+  // Appearance Studio preferences
+  visualStyle: VisualStylePref;
+  colorTheme: ColorThemePref;
+  accentColor: AccentColorPref;
+  glassIntensity: GlassIntensityPref;
+  ambientGlow: boolean;
+  desktopVibrancy: boolean;
+  navLayout: NavLayoutPref;
+  uiDensity: UiDensityPref;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -28,6 +101,15 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   historyLayout: 'split',
   historySplitWidth: 300,
   historyStackedHeight: 224,
+
+  visualStyle: 'liquidGlass',
+  colorTheme: 'sky',
+  accentColor: 'appleBlue',
+  glassIntensity: 'balanced',
+  ambientGlow: true,
+  desktopVibrancy: true,
+  navLayout: 'topCapsules',
+  uiDensity: 'comfortable',
 };
 
 const STORAGE_KEY = 'modelprobe:ui-preferences:v1';
@@ -45,6 +127,42 @@ const VALID_HISTORY_LAYOUTS = new Set<HistoryLayoutMode>([
   'table',
   'stacked',
 ]);
+const VALID_VISUAL_STYLES = new Set<VisualStylePref>([
+  'liquidGlass',
+  'frostedCrystal',
+  'crispStudio',
+]);
+const VALID_COLOR_THEMES = new Set<ColorThemePref>([
+  'raycastDark',
+  'sky',
+  'sunset',
+  'midnight',
+  'aurora',
+  'crimson',
+  'raycastLight',
+  'skyLight',
+  'dawn',
+  'mintLight',
+]);
+const VALID_ACCENTS = new Set<AccentColorPref>([
+  'appleBlue',
+  'indigo',
+  'violet',
+  'emerald',
+  'amber',
+  'rose',
+  'graphite',
+]);
+const VALID_INTENSITIES = new Set<GlassIntensityPref>([
+  'airy',
+  'balanced',
+  'deep',
+]);
+const VALID_NAV_LAYOUTS = new Set<NavLayoutPref>([
+  'topCapsules',
+  'floatingSidebar',
+]);
+const VALID_DENSITIES = new Set<UiDensityPref>(['comfortable', 'compact']);
 
 function normalizePreferences(raw: unknown): UiPreferences {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_UI_PREFERENCES };
@@ -95,6 +213,35 @@ function normalizePreferences(raw: unknown): UiPreferences {
       : DEFAULT_UI_PREFERENCES.historyLayout,
     historySplitWidth: splitWidth,
     historyStackedHeight: stackedHeight,
+
+    visualStyle: VALID_VISUAL_STYLES.has(obj.visualStyle as VisualStylePref)
+      ? (obj.visualStyle as VisualStylePref)
+      : DEFAULT_UI_PREFERENCES.visualStyle,
+    colorTheme: VALID_COLOR_THEMES.has(obj.colorTheme as ColorThemePref)
+      ? (obj.colorTheme as ColorThemePref)
+      : DEFAULT_UI_PREFERENCES.colorTheme,
+    accentColor: VALID_ACCENTS.has(obj.accentColor as AccentColorPref)
+      ? (obj.accentColor as AccentColorPref)
+      : DEFAULT_UI_PREFERENCES.accentColor,
+    glassIntensity: VALID_INTENSITIES.has(
+      obj.glassIntensity as GlassIntensityPref,
+    )
+      ? (obj.glassIntensity as GlassIntensityPref)
+      : DEFAULT_UI_PREFERENCES.glassIntensity,
+    ambientGlow:
+      typeof obj.ambientGlow === 'boolean'
+        ? obj.ambientGlow
+        : DEFAULT_UI_PREFERENCES.ambientGlow,
+    desktopVibrancy:
+      typeof obj.desktopVibrancy === 'boolean'
+        ? obj.desktopVibrancy
+        : DEFAULT_UI_PREFERENCES.desktopVibrancy,
+    navLayout: VALID_NAV_LAYOUTS.has(obj.navLayout as NavLayoutPref)
+      ? (obj.navLayout as NavLayoutPref)
+      : DEFAULT_UI_PREFERENCES.navLayout,
+    uiDensity: VALID_DENSITIES.has(obj.uiDensity as UiDensityPref)
+      ? (obj.uiDensity as UiDensityPref)
+      : DEFAULT_UI_PREFERENCES.uiDensity,
   };
 }
 
@@ -111,7 +258,33 @@ function readStoredPreferences(): UiPreferences {
 let currentPrefs: UiPreferences = readStoredPreferences();
 const listeners = new Set<() => void>();
 
+export function applyAppearanceAttributes(
+  prefs: UiPreferences = currentPrefs,
+): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const isDark = root.classList.contains('dark');
+  root.dataset.style = prefs.visualStyle;
+  root.dataset.colorTheme = resolveEffectiveColorTheme(
+    prefs.colorTheme,
+    isDark,
+  );
+  root.dataset.accent = prefs.accentColor;
+  root.dataset.glassIntensity = prefs.glassIntensity;
+  root.dataset.ambient = String(prefs.ambientGlow);
+  root.dataset.vibrancy = String(
+    prefs.desktopVibrancy && prefs.visualStyle !== 'crispStudio',
+  );
+  root.dataset.navLayout = prefs.navLayout;
+  root.dataset.density = prefs.uiDensity;
+}
+
+if (typeof document !== 'undefined') {
+  applyAppearanceAttributes(currentPrefs);
+}
+
 function notify() {
+  applyAppearanceAttributes(currentPrefs);
   for (const listener of listeners) listener();
 }
 
