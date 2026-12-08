@@ -1,162 +1,226 @@
+<div align="center">
+
+<img src="./src/assets/brand-logo.png" width="92" height="92" alt="ModelProbe Logo" />
+
 # ModelProbe
 
-<p align="center">
-  <strong>Verify AI API endpoints, model authenticity, capabilities, and keys in seconds.</strong><br/>
-  Desktop workbench &amp; headless CLI for macOS, Windows, and Linux.
+**The native desktop workbench &amp; CLI for verifying AI API endpoints, model authenticity, capabilities, and keys.**
+
+[![Latest Release](https://img.shields.io/github/v/release/james-6-23/ModelProbe?style=flat-square&color=1A82FF&label=Release)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![macOS](https://img.shields.io/badge/macOS-Universal%20(Apple%20Silicon%20%2B%20Intel)-111827?style=flat-square&logo=apple&logoColor=white)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%26%20ARM64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-x64%20%26%20ARM64-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Built with Tauri v2 & Rust](https://img.shields.io/badge/Tauri%20v2-Rust-DEA584?style=flat-square&logo=rust&logoColor=white)](https://tauri.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](#license)
+
+<p>
+  <a href="#download">Download</a> ·
+  <a href="#highlights">Highlights</a> ·
+  <a href="#product-tour">Product Tour</a> ·
+  <a href="#headless-cli">Headless CLI</a> ·
+  <a href="#security-architecture">Security</a> ·
+  <a href="#development">Development</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/james-6-23/ModelProbe/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/james-6-23/ModelProbe?color=1A82FF&label=release" /></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-1f2937" />
-  <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri&logoColor=white" />
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white" />
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-22c55e" />
-</p>
-
-<p align="center">
+<p>
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
+<br/>
+
+<img src="./docs/images/endpoint-lab.png" width="100%" alt="ModelProbe Endpoint Lab — Live Multi-Protocol Probing, Fake Model Detection & HTTP Inspector" />
+
+</div>
+
+<br/>
+
+## Why ModelProbe?
+
+Testing a new AI API endpoint — whether an official provider key, an OpenAI-compatible relay (*New API, One API, OpenRouter, LiteLLM*), or a local inference server (*Ollama, LM Studio, vLLM*) — usually means juggling `curl` scripts, guessing protocol paths, and hoping `"gpt-5"` isn't silently routed to a cheaper model.
+
+**ModelProbe** turns that into a 5-second workflow: paste any raw chat snippet, URL, or key list, and get instant protocol verification, model authenticity checks, streaming latency metrics, quota balances, and ready-to-use client configs — powered by a pure-Rust engine where plaintext API keys never leave native memory.
+
+<a id="highlights"></a>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>Zero-Friction Omni-Paste</h4>
+      <p>Paste messy chat messages, <code>.env</code> blocks, <code>curl</code> snippets, or wrapped keys (including non-<code>sk-</code> tokens). ModelProbe extracts base URLs, multiple keys, and model hints automatically. Append <code>#</code> to any URL for verbatim raw-path mode.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>4-Protocol Zero-Token Discovery</h4>
+      <p>Automatically probes <strong>OpenAI Chat</strong>, <strong>OpenAI Responses</strong>, <strong>Anthropic Messages</strong>, and <strong>Google Gemini Native</strong>, pulls <code>/models</code>, maps capabilities via <code>models.dev</code>, and checks read-only account balances at zero token cost.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>Fake-Model &amp; Tier Detection</h4>
+      <p>Measures streaming <strong>TTFT</strong> and <strong>tok/s</strong>, flags returned-model mismatches (spoofed or downgraded relays) and repetition loops, and infers official OpenAI (Tier 1–5) &amp; Anthropic (Tier 1–4) rate-limit tiers from response headers.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>Active Capability Micro-Probes</h4>
+      <p>Go beyond metadata claims: run live micro-probes to verify whether a model truly supports <strong>Vision</strong>, <strong>Tool Calling</strong>, <strong>Reasoning</strong>, and <strong>Structured JSON</strong>, or chat directly in the streaming Playground.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>Batch Key Pool &amp; 1-Click Export</h4>
+      <p>Paste a list of keys to benchmark liveness and aggregate balances concurrently, prune dead/401 keys, and export ready-to-use configs for <strong>Cherry Studio</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <code>.env</code>, or <code>curl</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>Menu Bar Popover &amp; Outbound Proxy</h4>
+      <p>Pin a Liquid Glass mini-workbench to your system menu bar / tray for 1-click clipboard testing and preset key copying. Route probes through <code>HTTP</code>, <code>HTTPS</code>, <code>SOCKS5</code>, or <code>SOCKS5h</code> proxies with live connectivity checks.</p>
+    </td>
+  </tr>
+</table>
+
 ---
 
-## Overview
+<a id="product-tour"></a>
 
-**ModelProbe** is a focused desktop tool and CLI for testing AI API endpoints — whether official provider APIs, OpenAI-compatible relays (New API, One API, OpenRouter, LiteLLM), or local servers (Ollama, LM Studio, vLLM).
+## Product Tour
 
-Paste an endpoint snippet or URL + key, and ModelProbe tells you which protocol it speaks, lists its models grouped by prefix, verifies which models genuinely respond, flags spoofed or downgraded models, and checks key balances or rate-limit tiers.
-
-Both the desktop app and the `modelprobe` CLI share the same Rust engine (`modelprobe-core`). Plaintext API keys stay strictly inside Rust and never cross IPC into the frontend WebView.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./docs/images/verification-history.png" width="100%" alt="Verification History & Sanitized HTTP Payload Inspector" />
+      <h4 align="center">Verification History &amp; HTTP Inspector</h4>
+      <p>Every probe run is archived locally in SQLite with model filters, host hover previews, side-by-side run diffing, and full sanitized HTTP request/response payloads.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./docs/images/menubar-and-themes.png" width="100%" alt="Menu Bar Quick-Probe Popover & Appearance Studio" />
+      <h4 align="center">Menu Bar Quick-Probe &amp; Appearance Studio</h4>
+      <p>Probe clipboard endpoints or copy saved API keys right from the top menu bar, and customize 10 silk gradient themes across Liquid Glass, Frosted Crystal, or Crisp Studio surfaces.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Download & Install
+<a id="download"></a>
 
-Grab prebuilt binaries from **[GitHub Releases](https://github.com/james-6-23/ModelProbe/releases/latest)**:
+## Download &amp; Install
 
-| Platform | Packages | Notes |
+Download the latest signed builds from **[GitHub Releases](https://github.com/james-6-23/ModelProbe/releases/latest)**:
+
+| Platform | Packages | Architecture &amp; Notes |
 | :--- | :--- | :--- |
-| **macOS** (13.0+) | `.dmg` | Universal binary (Apple Silicon M1–M4 + Intel) |
-| **Windows** (x64 / ARM64) | `-setup.exe` · `.msi` · `-portable.zip` | `-portable.zip` includes both GUI and `modelprobe.exe` CLI |
-| **Linux** (x64 / ARM64) | `.deb` · `.AppImage` · `.rpm` | Native `x86_64` and `aarch64` builds |
-| **Headless CLI** | `modelprobe-cli-*.tar.gz` | Standalone binary for macOS and Linux |
+| **macOS** 13.0+ | [`.dmg` Universal Installer](https://github.com/james-6-23/ModelProbe/releases/latest) | Single universal binary for **Apple Silicon (M1–M4)** &amp; **Intel** |
+| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | Native **x64** &amp; **ARM64** (`Portable.zip` bundles both GUI &amp; `modelprobe.exe` CLI) |
+| **Linux** | [`.deb`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.AppImage`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.rpm`](https://github.com/james-6-23/ModelProbe/releases/latest) | Native **x86_64** &amp; **ARM64** packages |
+| **Headless CLI** | [`modelprobe-cli-*.tar.gz`](https://github.com/james-6-23/ModelProbe/releases/latest) | Standalone zero-dependency binary for macOS &amp; Linux |
 
-- **In-app updates**: Installed builds can check and apply signed updates directly under **Settings → About & Updates**.
-- **macOS first launch**: Community builds use ad-hoc signing. If Gatekeeper blocks first launch after moving to `/Applications`, run:
+- **In-App Auto-Update**: Installed builds verify Minisign signatures and update in place via **Settings → About &amp; Updates**.
+- **macOS First Launch**: Open-source builds use ad-hoc signing. If macOS Gatekeeper blocks first launch after dragging to `/Applications`, run:
   ```bash
   sudo xattr -rd com.apple.quarantine /Applications/ModelProbe.app
   ```
 
 ---
 
-## Features
-
-- **Zero-friction paste**: Paste chat messages, `.env` blocks, `curl` commands, or wrapped keys. ModelProbe extracts the base URL, multiple API keys, provider hints, and candidate models automatically (append `#` to a URL to use it verbatim without appending `/v1/...`).
-- **4-protocol zero-token discovery**: Detects **OpenAI Chat**, **OpenAI Responses**, **Anthropic Messages**, and **Google Gemini Native**, fetches `/models`, infers capabilities from `models.dev`, and queries read-only quota/balance endpoints before sending any billable generation request.
-- **Model authenticity & capability probes**:
-  - Bounded concurrency (`1..=8`) with automatic `429` backoff (`Retry-After`) and instant cancellation.
-  - Measures TTFT and streaming throughput (`tok/s`), detects model ID mismatches (spoofed/downgraded models) and repetition loops, and infers official OpenAI / Anthropic account tiers from rate-limit headers.
-  - Optional active micro-probes for **Vision**, **Tool Calling**, **Reasoning**, and **Structured JSON Output**, plus a multi-turn streaming chat playground.
-- **Batch Key Pool**: Paste multiple keys for the same endpoint to test liveness and balances concurrently, prune invalid keys, and copy valid keys in newline or comma-separated format.
-- **Menu bar quick-probe & client export**: Optional menu bar / system tray popover for 1-click clipboard probing and full-key copying from saved presets, plus ready-to-paste client configs (Cherry Studio, Claude Code, Codex, Cursor, `.env`, `curl`).
-- **Verification History & HTTP inspection**: Local SQLite history with model filter, host hover preview, run-to-run diff comparison, and full sanitized HTTP request/response payload inspection.
-- **Outbound proxy**: Built-in `HTTP`, `HTTPS`, `SOCKS5`, and `SOCKS5h` proxy configuration with live connectivity testing in Settings and `--proxy` in the CLI.
-
----
+<a id="headless-cli"></a>
 
 ## Headless CLI (`modelprobe test`)
 
-Run endpoint verification directly in terminals, servers, or CI pipelines:
+Embed the exact same Rust verification engine in terminal workflows, remote servers, or CI pipelines:
 
 ```bash
-# Probe specific models and output a Markdown table
+# Probe specific models and render a Markdown report
 modelprobe test https://api.example.com/v1 sk-your-key \
   --models gpt-4o-mini,claude-sonnet-4-5 \
   --format markdown
 
-# Fail CI exit code if any model is spoofed/mismatched, routing via SOCKS5 proxy
+# Enforce strict authenticity check in CI over a SOCKS5 proxy
 MODELPROBE_KEY=sk-your-key modelprobe test https://api.example.com/v1 \
   --profile identity \
   --proxy socks5h://127.0.0.1:7890 \
   --strict
 
-# Probe a local keyless server (Ollama / LM Studio / vLLM)
+# Verify a local keyless inference server (Ollama / LM Studio / vLLM)
 modelprobe test http://127.0.0.1:11434/v1
 ```
 
-### CLI Options
+<details>
+<summary><strong>View Full CLI Options &amp; Exit Codes</strong></summary>
+
+<br/>
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `<URL>` | *(required)* | Base URL (suffix `#` for raw URL mode without path auto-joining) |
-| `[KEY]` | `MODELPROBE_KEY` | Optional API key (omit for keyless local servers) |
-| `--models` | all chat models | Comma-separated model IDs to probe |
+| `<URL>` | *(required)* | Base URL (append `#` to disable automatic `/v1/...` path joining) |
+| `[KEY]` | `MODELPROBE_KEY` | Optional API key (omit for keyless local endpoints) |
+| `--models` | all chat models | Comma-separated model IDs to test |
 | `--protocol` | `auto` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
 | `--profile` | `identity` | `identity` · `ping` · `deep` · `custom` (pair with `--custom-prompt`) |
-| `--custom-prompt` | — | Custom user prompt when `--profile custom` is selected |
-| `--concurrency` | `3` | Concurrent model probes (`1..=8`) |
+| `--custom-prompt` | — | Custom prompt text when `--profile custom` is selected |
+| `--concurrency` | `3` | Bounded concurrent probes (`1..=8`) |
 | `--format` | `telegram` | `telegram` · `markdown` · `json` |
-| `--proxy` | `MODELPROBE_PROXY` | Outbound proxy URL (`http://`, `https://`, `socks5://`, `socks5h://`) |
+| `--proxy` | `MODELPROBE_PROXY` | Outbound proxy (`http://`, `https://`, `socks5://`, `socks5h://`) |
 | `--language` | `en` | Probe prompt language (`en` or `zh-CN`) |
-| `--full-key` | `false` | Include unmasked API key in report (masked by default) |
-| `--strict` | `false` | Treat model mismatch (suspected fake model) as exit code `1` |
+| `--full-key` | `false` | Print unmasked API key in report (masked by default) |
+| `--strict` | `false` | Fail with exit code `1` if any model answers with a mismatched model ID |
 
-### Exit Codes
+**Exit Codes**: `0` = all probed models passed · `1` = at least one model failed (or mismatched under `--strict`) · `2` = invalid arguments or unreachable endpoint.
 
-- `0`: Every probed model passed.
-- `1`: At least one model failed (or returned a mismatched model under `--strict`).
-- `2`: Probe could not run (invalid arguments, unreachable endpoint, or zero testable models).
+</details>
 
 ---
 
-## Security & Privacy
+<a id="security-architecture"></a>
 
-- **Zero plaintext keys over IPC**: The WebView references saved secrets via opaque handles (`ephemeral`, `preset`, `historyRun`). Stored keys are bound to their normalized host and are never sent to a different host.
-- **Cross-host redirect protection**: Probe HTTP clients block cross-host `30x` redirects so `Authorization` headers cannot leak to third-party origins.
-- **Local-only storage**: Presets, history, and settings live on your machine with owner-only permissions (`0700` directory, `0600` SQLite & settings files on Unix).
+## Security Architecture
+
+ModelProbe is designed around a strict **zero-plaintext-over-IPC** boundary:
+
+```mermaid
+flowchart LR
+  UI["React WebView<br/>(Opaque Auth Handles Only)"] <-->|"Tauri Typed IPC"| Core["modelprobe-core (Rust)<br/>Host-Pinned Secrets · SQLite 0600"]
+  Core -->|"Cross-Host 30x Blocked"| Upstream["AI Provider / Relay / Local LLM"]
+  Core -->|"Direct Native Write"| Clip["OS Clipboard<br/>(Full-Key Copy)"]
+```
+
+- **Host-pinned credentials**: Saved preset and history keys are locked to their normalized origin host in Rust and are never released to a different domain.
+- **Redirect leak prevention**: Custom `reqwest` redirect policies reject cross-host `301/302/307/308` redirects so `Authorization` headers cannot be siphoned by rogue relays.
+- **Owner-only local persistence**: No cloud sync or telemetry. All SQLite databases and settings files are created with `0700` / `0600` owner-only permissions on Unix.
 
 ---
+
+<a id="development"></a>
 
 ## Development
 
 ### Prerequisites
 
-- **Rust** stable toolchain (see `rust-toolchain.toml`)
+- **Rust** stable toolchain (`rust-toolchain.toml`)
 - **Node.js** 24+ and **pnpm** 12+
-- Platform WebView dependencies (Xcode Command Line Tools on macOS; WebView2 on Windows; `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev` on Ubuntu/Debian)
+- Platform WebView SDK (Xcode Command Line Tools on macOS; WebView2 on Windows; `libwebkit2gtk-4.1-dev` &amp; `libayatana-appindicator3-dev` on Ubuntu/Debian)
 
-### Commands
+### Quick Start
 
 ```bash
-# Install frontend dependencies
-pnpm install
-
-# Launch desktop app in Tauri dev mode
-pnpm app
-
-# Launch browser-only UI preview (uses deterministic mock IPC)
-pnpm dev
-
-# Run checks and unit tests
-cargo test --workspace
-pnpm typecheck
-pnpm test
-
-# Build production desktop bundle for current OS
-pnpm app:build
+pnpm install              # Install frontend dependencies
+pnpm app                  # Launch full Tauri desktop app in dev mode
+pnpm dev                  # Launch browser UI preview (uses deterministic mock IPC)
+cargo test --workspace    # Run all Rust unit & integration suites
+pnpm typecheck && pnpm test
+pnpm app:build            # Package production desktop bundle
 ```
 
-### Repository Layout
+### Workspace Structure
 
-| Path | Purpose |
+| Path | Description |
 | :--- | :--- |
-| `crates/modelprobe-core` | Pure-Rust discovery, probing, capability checks, and SQLite store |
-| `crates/modelprobe-cli` | Headless `modelprobe` CLI binary |
-| `src-tauri` | Tauri v2 desktop shell, system tray popover, native menus, and IPC |
-| `src` | React 18 + TypeScript + Tailwind UI (Endpoint Lab, History, Settings, Tray Popover) |
-| `CONTRACT.md` | Frontend–backend IPC contract specification |
+| `crates/modelprobe-core` | Pure-Rust discovery, 4-protocol probing, active capability checks &amp; SQLite store |
+| `crates/modelprobe-cli` | Standalone `modelprobe` headless CLI binary |
+| `src-tauri` | Tauri v2 desktop shell, menu bar popover window, native bilingual menus &amp; IPC |
+| `src` | React 18 + TypeScript + Tailwind UI (Endpoint Lab, History, Settings, Quick Bar) |
+| `CONTRACT.md` | Canonical frontend–backend IPC specification |
 
 ---
 
+<a id="license"></a>
+
 ## License
 
-MIT
+Released under the **MIT License**.

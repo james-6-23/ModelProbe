@@ -1,139 +1,225 @@
+<div align="center">
+
+<img src="./src/assets/brand-logo.png" width="92" height="92" alt="ModelProbe Logo" />
+
 # ModelProbe
 
-<p align="center">
-  <strong>几秒内完成 AI 接口协议识别、真假模型验真、能力实测与密钥批量测活。</strong><br/>
-  支持 macOS、Windows 与 Linux 的桌面工作台及命令行 CLI。
+**几秒内完成 AI 接口协议探测、真假模型验真、能力实测与密钥批量测活的原生桌面工作台与 CLI。**
+
+[![Latest Release](https://img.shields.io/github/v/release/james-6-23/ModelProbe?style=flat-square&color=1A82FF&label=Release)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![macOS](https://img.shields.io/badge/macOS-Universal%20(Apple%20Silicon%20%2B%20Intel)-111827?style=flat-square&logo=apple&logoColor=white)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%26%20ARM64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-x64%20%26%20ARM64-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/james-6-23/ModelProbe/releases/latest)
+[![Built with Tauri v2 & Rust](https://img.shields.io/badge/Tauri%20v2-Rust-DEA584?style=flat-square&logo=rust&logoColor=white)](https://tauri.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](#license)
+
+<p>
+  <a href="#download">下载安装</a> ·
+  <a href="#highlights">核心特性</a> ·
+  <a href="#product-tour">界面预览</a> ·
+  <a href="#headless-cli">命令行 CLI</a> ·
+  <a href="#security-architecture">安全架构</a> ·
+  <a href="#development">本地开发</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/james-6-23/ModelProbe/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/james-6-23/ModelProbe?color=1A82FF&label=release" /></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-1f2937" />
-  <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri&logoColor=white" />
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-DEA584?logo=rust&logoColor=white" />
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-22c55e" />
-</p>
-
-<p align="center">
+<p>
   <a href="./README.md">English</a> · <strong>简体中文</strong>
 </p>
 
+<br/>
+
+<img src="./docs/images/endpoint-lab.png" width="100%" alt="ModelProbe 接口验真工作台 — 多协议自动识别、真假模型核验与原始 HTTP 报文检视" />
+
+</div>
+
+<br/>
+
+## 为什么选择 ModelProbe？
+
+拿到一个官方 API、OpenAI 兼容中转站（*New API、One API、OpenRouter、LiteLLM*）或本机推理服务（*Ollama、LM Studio、vLLM*）时，传统测试往往需要手写 `curl`、反复试探路径，还难以察觉上游是否把高价模型悄悄路由到了低配模型。
+
+**ModelProbe** 将整套验真流程压缩到 5 秒内：直接粘贴聊天片段、接口地址或多把密钥，即可自动识别协议、按前缀聚合模型列表、揪出套壳/降级假模型、测量流式首字延迟与吞吐、查询余额与官方账号 Tier 等级，并一键导出常用客户端配置——所有明文密钥全程驻留在纯 Rust 核心内存中，绝不越界暴露。
+
+<a id="highlights"></a>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>零摩擦智能粘贴</h4>
+      <p>直接粘贴群聊消息、<code>.env</code>、<code>curl</code> 或折行密钥（全面兼容非 <code>sk-</code> 前缀通用密钥），自动提取 Base URL、多把 Key 与候选模型；地址末尾加 <code>#</code> 即可按原始完整路径请求。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>四协议零消耗发现</h4>
+      <p>在不触发计费对话请求的前提下，自动探测 <strong>OpenAI Chat</strong>、<strong>OpenAI Responses</strong>、<strong>Anthropic Messages</strong> 与 <strong>Google Gemini Native</strong>，拉取模型列表、匹配 <code>models.dev</code> 规格并查询只读余额。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>假模型揪出与官方 Tier 识别</h4>
+      <p>实时测量流式 <strong>TTFT</strong> 与 <strong>tok/s</strong>，高亮告警实际返回模型不一致（套壳/降级）与复读循环，并从响应头自动推断 OpenAI（Tier 1–5）与 Anthropic（Tier 1–4）官方账号限流等级。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>主动能力微探针与流式试聊</h4>
+      <p>拒绝只看静态标签：可选发起微探针实测模型是否真正具备 <strong>视觉（Vision）</strong>、<strong>工具调用（Tools）</strong>、<strong>深度推理（Reasoning）</strong> 与 <strong>结构化 JSON</strong> 能力，或直接在右侧试聊面板多轮对话。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>多密钥批量测活与配置导出</h4>
+      <p>一次粘贴多把密钥即可并发测活、汇总可用总额度并一键剔除失效 Key；测试完成后可一键复制 <strong>Cherry Studio</strong>、<strong>Claude Code</strong>、<strong>Codex</strong>、<strong>Cursor</strong>、<code>.env</code> 或 <code>curl</code> 配置。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h4>菜单栏极速小窗与网络代理</h4>
+      <p>支持顶部状态栏 / 托盘常驻液态玻璃迷你验真小窗，随时一键秒测剪贴板或复制收藏预设完整 Key；内置 <code>HTTP</code> / <code>HTTPS</code> / <code>SOCKS5</code> / <code>SOCKS5h</code> 代理配置与连通性测试。</p>
+    </td>
+  </tr>
+</table>
+
 ---
 
-## 简介
+<a id="product-tour"></a>
 
-**ModelProbe** 专注于「AI 接口与密钥验真」：拿到任意官方 API、OpenAI 兼容中转站（New API、One API、OpenRouter、LiteLLM）或本机服务（Ollama、LM Studio、vLLM），粘贴进来即可快速识别协议、按前缀整理模型列表、实测哪些模型真正可用、揪出套壳/降级假模型，并查询余额或官方账号限流等级（Tier）。
+## 界面预览
 
-桌面端与无头命令行 `modelprobe` 共用同一个纯 Rust 核心 `modelprobe-core`，明文 API Key 始终留在 Rust 侧，不跨越 IPC 进入前端。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./docs/images/verification-history.png" width="100%" alt="验真历史与脱敏 HTTP 报文检视" />
+      <h4 align="center">验真历史与完整 HTTP 报文检视</h4>
+      <p>每次测活完整归档至本地 SQLite，支持按已测模型筛选、站点悬浮预览、双记录横向对比，以及请求/响应原始 JSON 与响应头检视。</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./docs/images/menubar-and-themes.png" width="100%" alt="菜单栏极速小窗与外观工作室" />
+      <h4 align="center">顶部菜单栏极速小窗与外观工作室</h4>
+      <p>无需唤醒主窗口即可在状态栏小窗内即贴即测或秒拷密钥；内置 10 款丝绸渐变主题与液态玻璃、磨砂水晶、纯色工程三种材质。</p>
+    </td>
+  </tr>
+</table>
 
 ---
+
+<a id="download"></a>
 
 ## 下载与安装
 
-前往 **[GitHub Releases](https://github.com/james-6-23/ModelProbe/releases/latest)** 下载对应系统安装包：
+前往 **[GitHub Releases](https://github.com/james-6-23/ModelProbe/releases/latest)** 获取最新签名安装包：
 
-| 系统平台 | 安装包格式 | 说明 |
+| 系统平台 | 安装包下载 | 架构与说明 |
 | :--- | :--- | :--- |
-| **macOS** (13.0+) | `.dmg` | Apple Silicon (M1–M4) 与 Intel 双架构通用包 |
-| **Windows** (x64 / ARM64) | `-setup.exe` · `.msi` · `-portable.zip` | 免安装 `-portable.zip` 同时内置桌面端与 `modelprobe.exe` CLI |
-| **Linux** (x64 / ARM64) | `.deb` · `.AppImage` · `.rpm` | 原生 `x86_64` 与 `aarch64` 构建 |
-| **命令行 CLI** | `modelprobe-cli-*.tar.gz` | macOS 与 Linux 独立无头命令行程序 |
+| **macOS** 13.0+ | [`.dmg` 通用安装包](https://github.com/james-6-23/ModelProbe/releases/latest) | 单包原生支持 **Apple Silicon (M1–M4)** 与 **Intel** 双架构 |
+| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | 原生 **x64** 与 **ARM64**（免安装 `Portable.zip` 同时内置桌面端与 `modelprobe.exe` CLI） |
+| **Linux** | [`.deb`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.AppImage`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.rpm`](https://github.com/james-6-23/ModelProbe/releases/latest) | 原生 **x86_64** 与 **ARM64** 软件包 |
+| **Headless CLI** | [`modelprobe-cli-*.tar.gz`](https://github.com/james-6-23/ModelProbe/releases/latest) | macOS 与 Linux 独立零依赖命令行程序 |
 
-- **应用内热更新**：已安装版本可在 **「设置 → 关于与更新」** 中一键检查并安装签名更新。
-- **macOS 首次打开**：社区构建包采用本地签名，拖入 `/Applications`（应用程序）后若提示无法打开，在终端执行一次即可放行：
+- **应用内热更新**：已安装用户可在 **「设置 → 关于与更新」** 中直接检测并一键安装 Minisign 签名更新。
+- **macOS 首次启动提示**：开源构建包采用 Ad-hoc 本地签名，拖入 `/Applications`（应用程序）后若提示无法打开，在终端执行一次即可放行：
   ```bash
   sudo xattr -rd com.apple.quarantine /Applications/ModelProbe.app
   ```
 
 ---
 
-## 核心功能
+<a id="headless-cli"></a>
 
-- **零摩擦智能粘贴**：直接粘贴聊天片段、`.env`、`curl` 或折行 URL / Key，自动提取接口地址、多把 API Key（兼容非 `sk-` 前缀通用密钥）、供应商与候选模型；地址末尾加 `#` 可启用原始地址模式（不自动拼接路径）。
-- **四协议零消耗探测**：覆盖 **OpenAI Chat**、**OpenAI Responses**、**Anthropic Messages** 与 **Google Gemini Native**，在发起计费对话前完成协议识别、`/models` 拉取、`models.dev` 能力标注与只读余额查询。
-- **真假模型与能力实测**：
-  - 支持 `1..=8` 有界并发、遇 `429` 自动按 `Retry-After` 退避降速，随时可中止。
-  - 实测首字延迟（TTFT）与流式吞吐（`tok/s`），检测返回模型不一致（疑似假模型）与复读循环，并从响应头推断 OpenAI / Anthropic 官方账号 Tier 等级。
-  - 可选主动实测 **视觉（Vision）**、**工具调用（Tools）**、**推理（Reasoning）** 与 **结构化 JSON**，并提供多轮流式试聊。
-- **多密钥批量测活池**：粘贴多把 Key 即可并发检测存活状态与总额度，一键剔除失效 Key 并导出有效密钥池。
-- **菜单栏极速小窗与配置导出**：支持顶部状态栏 / 托盘常驻迷你验真小窗（剪贴板一键即测、预设秒拷完整 Key），以及一键复制 Cherry Studio、Claude Code、Codex、Cursor、`.env`、`curl` 配置片段。
-- **验真历史与报文检视**：本地 SQLite 完整记录测试参数、模型回复与脱敏请求/响应报文，支持按已测模型筛选、渠道悬浮预览与双记录横向对比。
-- **出站网络代理**：内置 `HTTP` / `HTTPS` / `SOCKS5` / `SOCKS5h` 代理支持，设置页提供连通性测试，CLI 支持 `--proxy` 参数。
+## 命令行 CLI（`modelprobe test`）
 
----
-
-## 命令行使用（`modelprobe test`）
-
-适合在终端、服务器或 CI 流水线中直接执行接口验真：
+在终端、远程服务器或 CI 流水线中复用完全相同的 Rust 验真引擎：
 
 ```bash
-# 指定模型测活并输出 Markdown 表格
+# 指定模型测活并输出 Markdown 报告
 modelprobe test https://api.example.com/v1 sk-your-key \
   --models gpt-4o-mini,claude-sonnet-4-5 \
   --format markdown
 
-# 通过 SOCKS5 代理测活，并在发现假模型时让退出码返回 1（适合 CI）
+# 通过 SOCKS5 代理测活，并在发现假模型时返回非零退出码（适合 CI 巡检）
 MODELPROBE_KEY=sk-your-key modelprobe test https://api.example.com/v1 \
   --profile identity \
   --proxy socks5h://127.0.0.1:7890 \
   --strict
 
-# 测试本机免鉴权服务（Ollama / LM Studio / vLLM）
+# 测试本机免鉴权推理服务（Ollama / LM Studio / vLLM）
 modelprobe test http://127.0.0.1:11434/v1
 ```
 
-### 常用参数
+<details>
+<summary><strong>查看完整 CLI 参数表与退出码</strong></summary>
+
+<br/>
 
 | 参数 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `<URL>` | *必填* | 接口地址（末尾加 `#` 表示按原始地址请求，不自动补全路径） |
-| `[KEY]` | `MODELPROBE_KEY` | 可选 API Key（本机免鉴权接口可省略） |
-| `--models` | 全部常规对话模型 | 逗号分隔的模型 ID 列表 |
+| `<URL>` | *必填* | 接口地址（末尾加 `#` 启用原始地址模式，不自动补全 `/v1/...`） |
+| `[KEY]` | `MODELPROBE_KEY` | 可选 API Key（本机免鉴权服务可省略） |
+| `--models` | 全部对话模型 | 逗号分隔的模型 ID 列表 |
 | `--protocol` | `auto` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
 | `--profile` | `identity` | `identity` · `ping` · `deep` · `custom`（配合 `--custom-prompt`） |
-| `--custom-prompt` | — | `--profile custom` 模式下的自定义提问内容 |
+| `--custom-prompt` | — | `--profile custom` 模式下的自定义测试提示词 |
 | `--concurrency` | `3` | 并发探测数（`1..=8`） |
 | `--format` | `telegram` | `telegram` · `markdown` · `json` |
-| `--proxy` | `MODELPROBE_PROXY` | 出站代理地址（支持 `http://`、`https://`、`socks5://`、`socks5h://`） |
+| `--proxy` | `MODELPROBE_PROXY` | 出站代理地址（`http://`、`https://`、`socks5://`、`socks5h://`） |
 | `--language` | `en` | 探针提示词语言（`en` 或 `zh-CN`） |
-| `--full-key` | 关 | 报告中包含完整未脱敏 Key（默认自动脱敏） |
-| `--strict` | 关 | 将返回模型不一致（疑似假模型）同样视为失败（退出码 `1`） |
+| `--full-key` | `false` | 在输出报告中保留完整 Key（默认自动脱敏） |
+| `--strict` | `false` | 当实际返回模型与请求不一致（疑似假模型）时同样返回退出码 `1` |
 
-### 退出码
+**退出码**：`0` = 所有被测模型均通过 · `1` = 至少一个模型失败（开启 `--strict` 时含假模型） · `2` = 参数错误或接口不可达。
 
-- `0`：所有被测模型均通过。
-- `1`：至少一个模型失败（开启 `--strict` 时包含模型不一致）。
-- `2`：测试无法执行（参数有误、接口不可达或无可用模型）。
+</details>
 
 ---
 
-## 安全与隐私
+<a id="security-architecture"></a>
 
-- **明文密钥零跨界**：前端仅通过不透明句柄（`ephemeral` / `preset` / `historyRun`）引用密钥；已保存密钥严格绑定归属主机，拒绝发往其他域名。
-- **跨主机重定向拦截**：探测客户端默认拦截跨域 `30x` 重定向，防止 `Authorization` 请求头随跳转泄露。
-- **纯本地存储**：所有预设、验真历史与设置仅保存在本机（Unix 下数据目录权限 `0700`，数据库与配置文件 `0600`）。
+## 安全与隐私架构
+
+ModelProbe 严格遵循 **明文密钥零跨界（Zero-Plaintext-over-IPC）** 设计：
+
+```mermaid
+flowchart LR
+  UI["React 前端界面<br/>(仅持有脱敏摘要与句柄)"] <-->|"Tauri 强类型 IPC"| Core["modelprobe-core (Rust)<br/>主机绑定凭证 · SQLite 0600"]
+  Core -->|"拦截跨域名 30x 重定向"| Upstream["AI 官方接口 / 中转站 / 本地模型"]
+  Core -->|"原生直写系统剪贴板"| Clip["系统剪贴板<br/>(复制完整 Key)"]
+```
+
+- **密钥严格绑定主机**：已保存预设与历史记录中的密钥在 Rust 层与规范化域名强绑定，绝不会发往其他域名。
+- **跨域重定向防泄露**：探测 HTTP 客户端默认阻断跨主机 `301/302/307/308` 跳转，防止恶意中转站通过重定向窃取 `Authorization` 头。
+- **纯本机私有存储**：无任何云端同步与遥测上报；Unix 系统下数据目录权限强制设为 `0700`，SQLite 与配置文件设为 `0600`。
 
 ---
+
+<a id="development"></a>
 
 ## 本地开发与构建
 
 ### 环境要求
 
-- **Rust** stable（见 `rust-toolchain.toml`）
+- **Rust** stable 工具链（`rust-toolchain.toml`）
 - **Node.js** 24+ 与 **pnpm** 12+
 
 ### 常用命令
 
 ```bash
 pnpm install              # 安装前端依赖
-pnpm app                  # 启动 Tauri 桌面端开发模式
-pnpm dev                  # 仅启动浏览器前端预览（自动启用内置 Mock 数据）
+pnpm app                  # 启动 Tauri 桌面应用开发模式
+pnpm dev                  # 仅启动浏览器 UI 预览（自动切换至内置 Mock 数据）
 cargo test --workspace    # 运行全部 Rust 单元与集成测试
 pnpm typecheck && pnpm test
-pnpm app:build            # 构建当前系统桌面安装包
+pnpm app:build            # 构建当前系统生产安装包
 ```
+
+### 目录结构
+
+| 路径 | 说明 |
+| :--- | :--- |
+| `crates/modelprobe-core` | 纯 Rust 核心引擎：多协议探测、真假模型与能力微探针、SQLite 存储 |
+| `crates/modelprobe-cli` | 独立无头命令行程序 `modelprobe` |
+| `src-tauri` | Tauri v2 桌面壳：菜单栏极速小窗、中英双语原生菜单与 IPC |
+| `src` | React 18 + TypeScript + Tailwind 前端界面 |
+| `CONTRACT.md` | 前后端 IPC 通信契约规范 |
 
 ---
 
+<a id="license"></a>
+
 ## 开源协议
 
-MIT
+基于 **MIT License** 开源发布。
