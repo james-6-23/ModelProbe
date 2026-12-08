@@ -135,7 +135,7 @@ jobs:
           dpkg-deb --info "${debs[0]}"
           deb_contents="$(dpkg-deb --contents "${debs[0]}")"
           echo "$deb_contents"
-          grep -Eq '/usr/bin/.+' <<< "$deb_contents"
+          grep -q 'usr/bin/modelprobe-app' <<< "$deb_contents"
 
           # Verify .AppImage extraction
           images=(target/"$TARGET"/release/bundle/appimage/*.AppImage)
@@ -144,8 +144,7 @@ jobs:
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
           (cd "$workdir" && "$GITHUB_WORKSPACE/${images[0]}" --appimage-extract > /dev/null 2>&1)
-          test -x "$workdir/squashfs-root/AppRun"
-          compgen -G "$workdir/squashfs-root/usr/bin/*" > /dev/null
+          test -x "$workdir/squashfs-root/usr/bin/modelprobe-app"
 
       - name: Stage standardized release assets
         run: |
