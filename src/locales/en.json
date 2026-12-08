@@ -760,12 +760,12 @@
     }
   },
   "appearanceStudio": {
-    "studioTitle": "macOS Appearance Studio",
-    "studioDesc": "Customize optical glass refraction, color mode, Apple accent tint, and workspace geometry with instant live feedback.",
+    "studioTitle": "Appearance Studio",
+    "studioDesc": "Customize optical glass refraction, color mode, accent tint, and workspace geometry with instant live feedback.",
     "materialTitle": "Surface Material Style",
     "materials": {
       "liquidGlass": {
-        "name": "macOS 27 Liquid Glass",
+        "name": "Liquid Glass",
         "desc": "Optical specular rims, ambient refraction wash, and layered translucent glass islands"
       },
       "frostedCrystal": {
@@ -783,9 +783,9 @@
       "light": "Light",
       "dark": "Dark"
     },
-    "accentTitle": "Apple Accent Color",
+    "accentTitle": "Accent Color",
     "accents": {
-      "appleBlue": "Apple Blue",
+      "appleBlue": "Classic Blue",
       "indigo": "Starlight Indigo",
       "violet": "Aurora Violet",
       "emerald": "Emerald Green",
@@ -802,17 +802,17 @@
     },
     "ambientGlow": "Ambient Refraction Glow",
     "ambientGlowHelp": "Subtle accent-tinted atmospheric wash refracting behind glass islands",
-    "desktopVibrancy": "macOS Desktop Wallpaper Vibrancy",
-    "desktopVibrancyHelp": "Allow native macOS desktop wallpaper to softly tint the window background",
+    "desktopVibrancy": "Desktop Wallpaper Vibrancy",
+    "desktopVibrancyHelp": "Allow native desktop wallpaper to softly tint the window background",
     "layoutDensityTitle": "Navigation & Workspace Density",
     "navLayoutLabel": "Primary Navigation Layout",
     "navLayouts": {
-      "topCapsules": "macOS 27 Floating Glass Top Capsules",
-      "floatingSidebar": "Classic Apple Floating Glass Sidebar"
+      "topCapsules": "Floating Glass Top Capsules",
+      "floatingSidebar": "Classic Floating Glass Sidebar"
     },
     "densityLabel": "Spacing & Curvature Density",
     "densities": {
-      "comfortable": "Apple Comfortable",
+      "comfortable": "Comfortable",
       "compact": "Compact Pro"
     },
     "gradientThemes": {

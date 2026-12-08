@@ -760,12 +760,12 @@
     }
   },
   "appearanceStudio": {
-    "studioTitle": "macOS 外观工作室",
-    "studioDesc": "实时调校材质折射、明暗色彩、苹果强调色与空间布局，所有改动毫秒级即时生效。",
+    "studioTitle": "外观工作室",
+    "studioDesc": "实时调校材质折射、明暗色彩、主题强调色与空间布局，所有改动毫秒级即时生效。",
     "materialTitle": "视觉材质流派",
     "materials": {
       "liquidGlass": {
-        "name": "macOS 27 液态玻璃",
+        "name": "液态玻璃",
         "desc": "高折射光学高光边缘、柔彩流光底韵与原生毛玻璃层叠"
       },
       "frostedCrystal": {
@@ -783,9 +783,9 @@
       "light": "浅色日光",
       "dark": "深色暗夜"
     },
-    "accentTitle": "苹果系统强调色",
+    "accentTitle": "系统强调色",
     "accents": {
-      "appleBlue": "经典苹果蓝",
+      "appleBlue": "经典天蓝",
       "indigo": "星光靛紫",
       "violet": "极光魅紫",
       "emerald": "翡翠青绿",
@@ -802,17 +802,17 @@
     },
     "ambientGlow": "极光环境流光折射",
     "ambientGlowHelp": "在玻璃画布底层注入随强调色联动的微弱光学折射散射场",
-    "desktopVibrancy": "macOS 原生桌面透底（Vibrancy）",
+    "desktopVibrancy": "原生桌面透底（Vibrancy）",
     "desktopVibrancyHelp": "允许桌面壁纸柔和透入应用悬浮边栏与背景层（仅桌面端生效）",
     "layoutDensityTitle": "导航骨架与排版密度",
     "navLayoutLabel": "主导航栏形态",
     "navLayouts": {
-      "topCapsules": "macOS 27 悬浮玻璃胶囊顶栏",
-      "floatingSidebar": "Apple 经典悬浮毛玻璃左侧栏"
+      "topCapsules": "悬浮玻璃胶囊顶栏",
+      "floatingSidebar": "经典悬浮毛玻璃左侧栏"
     },
     "densityLabel": "界面空间与圆角密度",
     "densities": {
-      "comfortable": "苹果舒展圆润",
+      "comfortable": "舒展圆润",
       "compact": "紧凑高密工程"
     },
     "gradientThemes": {

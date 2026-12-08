@@ -91,15 +91,15 @@ describe('SettingsScreen', () => {
     expect(getUiPreferences().defaultLabConcurrency).not.toBe(8);
   });
 
-  it('switches macOS Appearance Studio materials, Apple accent colors, glass intensity, and navigation layout live', async () => {
+  it('switches Appearance Studio materials, accent colors, glass intensity, and navigation layout live', async () => {
     const user = userEvent.setup();
     renderSettings();
 
     expect(
-      await screen.findByRole('heading', { name: /macOS Appearance Studio/i }),
+      await screen.findByRole('heading', { name: /Appearance Studio/i }),
     ).toBeInTheDocument();
 
-    // Default material is macOS 27 Liquid Glass
+    // Default material is Liquid Glass
     expect(getUiPreferences().visualStyle).toBe('liquidGlass');
     expect(document.documentElement.dataset.style).toBe('liquidGlass');
 
@@ -108,7 +108,7 @@ describe('SettingsScreen', () => {
     expect(getUiPreferences().visualStyle).toBe('frostedCrystal');
     expect(document.documentElement.dataset.style).toBe('frostedCrystal');
 
-    // Switch Apple Accent Color to Starlight Indigo
+    // Switch Accent Color to Starlight Indigo
     await user.click(screen.getByRole('button', { name: /Starlight Indigo/i }));
     expect(getUiPreferences().accentColor).toBe('indigo');
     expect(document.documentElement.dataset.accent).toBe('indigo');
@@ -118,10 +118,10 @@ describe('SettingsScreen', () => {
     expect(getUiPreferences().glassIntensity).toBe('deep');
     expect(document.documentElement.dataset.glassIntensity).toBe('deep');
 
-    // Switch Navigation Layout to Classic Apple Floating Glass Sidebar
+    // Switch Navigation Layout to Classic Floating Glass Sidebar
     await user.click(
       screen.getByRole('button', {
-        name: /Classic Apple Floating Glass Sidebar/i,
+        name: /Classic Floating Glass Sidebar/i,
       }),
     );
     expect(getUiPreferences().navLayout).toBe('floatingSidebar');
@@ -133,7 +133,7 @@ describe('SettingsScreen', () => {
     renderSettings();
 
     expect(
-      await screen.findByRole('heading', { name: /macOS Appearance Studio/i }),
+      await screen.findByRole('heading', { name: /Appearance Studio/i }),
     ).toBeInTheDocument();
 
     // 1) Click the quick gradient swatch for Sunset (Dark Gradient)
