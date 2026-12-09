@@ -21,9 +21,7 @@ use std::time::Duration;
 use modelprobe_core::store::Store;
 use modelprobe_core::Language;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-#[cfg(target_os = "macos")]
-use tauri::WindowEvent;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use i18n::{t, M};
@@ -278,8 +276,6 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             commands::settings_get,

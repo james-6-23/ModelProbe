@@ -12,10 +12,9 @@
 //! it so every reopen is instant.
 
 use tauri::webview::PageLoadEvent;
-use tauri::{
-    AppHandle, LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, TitleBarStyle};
 
 pub const ABOUT_LABEL: &str = "about";
 
@@ -32,7 +31,7 @@ fn ensure_about_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         return Ok(win);
     }
 
-    let mut builder = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         ABOUT_LABEL,
         WebviewUrl::App("index.html?window=about".into()),
@@ -52,15 +51,13 @@ fn ensure_about_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         }
     });
 
+    // Same overlay titlebar treatment as the main window: the traffic
+    // lights float over the page instead of a native titlebar strip.
     #[cfg(target_os = "macos")]
-    {
-        // Same overlay titlebar treatment as the main window: the traffic
-        // lights float over the page instead of a native titlebar strip.
-        builder = builder
-            .title_bar_style(TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(LogicalPosition::new(18.0, 20.0));
-    }
+    let builder = builder
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(LogicalPosition::new(18.0, 20.0));
 
     builder.build()
 }
