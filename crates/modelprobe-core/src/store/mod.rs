@@ -152,6 +152,7 @@ impl Store {
         let write = Connection::open(path.as_ref())?;
         let read = Connection::open(path.as_ref())?;
         let store = Self::from_connections(write, read)?;
+        store.compact_on_open();
         // The DB holds plaintext keys, and so do its WAL/SHM sidecars (which
         // SQLite creates with the process umask, typically 0644).
         harden_db_files(path.as_ref());
@@ -181,6 +182,12 @@ impl Store {
         // In WAL mode NORMAL is still crash-safe for the database (a power cut
         // can lose only the last commits, never corrupt).
         write.pragma_update(None, "synchronous", "NORMAL")?;
+        // Checkpoint automatically around ~1 MB (256 * 4 KB pages) instead of
+        // letting the WAL grow to multi-megabyte sizes for small history sets,
+        // and bound per-connection page cache memory to 1 MB.
+        let _ = write.pragma_update(None, "wal_autocheckpoint", 256);
+        let _ = write.pragma_update(None, "cache_size", -1024);
+        let _ = read.pragma_update(None, "cache_size", -1024);
         // SQLite requires foreign_keys = OFF outside a transaction for a
         // migration that rebuilds a referenced table. `migrate()` runs
         // `PRAGMA foreign_key_check` before committing, and we enable
@@ -210,6 +217,31 @@ impl Store {
     /// policy as [`Self::lock`].
     fn reader(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.read.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reclaims fragmented freelist pages on startup (when >50% of pages are
+    /// free) and truncates any lingering multi-megabyte `-wal` sidecar back to 0.
+    fn compact_on_open(&self) {
+        let write = self.lock();
+        let _read = self.reader();
+        let _ = write.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let page_count: i64 = write
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        let freelist_count: i64 = write
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        if freelist_count >= 64 && freelist_count * 2 >= page_count {
+            let _ = write.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
+    /// Flushes and truncates the SQLite WAL file and runs lightweight query
+    /// planner maintenance. Safe to call after bulk deletes or on app exit.
+    pub fn checkpoint_truncate(&self) {
+        let write = self.lock();
+        let _read = self.reader();
+        let _ = write.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
     }
 
     // -----------------------------------------------------------------------
@@ -732,6 +764,49 @@ mod tests {
     fn timestamps_round_trip() {
         let now = Utc::now();
         assert_eq!(decode_ts(&encode_ts(now)).unwrap(), now);
+    }
+
+    #[test]
+    fn wal_checkpoint_and_open_compaction_reclaim_disk_space() {
+        let dir = tempdir();
+        let db_path = dir.join("modelprobe.sqlite");
+        let wal_path = dir.join("modelprobe.sqlite-wal");
+
+        let big_label = "x".repeat(16_384);
+        {
+            let store = Store::open(&db_path).unwrap();
+            for i in 0..30 {
+                store
+                    .save_endpoint_preset(SaveEndpointPresetInput {
+                        id: None,
+                        label: format!("preset-{i}-{big_label}"),
+                        base_url: "https://relay.example.com/v1".into(),
+                        raw_url_mode: false,
+                        protocol_hint: None,
+                        vendor_hint: None,
+                        auth: EndpointAuth::None,
+                    })
+                    .unwrap();
+            }
+            for p in store.list_endpoint_presets().unwrap() {
+                store.delete_endpoint_preset(&p.id).unwrap();
+            }
+            store.checkpoint_truncate();
+            let wal_len = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+            assert_eq!(
+                wal_len, 0,
+                "checkpoint_truncate must truncate -wal to 0 bytes"
+            );
+        }
+
+        // Re-opening compacts >50% freelist pages via VACUUM.
+        let size_before = std::fs::metadata(&db_path).unwrap().len();
+        let _reopened = Store::open(&db_path).unwrap();
+        let size_after = std::fs::metadata(&db_path).unwrap().len();
+        assert!(
+            size_after < size_before,
+            "expected compacted sqlite file ({size_after} < {size_before})"
+        );
     }
 
     pub(crate) fn tempdir() -> std::path::PathBuf {

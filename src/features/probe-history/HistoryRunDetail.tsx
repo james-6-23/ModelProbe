@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Claude, DeepSeek, Gemini, Ollama, OpenAI } from '@lobehub/icons';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -15,7 +14,6 @@ import {
   Code2,
   Coins,
   Copy,
-  Cpu,
   FileJson,
   FlaskConical,
   GitCompareArrows,
@@ -49,6 +47,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import {
   MarkdownContent,
   stripMarkdownPreview,
@@ -113,30 +112,6 @@ function average(values: Array<number | null>): number | null {
   const nums = values.filter((v): v is number => v !== null);
   if (nums.length === 0) return null;
   return nums.reduce((a, b) => a + b, 0) / nums.length;
-}
-
-function ModelFamilyIcon({ modelId }: { modelId: string }) {
-  const lower = modelId.toLowerCase();
-  if (lower.includes('claude') || lower.includes('anthropic')) {
-    return <Claude.Color size={13} />;
-  }
-  if (lower.includes('gemini') || lower.includes('gemma')) {
-    return <Gemini.Color size={13} />;
-  }
-  if (lower.includes('deepseek')) {
-    return <DeepSeek.Color size={13} />;
-  }
-  if (
-    lower.includes('gpt') ||
-    lower.includes('codex') ||
-    /^o[134]/.test(lower)
-  ) {
-    return <OpenAI size={13} />;
-  }
-  if (lower.includes('qwen') || lower.includes('llama')) {
-    return <Ollama size={13} />;
-  }
-  return <Cpu className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />;
 }
 
 function MetaItem({
@@ -239,7 +214,7 @@ function ResultRow({
             <XCircle className="h-3.5 w-3.5 shrink-0 text-status-dead" />
           )}
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border/55 bg-background/70">
-            <ModelFamilyIcon modelId={result.modelId} />
+            <ModelBrandIcon modelId={result.modelId} size={13} />
           </span>
 
           <div className="min-w-0 flex-1">

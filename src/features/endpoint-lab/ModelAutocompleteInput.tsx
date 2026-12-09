@@ -1,35 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Claude, DeepSeek, Gemini, Ollama, OpenAI } from '@lobehub/icons';
-import { Cpu, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { getIpc } from '@/lib/ipc';
 import type { CatalogModel, ProtocolKind } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { formatContextWindow, formatModelCost } from './catalogUtils';
-
-function MiniFamilyIcon({ modelId }: { modelId: string }) {
-  const lower = modelId.toLowerCase();
-  if (lower.includes('claude') || lower.includes('anthropic')) {
-    return <Claude.Color size={13} />;
-  }
-  if (lower.includes('gemini') || lower.includes('gemma')) {
-    return <Gemini.Color size={13} />;
-  }
-  if (lower.includes('deepseek')) {
-    return <DeepSeek.Color size={13} />;
-  }
-  if (
-    lower.includes('gpt') ||
-    lower.includes('codex') ||
-    /^o[134]/.test(lower)
-  ) {
-    return <OpenAI size={13} />;
-  }
-  if (lower.includes('qwen') || lower.includes('llama')) {
-    return <Ollama size={13} />;
-  }
-  return <Cpu className="h-3 w-3 text-muted-foreground" aria-hidden />;
-}
 
 /** Split multi-entry manual input (`a, b, par`) into `{ prefix: "a, b, ", token: "par" }`. */
 function extractLastToken(raw: string): { prefix: string; token: string } {
@@ -274,7 +250,7 @@ export function ModelAutocompleteInput({
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border/50 bg-background/70">
-                      <MiniFamilyIcon modelId={m.id} />
+                      <ModelBrandIcon modelId={m.id} size={13} />
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

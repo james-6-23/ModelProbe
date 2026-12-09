@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Claude, DeepSeek, Gemini, Ollama, OpenAI } from '@lobehub/icons';
-import { AlertTriangle, CheckCircle2, Cpu, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import {
   Tooltip,
   TooltipContent,
@@ -39,33 +39,7 @@ export function ModelFamilyMiniIcon({
   modelId: string;
   size?: number;
 }) {
-  const lower = modelId.toLowerCase();
-  if (lower.includes('claude') || lower.includes('anthropic')) {
-    return <Claude.Color size={size} />;
-  }
-  if (lower.includes('gemini') || lower.includes('gemma')) {
-    return <Gemini.Color size={size} />;
-  }
-  if (lower.includes('deepseek')) {
-    return <DeepSeek.Color size={size} />;
-  }
-  if (
-    lower.includes('gpt') ||
-    lower.includes('codex') ||
-    /^o[134]/.test(lower)
-  ) {
-    return <OpenAI size={size} />;
-  }
-  if (lower.includes('qwen') || lower.includes('llama')) {
-    return <Ollama size={size} />;
-  }
-  return (
-    <Cpu
-      style={{ width: size, height: size }}
-      className="shrink-0 text-muted-foreground"
-      aria-hidden
-    />
-  );
+  return <ModelBrandIcon modelId={modelId} size={size} />;
 }
 
 export function parseCompactSummaryModels(

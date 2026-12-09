@@ -1,4 +1,6 @@
-import { Claude, Gemini, OpenAI } from '@lobehub/icons';
+import Claude from '@lobehub/icons/es/Claude';
+import Gemini from '@lobehub/icons/es/Gemini';
+import OpenAI from '@lobehub/icons/es/OpenAI';
 import { Sparkles, Zap } from 'lucide-react';
 import {
   Tooltip,

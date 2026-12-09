@@ -472,12 +472,17 @@ impl Store {
     /// Delete every run (pinned ones only when `include_pinned`). Returns the
     /// number of runs removed.
     pub fn clear_probe_runs(&self, include_pinned: bool) -> Result<usize> {
-        let conn = self.lock();
-        let affected = if include_pinned {
-            conn.execute("DELETE FROM probe_runs", [])?
-        } else {
-            conn.execute("DELETE FROM probe_runs WHERE pinned = 0", [])?
+        let affected = {
+            let conn = self.lock();
+            if include_pinned {
+                conn.execute("DELETE FROM probe_runs", [])?
+            } else {
+                conn.execute("DELETE FROM probe_runs WHERE pinned = 0", [])?
+            }
         };
+        if affected > 0 {
+            self.checkpoint_truncate();
+        }
         Ok(affected)
     }
 }
