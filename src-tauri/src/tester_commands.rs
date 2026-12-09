@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
 use modelprobe_core::tester::{
-    chat_stream, detect_endpoint, extract_host, parse_endpoint_input, peek_clipboard_text,
-    run_probe_batch, BalanceSnapshot, BatchProbeOptions, CapabilityKey, CatalogModel, ChatMessage,
-    ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest, DetectedEndpoint, EndpointAuth,
+    chat_stream, detect_endpoint, extract_host, parse_endpoint_input, run_probe_batch,
+    BalanceSnapshot, BatchProbeOptions, CapabilityKey, CatalogModel, ChatMessage, ChatStreamEvent,
+    ChatStreamRequest, DetectEndpointRequest, DetectedEndpoint, EndpointAuth,
     EndpointPresetSummary, ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput,
     ProbeErrorCategory, ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus,
     ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
@@ -152,16 +152,6 @@ impl RunCleanupGuard {
 impl Drop for RunCleanupGuard {
     fn drop(&mut self) {
         remove_run_in(&self.shared.tester_runs, &self.run_id);
-    }
-}
-
-fn empty_clipboard_peek() -> TesterClipboardPeek {
-    TesterClipboardPeek {
-        detected: false,
-        host: None,
-        key_count: 0,
-        vendor_hint: None,
-        protocol_hint: None,
     }
 }
 
@@ -606,75 +596,19 @@ pub async fn tester_chat_stream(
     Ok(TesterChatStreamResult { run_id })
 }
 
-fn read_system_clipboard_text() -> Option<String> {
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        if let Ok(text) = clipboard.get_text() {
-            if !text.is_empty() {
-                return Some(text);
-            }
-        }
-    }
-    // On macOS, rich/HTML pasteboard entries occasionally fail arboard's UTF-8
-    // read; fall back to `pbpaste` only when arboard fails.
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(output) = std::process::Command::new("pbpaste").output() {
-            if output.status.success() {
-                if let Ok(text) = String::from_utf8(output.stdout) {
-                    if !text.is_empty() {
-                        return Some(text);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Last clipboard peek, keyed by a hash of the text it was computed from. The
-/// Lab polls the clipboard every few seconds, so when the content is unchanged
-/// we return the cached summary and skip the parse entirely.
-static CLIPBOARD_PEEK_CACHE: Mutex<Option<(u64, TesterClipboardPeek)>> = Mutex::new(None);
-
-fn clipboard_peek_for(text: &str) -> TesterClipboardPeek {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    let key = hasher.finish();
-
-    if let Ok(cache) = CLIPBOARD_PEEK_CACHE.lock() {
-        if let Some((cached_key, cached)) = cache.as_ref() {
-            if *cached_key == key {
-                return cached.clone();
-            }
-        }
-    }
-
-    let peek = peek_clipboard_text(text);
-    if let Ok(mut cache) = CLIPBOARD_PEEK_CACHE.lock() {
-        *cache = Some((key, peek.clone()));
-    }
-    peek
+#[tauri::command]
+pub async fn tester_peek_clipboard(app: AppHandle) -> Result<TesterClipboardPeek, String> {
+    Ok(crate::clipboard::peek_clipboard(&app).await)
 }
 
 #[tauri::command]
-pub async fn tester_peek_clipboard() -> Result<TesterClipboardPeek, String> {
-    let peek = tokio::task::spawn_blocking(|| {
-        let Some(text) = read_system_clipboard_text() else {
-            return empty_clipboard_peek();
-        };
-        clipboard_peek_for(&text)
-    })
-    .await
-    .unwrap_or_else(|_| empty_clipboard_peek());
-    Ok(peek)
-}
-
-#[tauri::command]
-pub async fn tester_consume_clipboard() -> Result<Option<ParsedEndpointInput>, String> {
-    let parsed = tokio::task::spawn_blocking(|| {
-        let text = read_system_clipboard_text()?;
+pub async fn tester_consume_clipboard(
+    app: AppHandle,
+) -> Result<Option<ParsedEndpointInput>, String> {
+    let Some(text) = crate::clipboard::read_clipboard_text_fresh(&app).await else {
+        return Ok(None);
+    };
+    let parsed = tokio::task::spawn_blocking(move || {
         let parsed = parse_endpoint_input(&text);
         if parsed.base_url.is_none() && parsed.api_keys.is_empty() {
             None
@@ -689,20 +623,19 @@ pub async fn tester_consume_clipboard() -> Result<Option<ParsedEndpointInput>, S
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn tester_copy_report(
+    app: AppHandle,
     shared: State<'_, Arc<Shared>>,
     input: TesterCopyReportInput,
 ) -> Result<OkResult, String> {
     let s = shared.inner().clone();
-    run_blocking(&s, {
+    let lang = s.settings().language;
+    let final_text = run_blocking(&s, {
         let s = s.clone();
-        move || {
-            let lang = s.settings().language;
-            let final_text = assemble_report_text(&s.store, &input).map_err(|e| ui(&s, e))?;
-            crate::commands::write_clipboard(lang, final_text)?;
-            Ok(OkResult { ok: true })
-        }
+        move || assemble_report_text(&s.store, &input).map_err(|e| ui(&s, e))
     })
-    .await
+    .await?;
+    crate::clipboard::write_clipboard_text(&app, lang, final_text).await?;
+    Ok(OkResult { ok: true })
 }
 
 #[tauri::command]

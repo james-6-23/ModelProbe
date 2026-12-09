@@ -4,22 +4,12 @@
 use std::sync::Arc;
 
 use modelprobe_core::tester::{test_proxy_connectivity, ProxyConfig, ProxyTestOutcome};
-use modelprobe_core::Language;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::events::{UiNavigatePayload, EV_SETTINGS_UPDATED, EV_UI_NAVIGATE};
 use crate::settings::Settings;
 use crate::state::Shared;
-
-pub(crate) fn write_clipboard(lang: Language, text: String) -> Result<(), String> {
-    let mut clipboard = arboard::Clipboard::new()
-        .map_err(|e| crate::i18n::t(lang, crate::i18n::M::ClipboardFailed(&e.to_string())))?;
-    clipboard
-        .set_text(text)
-        .map_err(|e| crate::i18n::t(lang, crate::i18n::M::ClipboardFailed(&e.to_string())))?;
-    Ok(())
-}
 
 #[tauri::command]
 pub fn settings_get(shared: State<'_, Arc<Shared>>) -> Result<Settings, String> {

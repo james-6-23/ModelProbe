@@ -5,6 +5,7 @@
 //! it stays runnable via `modelprobe-cli` and testable without a WebView.
 //! What is here is the window, the app menu, and the IPC surface.
 
+mod clipboard;
 mod commands;
 mod events;
 mod i18n;
@@ -13,7 +14,8 @@ mod state;
 mod tester_commands;
 mod tray;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use modelprobe_core::store::Store;
 use modelprobe_core::Language;
@@ -26,7 +28,31 @@ use tauri_plugin_opener::OpenerExt;
 use i18n::{t, M};
 use state::Shared;
 
+static DESKTOP_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn init_compact_tokio_runtime() -> &'static tokio::runtime::Runtime {
+    DESKTOP_RUNTIME.get_or_init(|| {
+        // Bound async I/O workers to 2..=4 instead of 1-per-core (10..32 on
+        // modern desktops) and expire idle blocking threads after 15 seconds.
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .max_blocking_threads(8)
+            .thread_keep_alive(Duration::from_secs(15))
+            .thread_name("mp-worker")
+            .enable_all()
+            .build()
+            .expect("failed to initialize ModelProbe Tokio runtime");
+        tauri::async_runtime::set(rt.handle().clone());
+        rt
+    })
+}
+
 pub fn run() {
+    let _rt_guard = init_compact_tokio_runtime().enter();
+
     tauri::Builder::default()
         // Must be first per the plugin's own docs: a second launch has to be
         // able to hand off to the first before anything else initialises.
@@ -283,6 +309,7 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { .. } => {
                 let shared = app.state::<Arc<Shared>>().inner().clone();
                 tester_commands::cancel_all_runs(&shared);
+                shared.store.checkpoint_truncate();
             }
             _ => {}
         });

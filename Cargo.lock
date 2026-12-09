@@ -2632,6 +2632,7 @@ dependencies = [
  "chrono",
  "log",
  "modelprobe-core",
+ "objc2-app-kit",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

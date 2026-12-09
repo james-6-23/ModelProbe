@@ -362,7 +362,11 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const clipboardPeekSig = (peek: TesterClipboardPeek) =>
     `${peek.host ?? ''}|${peek.keyCount}|${peek.vendorHint ?? ''}|${peek.protocolHint ?? ''}`;
 
+  const clipboardPeekInFlightRef = useRef(false);
+
   const refreshClipboardPeek = useCallback(async () => {
+    if (clipboardPeekInFlightRef.current) return;
+    clipboardPeekInFlightRef.current = true;
     try {
       const peek = await getIpc().testerPeekClipboard();
       setClipboardPeek((prev) => {
@@ -390,6 +394,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       }
     } catch {
       /* clipboard may be unavailable */
+    } finally {
+      clipboardPeekInFlightRef.current = false;
     }
   }, []);
 
@@ -403,8 +409,15 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       return;
     }
     void refreshClipboardPeek();
+    const windowFocusedRef = {
+      current: typeof document !== 'undefined' ? document.hasFocus() : true,
+    };
     const onFocus = () => {
+      windowFocusedRef.current = true;
       void refreshClipboardPeek();
+    };
+    const onBlur = () => {
+      windowFocusedRef.current = false;
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -412,6 +425,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       }
     };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     let unlistenTauriFocus: (() => void) | null = null;
@@ -422,6 +436,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       void import('@tauri-apps/api/window')
         .then(({ getCurrentWindow }) =>
           getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+            windowFocusedRef.current = focused;
             if (focused) {
               void refreshClipboardPeek();
             }
@@ -438,11 +453,13 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           /* ignore outside Tauri */
         });
 
-      // Focus and visibility changes already refresh the peek immediately, so
-      // this interval only catches copies made while the window stays focused.
-      // Every poll is an IPC round trip (slower on WebView2), so keep it sparse.
+      // Only poll while the window is actively focused; background / hidden
+      // windows sleep with zero IPC wakeups and refresh immediately on focus.
       pollTimer = window.setInterval(() => {
-        if (document.visibilityState === 'visible') {
+        if (
+          windowFocusedRef.current &&
+          document.visibilityState === 'visible'
+        ) {
           void refreshClipboardPeek();
         }
       }, 5000);
@@ -451,6 +468,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     return () => {
       disposed = true;
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (unlistenTauriFocus) unlistenTauriFocus();
       if (pollTimer !== null) window.clearInterval(pollTimer);

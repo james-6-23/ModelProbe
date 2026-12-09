@@ -23,8 +23,12 @@ use super::ProtocolKind;
 
 pub const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
 pub const CATALOG_CACHE_FILENAME: &str = "models_dev_cache.json";
-pub const CATALOG_SCHEMA_VERSION: u32 = 1;
+pub const CATALOG_SCHEMA_VERSION: u32 = 2;
+const LEGACY_CATALOG_SCHEMA_VERSION: u32 = 1;
 pub const CATALOG_TTL_SECS: i64 = 24 * 60 * 60;
+/// Maximum models retained per uncurated third-party aggregator gateway
+/// (plus any model whose canonical ID does not exist in primary providers).
+const MAX_UNCURATED_GATEWAY_MODELS: usize = 6;
 
 const EMBEDDED_FALLBACK_JSON: &str = include_str!("models_catalog_fallback.json");
 
@@ -45,6 +49,44 @@ const FIRST_PARTY_PROVIDERS: &[&str] = &[
     "mistral",
     "cohere",
     "stepfun",
+];
+
+/// Primary first-party labs and major developer platforms whose full model
+/// catalogs are retained without aggregator cap.
+const CURATED_FULL_PROVIDERS: &[&str] = &[
+    "openai",
+    "anthropic",
+    "google",
+    "deepseek",
+    "xai",
+    "openrouter",
+    "groq",
+    "nvidia",
+    "siliconflow",
+    "alibaba",
+    "alibaba-cn",
+    "mistral",
+    "huggingface",
+    "moonshotai",
+    "moonshotai-cn",
+    "zhipuai",
+    "zai",
+    "minimax",
+    "minimax-cn",
+    "togetherai",
+    "fireworks-ai",
+    "perplexity",
+    "cohere",
+    "stepfun",
+    "cerebras",
+    "deepinfra",
+    "github-models",
+    "azure",
+    "google-vertex",
+    "cloudflare-workers-ai",
+    "302ai",
+    "aihubmix",
+    "poe",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,13 +189,27 @@ pub struct ModelsCatalogRecommendations {
     pub meta: ModelsCatalogMeta,
 }
 
+#[derive(Debug, Clone)]
+struct ProviderEntry {
+    id: String,
+    name: String,
+    api: Option<String>,
+    npm: Option<String>,
+    indices: Vec<usize>,
+}
+
 /// Immutable indexed snapshot of the `models.dev` catalog.
+///
+/// Stores each [`CatalogModel`] once in `all_models` (no duplicate provider
+/// tree in memory) and resolves provider-scoped lookups via `providers` slices.
 #[derive(Debug)]
 pub struct ModelsCatalog {
-    snapshot: CompactCatalogSnapshot,
+    version: u32,
+    source: CatalogSource,
+    etag: Option<String>,
+    fetched_at: Option<String>,
+    providers: HashMap<String, ProviderEntry>,
     all_models: Vec<CatalogModel>,
-    provider_indices: HashMap<String, Vec<usize>>,
-    by_provider_model: HashMap<(String, String), usize>,
     by_model_id: HashMap<String, usize>,
     by_bare_id: HashMap<String, usize>,
     host_to_provider: HashMap<String, String>,
@@ -167,53 +223,76 @@ impl ModelsCatalog {
         Self::from_snapshot(snapshot)
     }
 
-    /// Build an indexed catalog from a compact snapshot.
+    /// Build an indexed, deduplicated catalog from a compact snapshot,
+    /// consuming the snapshot so models are never cloned twice in memory.
     pub fn from_snapshot(mut snapshot: CompactCatalogSnapshot) -> Self {
-        let mut all_models = Vec::new();
-        let mut provider_indices: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut by_provider_model: HashMap<(String, String), usize> = HashMap::new();
-        let mut by_model_id: HashMap<String, usize> = HashMap::new();
-        let mut by_bare_id: HashMap<String, usize> = HashMap::new();
+        compact_snapshot_in_place(&mut snapshot);
+
+        let total_models: usize = snapshot.providers.values().map(|p| p.models.len()).sum();
+        let provider_count = snapshot.providers.len();
+
+        let mut all_models = Vec::with_capacity(total_models);
+        let mut providers: HashMap<String, ProviderEntry> = HashMap::with_capacity(provider_count);
+        let mut by_model_id: HashMap<String, usize> = HashMap::with_capacity(total_models / 2 + 16);
+        let mut by_bare_id: HashMap<String, usize> = HashMap::with_capacity(total_models / 2 + 16);
         let mut host_to_provider: HashMap<String, String> = HashMap::new();
 
-        for (pid, provider) in &mut snapshot.providers {
+        for (pid, mut provider) in snapshot.providers {
             provider.models.sort_by(compare_models_freshness);
+            let pid_lower = pid.to_ascii_lowercase();
 
             if let Some(api) = provider.api.as_deref() {
                 if let Some(host) = extract_host(api) {
-                    // Prefer first-party providers if multiple share a host.
-                    host_to_provider
-                        .entry(host.to_ascii_lowercase())
-                        .or_insert_with(|| pid.clone());
+                    let host_key = host.to_ascii_lowercase();
+                    match host_to_provider.get(&host_key) {
+                        Some(existing)
+                            if provider_priority(existing) <= provider_priority(&pid_lower) => {}
+                        _ => {
+                            host_to_provider.insert(host_key, pid_lower.clone());
+                        }
+                    }
                 }
             }
 
             let mut indices = Vec::with_capacity(provider.models.len());
-            for model in &provider.models {
+            for model in provider.models {
                 let idx = all_models.len();
-                all_models.push(model.clone());
+                let lower_id = model.id.to_ascii_lowercase();
+                let bare = canonical_lookup_key(&lower_id);
+                all_models.push(model);
                 indices.push(idx);
 
-                let lower_id = model.id.to_ascii_lowercase();
-                by_provider_model
-                    .entry((pid.to_ascii_lowercase(), lower_id.clone()))
-                    .or_insert(idx);
-
-                update_best_lookup(&mut by_model_id, lower_id.clone(), idx, &all_models);
-
-                let bare = canonical_lookup_key(&lower_id);
+                update_best_lookup(&mut by_model_id, lower_id, idx, &all_models);
                 if !bare.is_empty() {
                     update_best_lookup(&mut by_bare_id, bare, idx, &all_models);
                 }
             }
-            provider_indices.insert(pid.to_ascii_lowercase(), indices);
+
+            providers.insert(
+                pid_lower,
+                ProviderEntry {
+                    id: provider.id,
+                    name: provider.name,
+                    api: provider.api,
+                    npm: provider.npm,
+                    indices,
+                },
+            );
         }
 
+        all_models.shrink_to_fit();
+        providers.shrink_to_fit();
+        by_model_id.shrink_to_fit();
+        by_bare_id.shrink_to_fit();
+        host_to_provider.shrink_to_fit();
+
         Self {
-            snapshot,
+            version: CATALOG_SCHEMA_VERSION,
+            source: snapshot.source,
+            etag: snapshot.etag,
+            fetched_at: snapshot.fetched_at,
+            providers,
             all_models,
-            provider_indices,
-            by_provider_model,
             by_model_id,
             by_bare_id,
             host_to_provider,
@@ -372,26 +451,55 @@ impl ModelsCatalog {
         Ok(Self::from_snapshot(snapshot))
     }
 
-    pub fn snapshot(&self) -> &CompactCatalogSnapshot {
-        &self.snapshot
+    /// Materialize a serializable [`CompactCatalogSnapshot`] on demand for disk cache persistence.
+    pub fn to_snapshot(&self) -> CompactCatalogSnapshot {
+        let mut providers = BTreeMap::new();
+        for entry in self.providers.values() {
+            let models: Vec<CatalogModel> = entry
+                .indices
+                .iter()
+                .filter_map(|&idx| self.all_models.get(idx).cloned())
+                .collect();
+            providers.insert(
+                entry.id.clone(),
+                CatalogProvider {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    api: entry.api.clone(),
+                    npm: entry.npm.clone(),
+                    models,
+                },
+            );
+        }
+        CompactCatalogSnapshot {
+            version: self.version,
+            source: self.source,
+            etag: self.etag.clone(),
+            fetched_at: self.fetched_at.clone(),
+            providers,
+        }
+    }
+
+    pub fn etag(&self) -> Option<&str> {
+        self.etag.as_deref()
     }
 
     pub fn meta(&self) -> ModelsCatalogMeta {
         ModelsCatalogMeta {
-            source: self.snapshot.source,
-            fetched_at: self.snapshot.fetched_at.clone(),
-            etag: self.snapshot.etag.clone(),
-            provider_count: self.snapshot.providers.len(),
+            source: self.source,
+            fetched_at: self.fetched_at.clone(),
+            etag: self.etag.clone(),
+            provider_count: self.providers.len(),
             model_count: self.all_models.len(),
             stale: self.is_stale(),
         }
     }
 
     pub fn is_stale(&self) -> bool {
-        if self.snapshot.source == CatalogSource::Bundled {
+        if self.source == CatalogSource::Bundled {
             return true;
         }
-        let Some(fetched) = self.snapshot.fetched_at.as_deref() else {
+        let Some(fetched) = self.fetched_at.as_deref() else {
             return true;
         };
         let Ok(dt) = DateTime::parse_from_rfc3339(fetched) else {
@@ -411,7 +519,7 @@ impl ModelsCatalog {
             if let Some(host) = extract_host(url) {
                 let host_lower = host.to_ascii_lowercase();
                 if let Some(known) = map_known_host_to_provider(&host_lower) {
-                    if self.provider_indices.contains_key(known) {
+                    if self.providers.contains_key(known) {
                         return Some(known.to_string());
                     }
                 }
@@ -423,12 +531,24 @@ impl ModelsCatalog {
 
         if let Some(hint) = vendor_hint.map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(mapped) = map_vendor_hint_to_provider(&hint.to_ascii_lowercase()) {
-                if self.provider_indices.contains_key(mapped) {
+                if self.providers.contains_key(mapped) {
                     return Some(mapped.to_string());
                 }
             }
         }
 
+        None
+    }
+
+    fn lookup_in_provider(&self, pid_lower: &str, model_lower: &str) -> Option<&CatalogModel> {
+        let entry = self.providers.get(pid_lower)?;
+        for &idx in &entry.indices {
+            if let Some(m) = self.all_models.get(idx) {
+                if m.id.eq_ignore_ascii_case(model_lower) {
+                    return Some(m);
+                }
+            }
+        }
         None
     }
 
@@ -447,17 +567,14 @@ impl ModelsCatalog {
         let lower = trimmed.to_ascii_lowercase();
 
         if let Some(pid) = self.resolve_provider_id(base_url, vendor_hint) {
-            if let Some(&idx) = self.by_provider_model.get(&(pid.clone(), lower.clone())) {
-                return self.all_models.get(idx);
+            if let Some(found) = self.lookup_in_provider(&pid, &lower) {
+                return Some(found);
             }
             // Some endpoints prefix models with `models/` (Gemini) or `<org>/`
             let stripped = strip_model_namespace(&lower);
             if stripped != lower {
-                if let Some(&idx) = self
-                    .by_provider_model
-                    .get(&(pid.clone(), stripped.to_string()))
-                {
-                    return self.all_models.get(idx);
+                if let Some(found) = self.lookup_in_provider(&pid, stripped) {
+                    return Some(found);
                 }
             }
         }
@@ -496,7 +613,6 @@ impl ModelsCatalog {
         let (models, matched_provider_id, matched_provider_name) = if let Some(pid) = matched_pid {
             let picked = self.pick_latest_for_provider(&pid, limit, None);
             let pname = self
-                .snapshot
                 .providers
                 .get(&pid)
                 .map(|p| p.name.clone())
@@ -552,28 +668,26 @@ impl ModelsCatalog {
 
         let mut scored: Vec<(i32, &str, usize)> = Vec::new();
         for (idx, m) in self.all_models.iter().enumerate() {
-            let id_lower = m.id.to_ascii_lowercase();
-            let name_lower = m.name.to_ascii_lowercase();
-            let prov_lower = m.provider_name.to_ascii_lowercase();
-
             if !tokens.iter().all(|tok| {
-                id_lower.contains(tok) || name_lower.contains(tok) || prov_lower.contains(tok)
+                contains_ignore_ascii_case(&m.id, tok)
+                    || contains_ignore_ascii_case(&m.name, tok)
+                    || contains_ignore_ascii_case(&m.provider_name, tok)
             }) {
                 continue;
             }
 
             let mut score: i32 = 0;
-            if id_lower == trimmed {
+            if m.id.eq_ignore_ascii_case(&trimmed) {
                 score += 1200;
-            } else if id_lower.starts_with(&trimmed) {
+            } else if starts_with_ignore_ascii_case(&m.id, &trimmed) {
                 score += 700;
-            } else if strip_model_namespace(&id_lower).starts_with(&trimmed) {
+            } else if starts_with_ignore_ascii_case(strip_model_namespace(&m.id), &trimmed) {
                 score += 620;
-            } else if id_lower.contains(&trimmed) {
+            } else if contains_ignore_ascii_case(&m.id, &trimmed) {
                 score += 400;
-            } else if name_lower.starts_with(&trimmed) {
+            } else if starts_with_ignore_ascii_case(&m.name, &trimmed) {
                 score += 320;
-            } else if name_lower.contains(&trimmed) {
+            } else if contains_ignore_ascii_case(&m.name, &trimmed) {
                 score += 220;
             } else {
                 score += 120;
@@ -603,7 +717,7 @@ impl ModelsCatalog {
             if m.text_output && !m.non_text_output {
                 score += 60;
             }
-            if is_noisy_variant_id(&id_lower) {
+            if is_noisy_variant_id_case_insensitive(&m.id) {
                 score -= 90;
             }
 
@@ -696,9 +810,10 @@ impl ModelsCatalog {
         limit: usize,
         extra_filter: Option<fn(&CatalogModel) -> bool>,
     ) -> Vec<CatalogModel> {
-        let Some(indices) = self.provider_indices.get(&provider_id.to_ascii_lowercase()) else {
+        let Some(entry) = self.providers.get(&provider_id.to_ascii_lowercase()) else {
             return Vec::new();
         };
+        let indices = &entry.indices;
 
         let candidates: Vec<&CatalogModel> = indices
             .iter()
@@ -816,7 +931,7 @@ impl ModelsCatalogService {
             .header(reqwest::header::ACCEPT, "application/json")
             .header(reqwest::header::USER_AGENT, "Keypool/0.1 (models.dev sync)");
 
-        if let Some(etag) = current.snapshot().etag.as_deref() {
+        if let Some(etag) = current.etag() {
             req = req.header(reqwest::header::IF_NONE_MATCH, etag);
         }
 
@@ -824,7 +939,7 @@ impl ModelsCatalogService {
         let now_rfc3339 = Utc::now().to_rfc3339();
 
         if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
-            let mut updated_snapshot = current.snapshot().clone();
+            let mut updated_snapshot = current.to_snapshot();
             updated_snapshot.source = CatalogSource::Cache;
             updated_snapshot.fetched_at = Some(now_rfc3339);
             if let Err(err) = save_to_disk(&self.cache_path, &updated_snapshot) {
@@ -848,7 +963,7 @@ impl ModelsCatalogService {
         let body = resp.text().await?;
         let parsed = ModelsCatalog::from_models_dev_api_json(&body, etag, Some(now_rfc3339))?;
 
-        if let Err(err) = save_to_disk(&self.cache_path, parsed.snapshot()) {
+        if let Err(err) = save_to_disk(&self.cache_path, &parsed.to_snapshot()) {
             tracing::warn!(error = %err, "failed to persist models.dev cache to disk");
         }
 
@@ -879,11 +994,20 @@ pub fn set_global_catalog(catalog: Arc<ModelsCatalog>) {
 fn load_from_disk(path: &Path) -> Option<ModelsCatalog> {
     let raw = std::fs::read_to_string(path).ok()?;
     let mut snapshot: CompactCatalogSnapshot = serde_json::from_str(&raw).ok()?;
-    if snapshot.version != CATALOG_SCHEMA_VERSION || snapshot.providers.is_empty() {
+    if (snapshot.version != CATALOG_SCHEMA_VERSION
+        && snapshot.version != LEGACY_CATALOG_SCHEMA_VERSION)
+        || snapshot.providers.is_empty()
+    {
         return None;
     }
+    let needs_upgrade = snapshot.version != CATALOG_SCHEMA_VERSION;
     snapshot.source = CatalogSource::Cache;
-    Some(ModelsCatalog::from_snapshot(snapshot))
+    let catalog = ModelsCatalog::from_snapshot(snapshot);
+    if needs_upgrade {
+        // Rewrite legacy uncompacted v1 cache (~4 MB) into the compact v2 layout (~500 KB).
+        let _ = save_to_disk(path, &catalog.to_snapshot());
+    }
+    Some(catalog)
 }
 
 fn save_to_disk(path: &Path, snapshot: &CompactCatalogSnapshot) -> anyhow::Result<()> {
@@ -898,6 +1022,89 @@ fn save_to_disk(path: &Path, snapshot: &CompactCatalogSnapshot) -> anyhow::Resul
 }
 
 // ── Filtering, Normalization & Ranking Helpers ──────────────────────────────
+
+fn is_curated_full_provider(pid: &str) -> bool {
+    CURATED_FULL_PROVIDERS
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(pid))
+}
+
+/// Prunes thousands of redundant copycat model entries from uncurated third-party
+/// aggregator gateways while preserving:
+/// - 100% of curated first-party and major platform providers,
+/// - every provider's host mapping and top `MAX_UNCURATED_GATEWAY_MODELS` freshest models,
+/// - any model whose canonical bare ID does not already exist in a curated provider.
+fn compact_snapshot_in_place(snapshot: &mut CompactCatalogSnapshot) {
+    snapshot.version = CATALOG_SCHEMA_VERSION;
+
+    let mut known_bare_ids: HashSet<String> = HashSet::new();
+    for (pid, provider) in &snapshot.providers {
+        if is_curated_full_provider(pid) {
+            for m in &provider.models {
+                let bare = canonical_lookup_key(&m.id.to_ascii_lowercase());
+                if !bare.is_empty() {
+                    known_bare_ids.insert(bare);
+                }
+            }
+        }
+    }
+
+    for (pid, provider) in &mut snapshot.providers {
+        if is_curated_full_provider(pid) || provider.models.len() <= MAX_UNCURATED_GATEWAY_MODELS {
+            continue;
+        }
+        provider.models.sort_by(compare_models_freshness);
+        let old_models = std::mem::take(&mut provider.models);
+        let mut kept = Vec::with_capacity(MAX_UNCURATED_GATEWAY_MODELS);
+        for m in old_models {
+            if kept.len() < MAX_UNCURATED_GATEWAY_MODELS {
+                let bare = canonical_lookup_key(&m.id.to_ascii_lowercase());
+                if !bare.is_empty() {
+                    known_bare_ids.insert(bare);
+                }
+                kept.push(m);
+                continue;
+            }
+            let bare = canonical_lookup_key(&m.id.to_ascii_lowercase());
+            if !bare.is_empty() && known_bare_ids.insert(bare) {
+                kept.push(m);
+            }
+        }
+        provider.models = kept;
+    }
+}
+
+#[inline]
+fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
+    let n = needle_lower.as_bytes();
+    let h = haystack.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix_lower: &str) -> bool {
+    let p = prefix_lower.as_bytes();
+    let h = haystack.as_bytes();
+    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
+}
+
+fn is_noisy_variant_id_case_insensitive(id: &str) -> bool {
+    if starts_with_ignore_ascii_case(id, "stealth/")
+        || contains_ignore_ascii_case(id, ":free")
+        || contains_ignore_ascii_case(id, ":beta")
+    {
+        return true;
+    }
+    NOISY_VARIANT_SUBSTRINGS
+        .iter()
+        .any(|pat| contains_ignore_ascii_case(id, pat))
+}
 
 fn is_first_party_provider(pid: &str) -> bool {
     FIRST_PARTY_PROVIDERS
@@ -967,45 +1174,48 @@ fn is_recommendable_chat_model(m: &CatalogModel) -> bool {
     !is_noisy_variant_id(&lower)
 }
 
+const NOISY_VARIANT_SUBSTRINGS: &[&str] = &[
+    "-healthcare",
+    "-preview",
+    "-exp",
+    "-latest",
+    "-live",
+    "-realtime",
+    "-embed",
+    "embedding",
+    "-rerank",
+    "reranker",
+    "-tts",
+    "-stt",
+    "-audio",
+    "whisper",
+    "moderation",
+    "-image",
+    "-video",
+    "transcribe",
+    "-deep-research",
+    "-computer-use",
+    "-search-",
+    "-guard",
+    "-shield",
+    "safeguard",
+    "dall-e",
+    "imagen",
+    "veo-",
+    "sora-",
+    "lyria",
+    "-ocr",
+    "-asr",
+    "-mt",
+];
+
 fn is_noisy_variant_id(lower: &str) -> bool {
     if lower.starts_with("stealth/") || lower.contains(":free") || lower.contains(":beta") {
         return true;
     }
-    const BLOCKED_SUBSTRINGS: &[&str] = &[
-        "-healthcare",
-        "-preview",
-        "-exp",
-        "-latest",
-        "-live",
-        "-realtime",
-        "-embed",
-        "embedding",
-        "-rerank",
-        "reranker",
-        "-tts",
-        "-stt",
-        "-audio",
-        "whisper",
-        "moderation",
-        "-image",
-        "-video",
-        "transcribe",
-        "-deep-research",
-        "-computer-use",
-        "-search-",
-        "-guard",
-        "-shield",
-        "safeguard",
-        "dall-e",
-        "imagen",
-        "veo-",
-        "sora-",
-        "lyria",
-        "-ocr",
-        "-asr",
-        "-mt",
-    ];
-    BLOCKED_SUBSTRINGS.iter().any(|pat| lower.contains(pat))
+    NOISY_VARIANT_SUBSTRINGS
+        .iter()
+        .any(|pat| lower.contains(pat))
 }
 
 fn has_date_suffix(id: &str) -> bool {
@@ -1294,5 +1504,95 @@ mod tests {
         assert!(m.tool_call);
         assert_eq!(m.context_limit, Some(2_000_000));
         assert_eq!(m.input_cost_per_m, Some(3.0));
+    }
+
+    #[test]
+    fn compacts_bloated_uncurated_gateways_while_keeping_unique_models_and_hosts() {
+        let mut openai_models = Vec::new();
+        for i in 0..30 {
+            openai_models.push(CatalogModel {
+                id: format!("gpt-test-{i}"),
+                name: format!("GPT Test {i}"),
+                provider_id: "openai".into(),
+                provider_name: "OpenAI".into(),
+                family: None,
+                release_date: Some("2026-06-01".into()),
+                knowledge: None,
+                status: None,
+                reasoning: false,
+                tool_call: true,
+                structured_output: true,
+                attachment: false,
+                vision: false,
+                pdf: false,
+                text_output: true,
+                non_text_output: false,
+                context_limit: Some(128_000),
+                output_limit: Some(16_384),
+                input_cost_per_m: None,
+                output_cost_per_m: None,
+                cache_read_cost_per_m: None,
+            });
+        }
+
+        let mut reseller_models = openai_models
+            .iter()
+            .cloned()
+            .map(|mut m| {
+                m.provider_id = "some-reseller-gateway".into();
+                m.provider_name = "Some Reseller".into();
+                m
+            })
+            .collect::<Vec<_>>();
+        reseller_models.push(CatalogModel {
+            id: "exclusive-reseller-llm-70b".into(),
+            name: "Exclusive Reseller 70B".into(),
+            provider_id: "some-reseller-gateway".into(),
+            provider_name: "Some Reseller".into(),
+            release_date: Some("2024-01-01".into()),
+            ..openai_models[0].clone()
+        });
+
+        let mut providers = BTreeMap::new();
+        providers.insert(
+            "openai".into(),
+            CatalogProvider {
+                id: "openai".into(),
+                name: "OpenAI".into(),
+                api: Some("https://api.openai.com/v1".into()),
+                npm: None,
+                models: openai_models,
+            },
+        );
+        providers.insert(
+            "some-reseller-gateway".into(),
+            CatalogProvider {
+                id: "some-reseller-gateway".into(),
+                name: "Some Reseller".into(),
+                api: Some("https://api.some-reseller.example/v1".into()),
+                npm: None,
+                models: reseller_models,
+            },
+        );
+
+        let catalog = ModelsCatalog::from_snapshot(CompactCatalogSnapshot {
+            version: 1,
+            source: CatalogSource::Cache,
+            etag: None,
+            fetched_at: None,
+            providers,
+        });
+
+        // Curated OpenAI keeps all 30; uncurated reseller keeps top 6 + 1 unique = 7.
+        assert_eq!(catalog.meta().model_count, 30 + 7);
+        assert_eq!(
+            catalog
+                .resolve_provider_id(Some("https://api.some-reseller.example/v1"), None)
+                .as_deref(),
+            Some("some-reseller-gateway")
+        );
+        assert!(catalog
+            .lookup("exclusive-reseller-llm-70b", None, None)
+            .is_some());
     }
 }

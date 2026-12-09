@@ -20,8 +20,12 @@ pub const POPOVER_LABEL: &str = "tray-popover";
 
 const POPOVER_WIDTH: f64 = 384.0;
 const POPOVER_HEIGHT: f64 = 516.0;
+/// Destroy the hidden `tray-popover` WebView after 2 minutes of inactivity so
+/// its ~39 MB `WebKit.WebContent` helper process is reclaimed when idle.
+const POPOVER_IDLE_RECLAIM_SECS: u64 = 120;
 
 static LAST_POPOVER_BLUR_MS: AtomicU64 = AtomicU64::new(0);
+static POPOVER_ACTIVITY_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -195,9 +199,26 @@ pub fn sync_tray(app: &AppHandle, visible: bool, lang: Language) {
     }
 }
 
+fn schedule_idle_popover_reclaim(app: AppHandle) {
+    let gen = POPOVER_ACTIVITY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(POPOVER_IDLE_RECLAIM_SECS)).await;
+        if POPOVER_ACTIVITY_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        if let Some(win) = app.get_webview_window(POPOVER_LABEL) {
+            if !win.is_visible().unwrap_or(false) {
+                tracing::debug!("reclaiming idle tray-popover webview after inactivity");
+                let _ = win.destroy();
+            }
+        }
+    });
+}
+
 pub fn hide_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(POPOVER_LABEL) {
         let _ = win.hide();
+        schedule_idle_popover_reclaim(app.clone());
     }
 }
 
@@ -239,10 +260,12 @@ fn ensure_popover_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
     let win = builder.build()?;
     let win_for_event = win.clone();
+    let app_for_event = app.clone();
     win.on_window_event(move |event| {
         if let WindowEvent::Focused(false) = event {
             LAST_POPOVER_BLUR_MS.store(now_epoch_ms(), Ordering::Relaxed);
             let _ = win_for_event.hide();
+            schedule_idle_popover_reclaim(app_for_event.clone());
         }
     });
 
@@ -326,9 +349,11 @@ pub fn toggle_popover(app: &AppHandle, anchor_rect: Option<Rect>) {
 
     if win.is_visible().unwrap_or(false) {
         let _ = win.hide();
+        schedule_idle_popover_reclaim(app.clone());
         return;
     }
 
+    POPOVER_ACTIVITY_GEN.fetch_add(1, Ordering::SeqCst);
     position_popover(&win, anchor_rect);
     let _ = win.show();
     let _ = win.set_focus();
