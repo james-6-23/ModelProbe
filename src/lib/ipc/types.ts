@@ -104,6 +104,7 @@ export interface CapabilityBadge {
 export type ProbeErrorCategory =
   | 'authInvalid'
   | 'wafBlocked'
+  | 'clientRestricted'
   | 'permissionOrQuota'
   | 'modelNotFound'
   | 'wrongPathOrProtocol'

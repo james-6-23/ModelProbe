@@ -184,7 +184,7 @@ function formatTelegramReport(opts: EndpointReportOptions): string {
           ? ` · ${res.tokensPerSec.toFixed(1)} tok/s`
           : '';
       const mismatch =
-        res.modelMismatch && res.returnedModel
+        res.status === 'passed' && res.modelMismatch && res.returnedModel
           ? isEn
             ? ` (returned: ${res.returnedModel})`
             : ` (实际返回: ${res.returnedModel})`

@@ -365,6 +365,7 @@
     "errors": {
       "authInvalid": "Invalid or revoked key (401)",
       "wafBlocked": "Blocked by Cloudflare / WAF",
+      "clientRestricted": "Client restricted (CLI whitelist)",
       "permissionOrQuota": "Quota exhausted or forbidden",
       "modelNotFound": "Model not found",
       "wrongPathOrProtocol": "Wrong path or protocol",

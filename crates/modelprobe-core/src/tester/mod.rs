@@ -347,6 +347,7 @@ pub struct CapabilityBadge {
 pub enum ProbeErrorCategory {
     AuthInvalid,
     WafBlocked,
+    ClientRestricted,
     PermissionOrQuota,
     ModelNotFound,
     WrongPathOrProtocol,

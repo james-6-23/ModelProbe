@@ -127,6 +127,7 @@ export interface CapabilityBadge {
 export type ProbeErrorCategory =
   | 'authInvalid'
   | 'wafBlocked'
+  | 'clientRestricted'
   | 'permissionOrQuota'
   | 'modelNotFound'
   | 'wrongPathOrProtocol'
@@ -414,7 +415,8 @@ export interface TesterProbeProgress {
 #### 3.4.4 安全、网络与 Smart Input Parser 共享规则
 
 - **独立 `tester_http` 客户端**：与拉取 models.dev 目录的 `catalog_http` 分开，不共享重定向策略。
-  `connect_timeout = 10s`，`read_timeout = 15s`（单探针总上限 `30s`），强制 `Accept-Encoding: identity`
+  `connect_timeout = 10s`，`read_timeout = 15s`（单探针总上限 `30s`），显式声明透明 `User-Agent: ModelProbe/<version>`，
+  强制 `Accept-Encoding: identity`
   与 `Cache-Control: no-store`。重定向策略仅允许**同主机且不发生 `https → http` 降级**的最多 2 次跳转，
   跨主机重定向必须拦截并归类为 `redirectBlocked`（防止 API Key 随 302 泄露）。
   响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次流缓冲 `1 MiB`。

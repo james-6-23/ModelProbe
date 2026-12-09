@@ -35,6 +35,7 @@ const DETECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const BALANCE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_GEMINI_PAGES: usize = 20;
+pub const TESTER_USER_AGENT: &str = concat!("ModelProbe/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
 struct RedirectBlockedError(String);
@@ -183,6 +184,7 @@ pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwes
     });
 
     let builder = reqwest::Client::builder()
+        .user_agent(TESTER_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(15))
         .default_headers(default_headers)
@@ -196,6 +198,7 @@ pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwes
 /// configured [`ProxyConfig`].
 pub fn build_catalog_http_client(proxy: &ProxyConfig) -> Result<reqwest::Client> {
     let builder = reqwest::Client::builder()
+        .user_agent(TESTER_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60));
     apply_proxy_config(builder, proxy)?
@@ -772,7 +775,9 @@ pub(crate) fn classify_http_error(
         402 => ProbeErrorCategory::PermissionOrQuota,
         429 => ProbeErrorCategory::RateLimited,
         403 => {
-            if lower.contains("invalid api key")
+            if looks_like_client_restriction(body) {
+                ProbeErrorCategory::ClientRestricted
+            } else if lower.contains("invalid api key")
                 || lower.contains("api key not valid")
                 || lower.contains("api_key_invalid")
                 || lower.contains("incorrect api key")
@@ -795,7 +800,9 @@ pub(crate) fn classify_http_error(
         }
         405 => ProbeErrorCategory::WrongPathOrProtocol,
         400 | 422 => {
-            if is_model_not_found_body(&lower) {
+            if looks_like_client_restriction(body) {
+                ProbeErrorCategory::ClientRestricted
+            } else if is_model_not_found_body(&lower) {
                 ProbeErrorCategory::ModelNotFound
             } else {
                 ProbeErrorCategory::ParamOrProtocolMismatch
@@ -1268,6 +1275,7 @@ async fn fetch_models_for_protocol(
         );
         let det_status = match cat {
             ProbeErrorCategory::AuthInvalid
+            | ProbeErrorCategory::ClientRestricted
             | ProbeErrorCategory::PermissionOrQuota
             | ProbeErrorCategory::RateLimited => ProtocolDetectionStatus::Partial,
             _ => ProtocolDetectionStatus::Unsupported,
@@ -1624,6 +1632,7 @@ async fn process_gemini_models_page(
         let cat = classify_http_error(status_code, &headers, &body_text);
         let det_status = match cat {
             ProbeErrorCategory::AuthInvalid
+            | ProbeErrorCategory::ClientRestricted
             | ProbeErrorCategory::PermissionOrQuota
             | ProbeErrorCategory::RateLimited => ProtocolDetectionStatus::Partial,
             _ => ProtocolDetectionStatus::Unsupported,
@@ -2578,6 +2587,61 @@ async fn execute_single_probe(
         );
     }
 
+    let model_mismatch = acc
+        .returned_model
+        .as_deref()
+        .is_some_and(|ret| is_model_mismatch(model_id, ret));
+
+    // Catch HTTP 200 synthetic gateway soft-blocks (e.g. `model: "notice"`,
+    // `id: "chatcmpl-freeblock000"`, or client-whitelist banners returned as
+    // normal assistant messages) so they never inflate pass rate or fake tok/s.
+    if let Some(soft_block_cat) = detect_gateway_soft_block(
+        model_id,
+        acc.returned_model.as_deref(),
+        acc.returned_id.as_deref(),
+        &combined_reply,
+    ) {
+        let scrubbed_full =
+            (!combined_reply.is_empty()).then(|| scrub_secret(&combined_reply, secret));
+        let concise_detail = if combined_reply.is_empty() {
+            format!(
+                "gateway returned synthetic response (model: {})",
+                acc.returned_model.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            let one_line: String = combined_reply
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            truncate_chars(&scrub_secret(&one_line, secret), 240)
+        };
+        return ProbeModelResult {
+            model_id: model_id.to_string(),
+            protocol,
+            status: ProbeModelStatus::Failed,
+            ttft_ms: None,
+            total_ms,
+            output_tokens: None,
+            input_tokens: None,
+            tokens_per_sec: None,
+            reply_preview: None,
+            full_reply: scrubbed_full,
+            returned_model: acc.returned_model,
+            model_mismatch,
+            repetition_warning: false,
+            http_status: Some(status_code),
+            error_category: Some(soft_block_cat),
+            error_detail: Some(concise_detail),
+            suggested_protocol: None,
+            active_probes: Vec::new(),
+            response_headers: sanitized_headers,
+            request_url: Some(sanitized_request_url),
+            request_headers: sanitized_request_headers,
+            request_body: sanitized_request_body,
+            response_body: sanitized_response_body,
+        };
+    }
+
     let ttft_ms = acc.ttft_ms.or(Some(total_ms));
     let tokens_per_sec = compute_tokens_per_sec(acc.output_tokens, ttft_ms, total_ms);
     let reply_preview = (!combined_reply.is_empty()).then(|| {
@@ -2588,10 +2652,6 @@ async fn execute_single_probe(
         truncate_chars(&one_line, 180)
     });
     let full_reply = (!combined_reply.is_empty()).then_some(combined_reply.clone());
-    let model_mismatch = acc
-        .returned_model
-        .as_deref()
-        .is_some_and(|ret| is_model_mismatch(model_id, ret));
     let repetition_warning = detect_repetition(&combined_reply);
 
     ProbeModelResult {
@@ -2627,6 +2687,7 @@ fn collect_sanitized_request_headers(
     gemini_query_key_fallback: bool,
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
+    out.insert("user-agent".into(), TESTER_USER_AGENT.into());
     out.insert("content-type".into(), "application/json".into());
     out.insert(
         "accept".into(),
@@ -2846,6 +2907,223 @@ fn strip_snapshot_tokens(tokens: &mut Vec<&str>) {
     }
 }
 
+/// Detect whether an HTTP error body or gateway notice is rejecting the caller
+/// due to a client / CLI / User-Agent whitelist (e.g. Coding-CLI-only relays).
+pub(crate) fn looks_like_client_restriction(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    if trimmed.contains("当前客户端不支持")
+        || trimmed.contains("不支持当前客户端")
+        || trimmed.contains("客户端不受支持")
+        || trimmed.contains("不允许当前客户端")
+        || trimmed.contains("禁止当前客户端")
+        || trimmed.contains("请使用指定客户端")
+        || trimmed.contains("请使用受支持的客户端")
+    {
+        return true;
+    }
+
+    let has_zh_only = trimmed.contains("仅限")
+        || trimmed.contains("只支持")
+        || trimmed.contains("仅允许")
+        || trimmed.contains("仅支持");
+    let has_client_target = trimmed.contains("客户端")
+        || lower.contains("coding cli")
+        || lower.contains("claude code")
+        || lower.contains("codex")
+        || lower.contains("opencode")
+        || lower.contains("cursor");
+    if has_zh_only && has_client_target {
+        return true;
+    }
+
+    if lower.contains("client not supported")
+        || lower.contains("client is not supported")
+        || lower.contains("unsupported client")
+        || lower.contains("client not allowed")
+        || lower.contains("client is not allowed")
+        || lower.contains("user-agent not allowed")
+        || lower.contains("user-agent is not allowed")
+        || lower.contains("unsupported user-agent")
+        || lower.contains("invalid user-agent")
+    {
+        return true;
+    }
+
+    let has_en_only = lower.contains("only supports")
+        || lower.contains("restricted to")
+        || lower.contains("only allowed for");
+    let has_en_client = lower.contains("client")
+        || lower.contains("coding cli")
+        || lower.contains("claude code")
+        || lower.contains("codex")
+        || lower.contains("opencode");
+    has_en_only && has_en_client
+}
+
+fn is_synthetic_gateway_model(returned: &str) -> bool {
+    let lower = returned.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let bare = lower.rsplit('/').next().unwrap_or(&lower);
+    matches!(
+        bare,
+        "notice"
+            | "system-notice"
+            | "gateway-notice"
+            | "admin-notice"
+            | "error"
+            | "system-error"
+            | "gateway-error"
+            | "block"
+            | "blocked"
+            | "freeblock"
+            | "warning"
+            | "forbidden"
+            | "denied"
+            | "rejected"
+            | "intercepted"
+    )
+}
+
+fn is_synthetic_gateway_block_id(id: &str) -> bool {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let slug = [
+        "chatcmpl-",
+        "cmpl-",
+        "msg_",
+        "msg-",
+        "resp_",
+        "resp-",
+    ]
+    .into_iter()
+    .find_map(|prefix| lower.strip_prefix(prefix))
+    .unwrap_or(&lower);
+
+    if slug.starts_with("freeblock") || slug.starts_with("blocked") {
+        return true;
+    }
+    for kw in ["block", "notice", "error", "reject", "denied", "forbidden"] {
+        if let Some(rest) = slug.strip_prefix(kw) {
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '_')
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn looks_like_unmistakable_client_block_banner(reply: &str) -> bool {
+    let trimmed = reply.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 600 || trimmed.contains("```") {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    if trimmed.contains("当前客户端不支持")
+        || trimmed.contains("不支持当前客户端")
+        || trimmed.contains("客户端不受支持")
+        || trimmed.contains("不允许当前客户端")
+    {
+        return true;
+    }
+
+    let has_gateway_subject_zh = trimmed.contains("本站仅限")
+        || trimmed.contains("本接口仅限")
+        || trimmed.contains("本渠道仅限")
+        || trimmed.contains("当前站点仅限")
+        || trimmed.contains("当前接口仅限")
+        || trimmed.contains("当前渠道仅限")
+        || trimmed.contains("当前分组仅限")
+        || trimmed.contains("本服务仅限");
+    if has_gateway_subject_zh && (trimmed.contains("客户端") || lower.contains("cli")) {
+        return true;
+    }
+
+    let has_gateway_subject_en = lower.contains("this site only supports")
+        || lower.contains("this endpoint only supports")
+        || lower.contains("this relay only supports");
+    if has_gateway_subject_en && (lower.contains("client") || lower.contains("cli")) {
+        return true;
+    }
+
+    (lower.contains("current client is not supported")
+        || lower.contains("this client is not supported"))
+        && (lower.contains("client")
+            || lower.contains("cli")
+            || lower.contains("codex")
+            || lower.contains("claude code"))
+}
+
+/// Detect HTTP 200 synthetic gateway soft-blocks (relays returning a synthetic
+/// completion message instead of HTTP 4xx so chat UIs display the notice) and
+/// classify the underlying failure reason.
+pub(crate) fn detect_gateway_soft_block(
+    requested_model: &str,
+    returned_model: Option<&str>,
+    returned_id: Option<&str>,
+    reply: &str,
+) -> Option<ProbeErrorCategory> {
+    let synthetic_model = returned_model
+        .is_some_and(|ret| is_model_mismatch(requested_model, ret) && is_synthetic_gateway_model(ret));
+    let synthetic_id = returned_id.is_some_and(is_synthetic_gateway_block_id);
+    let explicit_banner = looks_like_unmistakable_client_block_banner(reply);
+
+    if !(synthetic_model || synthetic_id || explicit_banner) {
+        return None;
+    }
+
+    if looks_like_client_restriction(reply) {
+        return Some(ProbeErrorCategory::ClientRestricted);
+    }
+
+    let lower = reply.to_ascii_lowercase();
+    if lower.contains("rate limit")
+        || lower.contains("too many requests")
+        || reply.contains("频率")
+        || reply.contains("限流")
+        || reply.contains("请求过快")
+    {
+        return Some(ProbeErrorCategory::RateLimited);
+    }
+    if lower.contains("invalid api key")
+        || lower.contains("unauthorized")
+        || ((reply.contains("无效") || reply.contains("已过期") || reply.contains("失效"))
+            && (lower.contains("key") || reply.contains("令牌") || reply.contains("密钥")))
+    {
+        return Some(ProbeErrorCategory::AuthInvalid);
+    }
+    if lower.contains("cloudflare")
+        || lower.contains("waf")
+        || reply.contains("风控")
+        || reply.contains("防火墙")
+    {
+        return Some(ProbeErrorCategory::WafBlocked);
+    }
+    if lower.contains("maintenance")
+        || lower.contains("unavailable")
+        || reply.contains("维护")
+        || reply.contains("故障")
+    {
+        return Some(ProbeErrorCategory::UpstreamError);
+    }
+
+    Some(ProbeErrorCategory::PermissionOrQuota)
+}
+
 /// Detect severe repetitive looping in model replies (e.g. a broken relay model
 /// repeating the same phrase or sentence 3+ times).
 pub(crate) fn detect_repetition(text: &str) -> bool {
@@ -2900,6 +3178,7 @@ struct StreamAccumulator {
     text: String,
     reasoning: String,
     returned_model: Option<String>,
+    returned_id: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     saw_sse_data: bool,
@@ -2915,6 +3194,7 @@ impl StreamAccumulator {
             text: String::new(),
             reasoning: String::new(),
             returned_model: None,
+            returned_id: None,
             input_tokens: None,
             output_tokens: None,
             saw_sse_data: false,
@@ -2987,6 +3267,9 @@ impl StreamAccumulator {
 
         match self.protocol {
             ProtocolKind::OpenAiChat => {
+                if let Some(id) = val.get("id").and_then(Value::as_str) {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val.get("model").and_then(Value::as_str) {
                     self.returned_model = Some(m.to_string());
                 }
@@ -3038,6 +3321,13 @@ impl StreamAccumulator {
                 }
             }
             ProtocolKind::OpenAiResponses => {
+                if let Some(id) = val
+                    .pointer("/response/id")
+                    .or_else(|| val.get("id"))
+                    .and_then(Value::as_str)
+                {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val
                     .pointer("/response/model")
                     .or_else(|| val.get("model"))
@@ -3110,6 +3400,13 @@ impl StreamAccumulator {
                 }
             }
             ProtocolKind::AnthropicMessages => {
+                if let Some(id) = val
+                    .pointer("/message/id")
+                    .or_else(|| val.get("id"))
+                    .and_then(Value::as_str)
+                {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val
                     .pointer("/message/model")
                     .or_else(|| val.get("model"))
@@ -3472,6 +3769,33 @@ pub async fn chat_stream<F>(
         on_event(ChatStreamEvent::Error {
             error_category: ProbeErrorCategory::UpstreamError,
             message: "upstream returned an empty reply".into(),
+            http_status: Some(status_code),
+        });
+        return;
+    }
+
+    let combined_reply = if !acc.text.trim().is_empty() {
+        acc.text.trim().to_string()
+    } else {
+        acc.reasoning.trim().to_string()
+    };
+    if let Some(soft_block_cat) = detect_gateway_soft_block(
+        &req.model,
+        acc.returned_model.as_deref(),
+        acc.returned_id.as_deref(),
+        &combined_reply,
+    ) {
+        let msg = if combined_reply.is_empty() {
+            format!(
+                "gateway returned synthetic response (model: {})",
+                acc.returned_model.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            scrub_secret(&combined_reply, req.secret.as_ref())
+        };
+        on_event(ChatStreamEvent::Error {
+            error_category: soft_block_cat,
+            message: msg,
             http_status: Some(status_code),
         });
         return;
@@ -4045,5 +4369,83 @@ mod tests {
 
         let (p_default, _) = probe_prompt_and_max_tokens(ProbeProfile::Identity, Some("   "), "en");
         assert!(p_default.contains("What model are you"));
+    }
+
+    #[test]
+    fn gateway_soft_block_detects_coding_cli_notice_and_synthetic_models() {
+        // Exact real-world relay soft-block payload (`id: chatcmpl-freeblock000`, `model: notice`)
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-sonnet-4-5",
+                Some("notice"),
+                Some("chatcmpl-freeblock000"),
+                "本站仅限主流 Coding 客户端/CLI 使用，支持：Codex、Claude Code、OpenCode、Magpie、DeepSeek Harness、ZCode、Pi、Oh My Pi。当前客户端不支持。",
+            ),
+            Some(ProbeErrorCategory::ClientRestricted)
+        );
+
+        // Echoed model ID + random ID, but unmistakable client-restriction banner
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-5",
+                Some("gpt-5"),
+                Some("chatcmpl-AbCdEf1234567890XyZ98765"),
+                "本站仅限 Claude Code / Codex 客户端使用，当前客户端不支持。",
+            ),
+            Some(ProbeErrorCategory::ClientRestricted)
+        );
+
+        // Synthetic `model: notice` for quota exhaustion maps to PermissionOrQuota
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-4o",
+                Some("notice"),
+                Some("chatcmpl-notice-1"),
+                "您的免费体验额度已耗尽，请前往控制台充值。",
+            ),
+            Some(ProbeErrorCategory::PermissionOrQuota)
+        );
+
+        // Synthetic `model: error` for upstream maintenance maps to UpstreamError
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-opus-4-1",
+                Some("error"),
+                None,
+                "当前渠道正在维护中，请稍后再试。",
+            ),
+            Some(ProbeErrorCategory::UpstreamError)
+        );
+
+        // HTTP 403 client restriction also maps to ClientRestricted
+        let headers = HeaderMap::new();
+        assert_eq!(
+            classify_http_error(
+                403,
+                &headers,
+                r#"{"error":{"message":"This endpoint only supports Coding CLI clients (Claude Code, Codex). Current client is not supported."}}"#,
+            ),
+            ProbeErrorCategory::ClientRestricted
+        );
+
+        // Normal LLM answers (including dated snapshots or model mismatches to real models) are NOT soft-blocked
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-5",
+                Some("gpt-5-2025-08-07"),
+                Some("chatcmpl-B9xK2L3mN4pQ5rS6tU7vW8yZ"),
+                "9.9 更大，因为十分位上 9 大于 1。",
+            ),
+            None
+        );
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-opus-4-1",
+                Some("gpt-4o-mini"),
+                Some("chatcmpl-B9xK2L3mN4pQ5rS6tU7vW8yZ"),
+                "I am GPT-4o mini, supporting CLI and desktop clients.",
+            ),
+            None
+        );
     }
 }

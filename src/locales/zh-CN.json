@@ -365,6 +365,7 @@
     "errors": {
       "authInvalid": "Key 无效或已失效 (401)",
       "wafBlocked": "被 Cloudflare / WAF 拦截",
+      "clientRestricted": "客户端受限 (仅限指定客户端)",
       "permissionOrQuota": "额度不足或无模型权限",
       "modelNotFound": "模型不存在或未上线",
       "wrongPathOrProtocol": "路径或协议不匹配",

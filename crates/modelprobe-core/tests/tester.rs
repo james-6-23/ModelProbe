@@ -1604,3 +1604,103 @@ async fn probe_captures_complete_sanitized_request_and_response_payloads() {
     assert!(resp_body.contains("CAQSggcKEAgUGAI4AUII"));
     assert!(!resp_body.contains(secret_key));
 }
+
+#[tokio::test]
+async fn http_200_coding_cli_soft_block_is_marked_failed_without_fake_tps_or_active_probes() {
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let seen_ua = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+    let cc = call_count.clone();
+    let ua_store = seen_ua.clone();
+    let base = spawn_mock(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let cc = cc.clone();
+            let ua_store = ua_store.clone();
+            async move {
+                cc.fetch_add(1, Ordering::SeqCst);
+                if let Some(ua) = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()) {
+                    *ua_store.lock().await = ua.to_string();
+                }
+                Json(json!({
+                    "id": "chatcmpl-freeblock000",
+                    "object": "chat.completion",
+                    "created": 1750000000,
+                    "model": "notice",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "本站仅限主流 Coding 客户端/CLI 使用，支持：Codex、Claude Code、OpenCode、Magpie、DeepSeek Harness、ZCode、Pi、Oh My Pi。当前客户端不支持。"
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 24,
+                        "completion_tokens": 230,
+                        "total_tokens": 254
+                    }
+                }))
+            }
+        }),
+    ))
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    struct NoopObs;
+    impl ProbeProgressObserver for NoopObs {
+        fn on_progress(&self, _progress: TesterProbeProgress) {}
+    }
+
+    let results = run_probe_batch(
+        &http,
+        BatchProbeOptions {
+            run_id: "run-soft-block".into(),
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new("sk-test-softblock-1234567890")),
+            protocol: ProtocolKind::OpenAiChat,
+            models: vec!["claude-sonnet-4-5".into()],
+            profile: ProbeProfile::Deep,
+            custom_prompt: None,
+            concurrency: 2,
+            language: "zh-CN".into(),
+            // Even when Deep active probes are requested, a soft-blocked model must NOT trigger them
+            active_capabilities: vec![CapabilityKey::Tools, CapabilityKey::StructuredOutput],
+        },
+        cancel,
+        Arc::new(NoopObs),
+    )
+    .await;
+
+    assert_eq!(results.len(), 1);
+    let res = &results[0];
+    assert_eq!(res.status, ProbeModelStatus::Failed);
+    assert_eq!(res.http_status, Some(200));
+    assert_eq!(res.error_category, Some(ProbeErrorCategory::ClientRestricted));
+    assert_eq!(res.returned_model.as_deref(), Some("notice"));
+    assert!(res.model_mismatch);
+    assert_eq!(res.tokens_per_sec, None, "must not compute fake tok/s");
+    assert_eq!(res.ttft_ms, None);
+    assert!(res.active_probes.is_empty());
+    assert!(res
+        .error_detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("当前客户端不支持"));
+    assert!(res
+        .request_headers
+        .get("user-agent")
+        .is_some_and(|ua| ua.starts_with("ModelProbe/")));
+    assert!(
+        seen_ua.lock().await.starts_with("ModelProbe/"),
+        "expected transparent ModelProbe/<version> User-Agent on the wire"
+    );
+    assert_eq!(
+        call_count.load(Ordering::SeqCst),
+        1,
+        "must not fire extra retries or active capability micro-probes on soft-block"
+    );
+}

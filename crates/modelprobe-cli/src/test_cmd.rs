@@ -345,7 +345,7 @@ fn format_telegram_report(
             Some(ttft) => format!("TTFT {ttft}ms / {}ms", r.total_ms),
             None => format!("{}ms", r.total_ms),
         };
-        let extra = if r.model_mismatch {
+        let extra = if r.status == ProbeModelStatus::Passed && r.model_mismatch {
             format!(
                 " ⚠️ 实际返回: {}",
                 r.returned_model.as_deref().unwrap_or("unknown")
