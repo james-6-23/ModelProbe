@@ -768,6 +768,7 @@
     "modeZeroCostHint": "Checks /models and balance endpoints only — no model invocation, zero token cost",
     "benchmarkModel": "Benchmark Model",
     "benchmarkAuto": "Auto lightweight model",
+    "benchmarkHint": "Ping targets ranked for cheap checks: lightweight text models (…-mini / …-luna) first, then other text models; image / voice / moderation utilities are kept out.",
     "runAll": "Test All Keys ({{count}})",
     "stop": "Stop ({{done}}/{{total}})",
     "addKeys": "Append Keys",

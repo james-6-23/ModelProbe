@@ -768,6 +768,7 @@
     "modeZeroCostHint": "仅请求模型列表与额度接口校验密钥有效性，不发起模型对话、零 Token 消耗",
     "benchmarkModel": "基准模型",
     "benchmarkAuto": "自动选轻量模型",
+    "benchmarkHint": "ping 探针按性价比排序：轻量文本模型（…-mini / …-luna）优先，其余文本模型次之；生图 / 语音 / 审核类工具模型不列入。",
     "runAll": "并发测全部 ({{count}})",
     "stop": "停止 ({{done}}/{{total}})",
     "addKeys": "追加 Key",

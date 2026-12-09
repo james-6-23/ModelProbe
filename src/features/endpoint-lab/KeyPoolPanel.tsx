@@ -54,6 +54,10 @@ import {
 } from '@/lib/tester/parser';
 import { copyFullKeyViaBackend } from '@/lib/tester/clientSnippets';
 import {
+  benchmarkPickerCandidates,
+  pickBenchmarkModel,
+} from '@/lib/tester/benchmarkModels';
+import {
   detectTierProvider,
   formatProviderTierReportLine,
   inferProviderTierFromResult,
@@ -253,6 +257,21 @@ export function KeyPoolPanel({
     [apiKeys, entries],
   );
 
+  // Lightweight-first candidate order for the ping picker; the current
+  // selection stays visible even when it ranks below the option cap.
+  const benchmarkOptions = useMemo(() => {
+    const ranked = benchmarkPickerCandidates(availableModels);
+    const top = ranked.slice(0, 25);
+    if (
+      benchmarkModel !== 'auto' &&
+      !top.some((m) => m.id === benchmarkModel)
+    ) {
+      const selected = ranked.find((m) => m.id === benchmarkModel);
+      if (selected) return [...top, selected];
+    }
+    return top;
+  }, [availableModels, benchmarkModel]);
+
   const probeSingleKey = useCallback(
     async (key: string): Promise<KeyProbeEntry> => {
       const started = performance.now();
@@ -327,7 +346,10 @@ export function KeyPoolPanel({
                   tierProv,
                   det.models.length > 0 ? det.models : availableModels,
                 )
-              : (det.models.find((m) => !m.skipBatchByDefault)?.id ??
+              : (pickBenchmarkModel(
+                  det.models.length > 0 ? det.models : availableModels,
+                ) ??
+                det.models.find((m) => !m.skipBatchByDefault)?.id ??
                 availableModels.find((m) => !m.skipBatchByDefault)?.id ??
                 FALLBACK_PING_MODEL[det.preferredProtocol ?? protocol]);
 
@@ -634,19 +656,29 @@ export function KeyPoolPanel({
           </div>
 
           {mode === 'ping' && availableModels.length > 0 && (
-            <select
-              value={benchmarkModel}
-              onChange={(e) => setBenchmarkModel(e.target.value)}
-              aria-label={t('keyPool.benchmarkModel')}
-              className="h-7 max-w-[160px] truncate rounded-md border border-border bg-background/80 px-2 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="auto">{t('keyPool.benchmarkAuto')}</option>
-              {availableModels.slice(0, 25).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id}
-                </option>
-              ))}
-            </select>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <select
+                  value={benchmarkModel}
+                  onChange={(e) => setBenchmarkModel(e.target.value)}
+                  aria-label={t('keyPool.benchmarkModel')}
+                  className="h-7 max-w-[160px] truncate rounded-md border border-border bg-background/80 px-2 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value="auto">{t('keyPool.benchmarkAuto')}</option>
+                  {benchmarkOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}
+                    </option>
+                  ))}
+                </select>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                className="max-w-[280px] text-[11px]"
+              >
+                {t('keyPool.benchmarkHint')}
+              </TooltipContent>
+            </Tooltip>
           )}
 
           {running ? (
