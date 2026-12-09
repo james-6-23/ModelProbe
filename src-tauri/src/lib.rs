@@ -108,6 +108,10 @@ pub fn run() {
             }
             tray::sync_tray(app.handle(), show_in_menu_bar, initial_lang);
 
+            // Pre-build the About window (hidden) so the first open is
+            // instant and pays no window/page-creation cost.
+            about::prewarm(app.handle());
+
             // Non-blocking background refresh of the models.dev catalog if the
             // cache is missing or older than 24 hours. Failures stay silent and
             // keep the bundled/cached snapshot active.
@@ -255,6 +259,15 @@ pub fn run() {
             _ => {}
         })
         .on_window_event(|window, event| {
+            // The About window hides on close instead of being destroyed, so
+            // reopening it is instant (the webview stays warm).
+            if window.label() == about::ABOUT_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             // Closing the window hides it rather than quitting, like any other
             // macOS app; the Dock icon brings it back and Cmd-Q quits.
             // On Windows/Linux there is no Dock Reopen event, so closing quits cleanly.
