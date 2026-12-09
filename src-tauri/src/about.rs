@@ -11,16 +11,23 @@
 //! has painted (no white flash), and closing hides it instead of destroying
 //! it so every reopen is instant.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::webview::PageLoadEvent;
-use tauri::{
-    AppHandle, LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, TitleBarStyle};
 
 pub const ABOUT_LABEL: &str = "about";
 
 const ABOUT_WIDTH: f64 = 420.0;
 const ABOUT_HEIGHT: f64 = 560.0;
+
+/// Tracks whether the prewarmed About webview has finished its initial paint.
+static ABOUT_LOADED: AtomicBool = AtomicBool::new(false);
+/// Set when the user explicitly asks to open the About window; prevents the
+/// startup prewarm from popping the window open on launch.
+static ABOUT_SHOW_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Builds the hidden About window once; later calls return the live window.
 ///
@@ -32,7 +39,9 @@ fn ensure_about_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         return Ok(win);
     }
 
-    let mut builder = WebviewWindowBuilder::new(
+    ABOUT_LOADED.store(false, Ordering::Release);
+
+    let builder = WebviewWindowBuilder::new(
         app,
         ABOUT_LABEL,
         WebviewUrl::App("index.html?window=about".into()),
@@ -47,20 +56,21 @@ fn ensure_about_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .visible(false)
     .on_page_load(|webview, event| {
         if matches!(event.event(), PageLoadEvent::Finished) {
-            let _ = webview.show();
-            let _ = webview.set_focus();
+            ABOUT_LOADED.store(true, Ordering::Release);
+            if ABOUT_SHOW_PENDING.swap(false, Ordering::AcqRel) {
+                let _ = webview.show();
+                let _ = webview.set_focus();
+            }
         }
     });
 
+    // Same overlay titlebar treatment as the main window: the traffic
+    // lights float over the page instead of a native titlebar strip.
     #[cfg(target_os = "macos")]
-    {
-        // Same overlay titlebar treatment as the main window: the traffic
-        // lights float over the page instead of a native titlebar strip.
-        builder = builder
-            .title_bar_style(TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(LogicalPosition::new(18.0, 20.0));
-    }
+    let builder = builder
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(LogicalPosition::new(18.0, 20.0));
 
     builder.build()
 }
@@ -75,12 +85,23 @@ pub fn prewarm(app: &AppHandle) {
 }
 
 /// Shows (or re-focuses) the About window, building it if needed.
+///
+/// If the prewarmed webview has already finished loading, shows it immediately;
+/// otherwise defers showing until `PageLoadEvent::Finished` so there is no white flash.
 pub fn show_about(app: &AppHandle) {
+    ABOUT_SHOW_PENDING.store(true, Ordering::Release);
     match ensure_about_window(app) {
         Ok(win) => {
-            let _ = win.show();
-            let _ = win.set_focus();
+            if ABOUT_LOADED.load(Ordering::Acquire)
+                && ABOUT_SHOW_PENDING.swap(false, Ordering::AcqRel)
+            {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
         }
-        Err(error) => tracing::warn!(error = %error, "could not create the about window"),
+        Err(error) => {
+            ABOUT_SHOW_PENDING.store(false, Ordering::Release);
+            tracing::warn!(error = %error, "could not create the about window");
+        }
     }
 }
