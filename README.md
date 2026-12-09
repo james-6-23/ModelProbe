@@ -110,7 +110,7 @@ Download the latest signed builds from **[GitHub Releases](https://github.com/ja
 | Platform | Packages | Architecture &amp; Notes |
 | :--- | :--- | :--- |
 | **macOS** 13.0+ | [`.dmg` Universal Installer](https://github.com/james-6-23/ModelProbe/releases/latest) | Single universal binary for **Apple Silicon (M1–M4)** &amp; **Intel** |
-| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | Native **x64** &amp; **ARM64** (`Portable.zip` bundles both GUI &amp; `modelprobe.exe` CLI) |
+| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | Native **x64** &amp; **ARM64** (`Portable.zip` bundles both GUI &amp; `modelprobe-cli.exe` CLI) |
 | **Linux** | [`.deb`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.AppImage`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.rpm`](https://github.com/james-6-23/ModelProbe/releases/latest) | Native **x86_64** &amp; **ARM64** packages |
 | **Headless CLI** | [`modelprobe-cli-*.tar.gz`](https://github.com/james-6-23/ModelProbe/releases/latest) | Standalone zero-dependency binary for macOS &amp; Linux |
 

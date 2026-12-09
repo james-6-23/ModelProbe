@@ -128,14 +128,38 @@ jobs:
           # Native CLI execution smoke test
           & $cliExe --help | Out-Null
 
-          # Package Portable ZIP (Desktop GUI + Headless CLI)
+          # Package Portable ZIP (Desktop GUI + Headless CLI).
+          # NOTE: Windows paths are case-insensitive, so staging the CLI as
+          # "modelprobe.exe" collides with the GUI's "ModelProbe.exe" and
+          # silently overwrites it (only the CLI survived in the archive).
+          # Ship the CLI as "modelprobe-cli.exe" to keep both names distinct.
           $portDir = Join-Path $env:RUNNER_TEMP "portable-stage"
+          if (Test-Path $portDir) { Remove-Item $portDir -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $portDir | Out-Null
-          Copy-Item $appExe (Join-Path $portDir "ModelProbe.exe") -Force
-          Copy-Item $cliExe (Join-Path $portDir "modelprobe.exe") -Force
+          $stagedGui = Join-Path $portDir "ModelProbe.exe"
+          $stagedCli = Join-Path $portDir "modelprobe-cli.exe"
+          Copy-Item $appExe $stagedGui -Force
+          Copy-Item $cliExe $stagedCli -Force
+          if ((Get-FileHash $stagedGui).Hash -eq (Get-FileHash $stagedCli).Hash) {
+            throw "GUI and CLI staged to the same file — name collision in $portDir"
+          }
           $portZip = Join-Path $env:RUNNER_TEMP "ModelProbe-portable.zip"
           if (Test-Path $portZip) { Remove-Item $portZip -Force }
           Compress-Archive -Path "$portDir/*" -DestinationPath $portZip
+
+          # Verify both executables actually landed inside the archive
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($portZip)
+          try {
+            $zipEntries = @($zip.Entries | ForEach-Object FullName)
+          } finally {
+            $zip.Dispose()
+          }
+          foreach ($expected in @("ModelProbe.exe", "modelprobe-cli.exe")) {
+            if ($zipEntries -notcontains $expected) {
+              throw "Portable archive is missing $expected (found: $($zipEntries -join ', '))"
+            }
+          }
 
           # Verify Authenticode signatures when a certificate was provided
           if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) {
