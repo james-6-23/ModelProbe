@@ -1,11 +1,19 @@
 import { useEffect, useState, type ComponentType, type SVGProps } from 'react';
-import { Bug, ExternalLink, Github, RefreshCw, Rocket } from 'lucide-react';
+import {
+  Bug,
+  ExternalLink,
+  Github,
+  Globe,
+  RefreshCw,
+  Rocket,
+} from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useLanguageSync } from '@/hooks/useLanguageSync';
 import { getIpc, isTauri } from '@/lib/ipc';
 import { useTranslation } from '@/lib/i18n';
 
 const REPO_URL = 'https://github.com/james-6-23/ModelProbe';
+const WEBSITE_URL = 'https://modelprobe.live/';
 
 const FALLBACK_VERSION =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0';
@@ -91,6 +99,11 @@ export function AboutApp() {
         </p>
 
         <div className="mt-6 flex w-full max-w-[300px] flex-col gap-2">
+          <AboutLinkRow
+            icon={Globe}
+            label={t('about.website')}
+            onOpen={() => void openExternal(WEBSITE_URL)}
+          />
           <AboutLinkRow
             icon={Github}
             label={t('about.github')}

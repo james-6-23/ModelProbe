@@ -955,6 +955,7 @@
   "about": {
     "tagline": "The native desktop workbench & CLI for verifying AI API endpoints, model authenticity, capabilities, and keys.",
     "licenseBadge": "MIT License",
+    "website": "Official Website",
     "github": "GitHub Repository",
     "releases": "Release Notes",
     "issues": "Report an Issue",
