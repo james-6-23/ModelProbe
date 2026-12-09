@@ -1343,50 +1343,44 @@ export function ModelList({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-1 text-[11px]">
-              <div
-                role="group"
-                aria-label={t('lab.models.groupModeAria')}
-                className="inline-flex h-6 items-center rounded-md border border-border/70 bg-muted/55 p-0.5"
+              {/* Grouping dropdown: same compact-control language as the
+                  key pool's benchmark select; the per-mode hint rides along
+                  as the native tooltip of the current choice. */}
+              <label
+                className="inline-flex items-center gap-1"
+                title={
+                  modelGroupMode === 'subPrefix'
+                    ? t('lab.models.groupSubPrefixHint')
+                    : modelGroupMode === 'majorPrefix'
+                      ? t('lab.models.groupMajorPrefixHint')
+                      : undefined
+                }
               >
                 <FolderTree
-                  className="ml-1.5 mr-1 h-3 w-3 shrink-0 text-muted-foreground/80"
+                  className="h-3 w-3 shrink-0 text-muted-foreground/80"
                   aria-hidden
                 />
-                {GROUP_MODES.map((mode) => {
-                  const active = modelGroupMode === mode;
-                  const label =
-                    mode === 'subPrefix'
-                      ? t('lab.models.groupSubPrefix')
-                      : mode === 'majorPrefix'
-                        ? t('lab.models.groupMajorPrefix')
-                        : t('lab.models.groupFlat');
-                  const hint =
-                    mode === 'subPrefix'
-                      ? t('lab.models.groupSubPrefixHint')
-                      : mode === 'majorPrefix'
-                        ? t('lab.models.groupMajorPrefixHint')
-                        : undefined;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      title={hint}
-                      aria-pressed={active}
-                      onClick={() =>
-                        updateUiPreferences({ modelGroupMode: mode })
-                      }
-                      className={cn(
-                        'h-5 rounded-[5px] px-1.5 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                        active
-                          ? 'bg-background text-foreground shadow-sm'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+                <select
+                  value={modelGroupMode}
+                  onChange={(e) =>
+                    updateUiPreferences({
+                      modelGroupMode: e.target.value as ModelGroupMode,
+                    })
+                  }
+                  aria-label={t('lab.models.groupModeAria')}
+                  className="h-6 rounded-md border border-border/70 bg-background/80 px-1.5 text-[10.5px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {GROUP_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode === 'subPrefix'
+                        ? t('lab.models.groupSubPrefix')
+                        : mode === 'majorPrefix'
+                          ? t('lab.models.groupMajorPrefix')
+                          : t('lab.models.groupFlat')}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               {modelGroupMode !== 'flat' && collapsibleGroups.length > 0 && (
                 <button

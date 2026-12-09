@@ -1138,11 +1138,12 @@ describe('EndpointLabScreen', () => {
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
 
-    // Switch to Family (gpt-*) grouping mode:
+    // Switch to Family (gpt-*) grouping mode via the grouping dropdown:
     // - gpt-* has 3 models -> renders as a collapsed group header
     // - claude-sonnet-4-5 / gemini-2.5-pro / codex-auto-review each have 1 model -> stay unwrapped
-    await user.click(
-      screen.getByRole('button', { name: /Family \(gpt-\*\)/i }),
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /model grouping mode/i }),
+      'majorPrefix',
     );
     const gptGroupCheckbox = await screen.findByRole('checkbox', {
       name: /Select group gpt-\*/i,

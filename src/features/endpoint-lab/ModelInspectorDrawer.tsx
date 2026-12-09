@@ -998,42 +998,39 @@ export function ModelInspectorDrawer({
         <div className="flex min-h-0 flex-1 flex-col">
           {/* Modality switcher bar (Chat / Image / TTS) */}
           <div className="flex items-center justify-between gap-2 border-b border-border/45 bg-foreground/[0.015] px-4 py-1.5">
-            <div
-              role="group"
-              aria-label={t('lab.drawer.modeAria')}
-              className="seg-track"
-            >
-              <button
-                type="button"
-                data-active={playgroundMode === 'chat'}
-                aria-pressed={playgroundMode === 'chat'}
-                onClick={() => setPlaygroundMode('chat')}
-                className="seg-item px-2 py-0.5 text-[11px]"
+            {/* Modality dropdown: a select keeps the bar compact even when
+                more modalities land later; the leading icon mirrors the
+                current choice since <option> cannot render SVG. */}
+            <label className="inline-flex items-center gap-1.5">
+              {playgroundMode === 'image' ? (
+                <ImageIcon
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              ) : playgroundMode === 'tts' ? (
+                <Volume2
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              ) : (
+                <MessageSquare
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              )}
+              <select
+                value={playgroundMode}
+                onChange={(e) =>
+                  setPlaygroundMode(e.target.value as PlaygroundModality)
+                }
+                aria-label={t('lab.drawer.modeAria')}
+                className="h-6 rounded-md border border-border/70 bg-background/80 px-1.5 text-[11px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <MessageSquare className="h-3 w-3" />
-                {t('lab.drawer.modeChat')}
-              </button>
-              <button
-                type="button"
-                data-active={playgroundMode === 'image'}
-                aria-pressed={playgroundMode === 'image'}
-                onClick={() => setPlaygroundMode('image')}
-                className="seg-item px-2 py-0.5 text-[11px]"
-              >
-                <ImageIcon className="h-3 w-3" />
-                {t('lab.drawer.modeImage')}
-              </button>
-              <button
-                type="button"
-                data-active={playgroundMode === 'tts'}
-                aria-pressed={playgroundMode === 'tts'}
-                onClick={() => setPlaygroundMode('tts')}
-                className="seg-item px-2 py-0.5 text-[11px]"
-              >
-                <Volume2 className="h-3 w-3" />
-                {t('lab.drawer.modeTts')}
-              </button>
-            </div>
+                <option value="chat">{t('lab.drawer.modeChat')}</option>
+                <option value="image">{t('lab.drawer.modeImage')}</option>
+                <option value="tts">{t('lab.drawer.modeTts')}</option>
+              </select>
+            </label>
 
             {((playgroundMode === 'chat' && entries.length > 0) ||
               (playgroundMode === 'image' && imageItems.length > 0) ||
