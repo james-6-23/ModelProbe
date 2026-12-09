@@ -84,6 +84,8 @@
     "labDefaults": {
       "profile": "Default probe profile",
       "concurrency": "Default concurrency",
+      "clientIdentity": "Default client identity",
+      "clientIdentityHelp": "User-Agent presented when probing. Pick a Coding CLI preset for relays that whitelist mainstream clients; \"ModelProbe\" keeps the honest default.",
       "reportFormat": "Default report format",
       "autoTestTop3": "Auto-probe top 3 after paste",
       "autoTestTop3Help": "Automatically start probing the first 3 discovered models after paste.",
@@ -298,6 +300,7 @@
     "models": {
       "searchPlaceholder": "Filter models…",
       "concurrency": "Concurrency",
+      "clientIdentity": "Client identity",
       "testSelected": "Test Selected ({{count}})",
       "stop": "Stop",
       "selectTop5": "Top 5",

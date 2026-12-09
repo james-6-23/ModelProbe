@@ -40,6 +40,7 @@ import type {
   TesterClipboardPeek,
 } from '@/lib/ipc/types';
 import { useTranslation } from '@/lib/i18n';
+import { getUiPreferences } from '@/lib/preferences';
 import { copyFullKeyViaBackend } from '@/lib/tester/clientSnippets';
 import { maskApiKey, parseEndpointInput } from '@/lib/tester/parser';
 import { formatEndpointReport } from '@/lib/tester/report';
@@ -162,6 +163,7 @@ export function MenuBarPopoverPanel({
           concurrency: 1,
           language: lang,
           activeCapabilities: [],
+          clientIdentity: getUiPreferences().defaultLabClientIdentity,
           presetId: target.presetId ?? null,
           vendorHint: target.detected.vendorHint,
           saveHistory: true,
@@ -216,6 +218,7 @@ export function MenuBarPopoverPanel({
           protocolHint: opts.protocolHint,
           vendorHint: opts.vendorHint,
           candidateModels: opts.candidateModels,
+          clientIdentity: getUiPreferences().defaultLabClientIdentity,
         });
         const firstTestable = det.models.find((m) => !m.skipBatchByDefault);
         setSession({

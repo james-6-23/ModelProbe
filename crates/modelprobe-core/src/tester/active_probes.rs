@@ -9,9 +9,9 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use super::protocols::{
-    apply_protocol_auth, build_protocol_endpoint_url, extract_concise_error_detail,
-    format_reqwest_error, normalize_base_url, read_bounded_bytes, rejects_max_tokens,
-    rejects_temperature, scrub_secret, validate_http_url, MAX_ERROR_BODY_BYTES,
+    apply_client_identity, apply_protocol_auth, build_protocol_endpoint_url,
+    extract_concise_error_detail, format_reqwest_error, normalize_base_url, read_bounded_bytes,
+    rejects_max_tokens, rejects_temperature, scrub_secret, validate_http_url, MAX_ERROR_BODY_BYTES,
 };
 use super::{ActiveProbeOutcome, CapabilityKey, ProtocolKind, SecretString};
 
@@ -27,6 +27,7 @@ pub async fn run_active_probes(
     base_url: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     capabilities: &[CapabilityKey],
@@ -56,6 +57,7 @@ pub async fn run_active_probes(
             &base,
             raw_url_mode,
             secret,
+            client_identity,
             protocol,
             model_id,
             cap,
@@ -74,6 +76,7 @@ async fn run_single_active_probe(
     base: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     capability: CapabilityKey,
@@ -87,6 +90,7 @@ async fn run_single_active_probe(
         base,
         raw_url_mode,
         secret,
+        client_identity,
         protocol,
         model_id,
         &payload,
@@ -144,13 +148,24 @@ async fn send_active_probe_json(
     base: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     payload: &Value,
     cancel: &mut watch::Receiver<bool>,
 ) -> std::result::Result<(u16, Value), String> {
     let url = build_protocol_endpoint_url(base, raw_url_mode, protocol, model_id, false);
-    let mut first = do_post_json(http, &url, protocol, secret, payload, false, cancel).await?;
+    let mut first = do_post_json(
+        http,
+        &url,
+        protocol,
+        secret,
+        client_identity,
+        payload,
+        false,
+        cancel,
+    )
+    .await?;
 
     // o-series / GPT-5 reject `max_tokens` (and a non-default `temperature`)
     // with a 400. The main probe already adapts; without the same here every
@@ -178,7 +193,17 @@ async fn send_active_probe_json(
             if !changed {
                 break;
             }
-            first = do_post_json(http, &url, protocol, secret, &adapted, false, cancel).await?;
+            first = do_post_json(
+                http,
+                &url,
+                protocol,
+                secret,
+                client_identity,
+                &adapted,
+                false,
+                cancel,
+            )
+            .await?;
         }
     }
 
@@ -187,7 +212,17 @@ async fn send_active_probe_json(
         && secret.is_some_and(|s| !s.is_empty())
         && !*cancel.borrow()
     {
-        return do_post_json(http, &url, protocol, secret, payload, true, cancel).await;
+        return do_post_json(
+            http,
+            &url,
+            protocol,
+            secret,
+            client_identity,
+            payload,
+            true,
+            cancel,
+        )
+        .await;
     }
     Ok(first)
 }
@@ -197,6 +232,7 @@ async fn do_post_json(
     base_url: &str,
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     payload: &Value,
     gemini_query_key: bool,
     cancel: &mut watch::Receiver<bool>,
@@ -215,23 +251,26 @@ async fn do_post_json(
         }
     }
 
-    let rb = if gemini_query_key && protocol == ProtocolKind::GeminiNative {
-        http.post(&url)
-            .header("content-type", "application/json")
-            .header("accept", "application/json")
-            .header("accept-encoding", "identity")
-            .header("cache-control", "no-store")
-            .json(payload)
-    } else {
-        apply_protocol_auth(
+    let rb = apply_client_identity(
+        if gemini_query_key && protocol == ProtocolKind::GeminiNative {
             http.post(&url)
                 .header("content-type", "application/json")
-                .header("accept", "application/json"),
-            protocol,
-            secret,
-        )
-        .json(payload)
-    };
+                .header("accept", "application/json")
+                .header("accept-encoding", "identity")
+                .header("cache-control", "no-store")
+                .json(payload)
+        } else {
+            apply_protocol_auth(
+                http.post(&url)
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json"),
+                protocol,
+                secret,
+            )
+            .json(payload)
+        },
+        client_identity,
+    );
 
     let resp = tokio::select! {
         _ = cancel.changed() => return Err("cancelled".into()),

@@ -36,6 +36,12 @@ fn default_probe_language() -> String {
     "en".to_string()
 }
 
+/// Trim a wire-client identity override; blank means "no override" so the
+/// transparent `ModelProbe/<version>` default applies.
+fn normalize_client_identity(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 fn ui(shared: &Shared, e: modelprobe_core::Error) -> String {
     crate::i18n::core_error(shared.settings().language, &e)
 }
@@ -176,6 +182,10 @@ pub struct TesterDetectEndpointInput {
     pub vendor_hint: Option<String>,
     #[serde(default)]
     pub candidate_models: Vec<String>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +220,10 @@ pub struct TesterProbeModelsInput {
     /// most 64 chars, and only `[A-Za-z0-9-]`; a server id is minted instead.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,6 +256,10 @@ pub struct TesterChatStreamInput {
     pub enable_reasoning: bool,
     #[serde(default)]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -413,6 +431,7 @@ pub async fn tester_detect_endpoint(
             protocol_hint: input.protocol_hint,
             vendor_hint: input.vendor_hint,
             candidate_models: input.candidate_models,
+            client_identity: normalize_client_identity(input.client_identity),
         },
     )
     .await
@@ -454,6 +473,7 @@ pub async fn tester_probe_models(
         .filter(|p| !p.is_empty())
         .map(str::to_owned);
     let concurrency = input.concurrency.clamp(1, 8);
+    let client_identity = normalize_client_identity(input.client_identity);
     let started_at = chrono::Utc::now();
     let started = std::time::Instant::now();
 
@@ -472,6 +492,7 @@ pub async fn tester_probe_models(
             concurrency,
             language: input.language.clone(),
             active_capabilities: input.active_capabilities.clone(),
+            client_identity: client_identity.clone(),
         },
         cancel_rx,
         EmitTesterProbeProgressObserver::new(app),
@@ -521,6 +542,7 @@ pub async fn tester_probe_models(
             cancelled: results
                 .iter()
                 .any(|r| r.error_category == Some(ProbeErrorCategory::Cancelled)),
+            client_identity,
             balance: input.balance,
             results: results.clone(),
         };
@@ -583,6 +605,7 @@ pub async fn tester_chat_stream(
         max_tokens: input.max_tokens,
         enable_reasoning: input.enable_reasoning,
         reasoning_effort: input.reasoning_effort,
+        client_identity: normalize_client_identity(input.client_identity),
     };
 
     tauri::async_runtime::spawn(async move {

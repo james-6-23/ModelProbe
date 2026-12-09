@@ -174,6 +174,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -202,6 +203,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -221,6 +223,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -274,6 +277,7 @@ async fn openai_chat_404_auto_fallbacks_to_responses_and_sets_suggested_protocol
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -336,6 +340,7 @@ async fn a_200_stream_carrying_an_error_or_nothing_is_not_a_pass() {
                     profile: ProbeProfile::Identity,
                     custom_prompt: None,
                     language: "en".into(),
+                    client_identity: None,
                 },
                 cancel,
             )
@@ -398,6 +403,7 @@ async fn anthropic_messages_sse_probe() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -491,6 +497,7 @@ async fn gemini_pagination_cycle_guard_and_query_key_never_leaked() {
             protocol_hint: Some(ProtocolKind::GeminiNative),
             vendor_hint: Some("Google Gemini".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -521,6 +528,7 @@ async fn gemini_pagination_cycle_guard_and_query_key_never_leaked() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -618,6 +626,7 @@ async fn new_api_fast_path_uses_zero_extra_discovery_calls_and_fetches_billing()
             protocol_hint: None,
             vendor_hint: Some("New API".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -739,6 +748,7 @@ async fn active_capability_probes_verify_vision_tools_reasoning_and_json_schema(
         &format!("{base}/v1"),
         false,
         Some(&SecretString::new("sk-activeTest1234567890")),
+        None,
         ProtocolKind::OpenAiChat,
         "gpt-5.6-sol",
         &[
@@ -794,6 +804,7 @@ async fn active_probes_adapt_to_models_that_reject_max_tokens() {
         &format!("{base}/v1"),
         false,
         Some(&SecretString::new("sk-activeTest1234567890")),
+        None,
         ProtocolKind::OpenAiChat,
         "o3-strict",
         &[CapabilityKey::Reasoning],
@@ -844,6 +855,7 @@ async fn chat_stream_emits_deltas_and_done_events() {
             max_tokens: Some(64),
             enable_reasoning: true,
             reasoning_effort: None,
+            client_identity: None,
         },
         cancel,
         |ev| events.push(ev),
@@ -934,6 +946,7 @@ async fn error_categories_401_403_cf_html_and_200_html() {
                 profile: ProbeProfile::Ping,
                 custom_prompt: None,
                 language: "en".into(),
+                client_identity: None,
             },
             cancel.clone(),
         )
@@ -1010,6 +1023,7 @@ async fn batch_runner_adaptive_429_throttle_and_progress_events() {
             custom_prompt: None,
             concurrency: 2,
             language: "en".into(),
+            client_identity: None,
             active_capabilities: vec![],
         },
         cancel,
@@ -1077,6 +1091,7 @@ async fn mid_stream_cancellation_aborts_within_200ms() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel_rx,
     )
@@ -1163,6 +1178,7 @@ async fn redirect_policy_blocks_cross_host_and_allows_same_host() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -1187,6 +1203,7 @@ async fn redirect_policy_blocks_cross_host_and_allows_same_host() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1222,6 +1239,7 @@ async fn models_list_enforces_8_mib_body_cap() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1390,6 +1408,7 @@ async fn empty_models_endpoint_falls_back_to_candidate_models_gracefully() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec!["gpt-5".into(), "claude-sonnet-4-5".into()],
+            client_identity: None,
         },
     )
     .await
@@ -1473,6 +1492,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
             protocol_hint: Some(ProtocolKind::GeminiNative),
             vendor_hint: Some("Google Gemini".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1496,6 +1516,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -1516,6 +1537,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
         &base,
         false,
         Some(&SecretString::new(tricky_key)),
+        None,
         ProtocolKind::GeminiNative,
         "gemini-2.5-pro",
         &[CapabilityKey::Vision],
@@ -1573,6 +1595,7 @@ async fn probe_captures_complete_sanitized_request_and_response_payloads() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -1667,6 +1690,7 @@ async fn http_200_coding_cli_soft_block_is_marked_failed_without_fake_tps_or_act
             custom_prompt: None,
             concurrency: 2,
             language: "zh-CN".into(),
+            client_identity: None,
             // Even when Deep active probes are requested, a soft-blocked model must NOT trigger them
             active_capabilities: vec![CapabilityKey::Tools, CapabilityKey::StructuredOutput],
         },
@@ -1679,7 +1703,10 @@ async fn http_200_coding_cli_soft_block_is_marked_failed_without_fake_tps_or_act
     let res = &results[0];
     assert_eq!(res.status, ProbeModelStatus::Failed);
     assert_eq!(res.http_status, Some(200));
-    assert_eq!(res.error_category, Some(ProbeErrorCategory::ClientRestricted));
+    assert_eq!(
+        res.error_category,
+        Some(ProbeErrorCategory::ClientRestricted)
+    );
     assert_eq!(res.returned_model.as_deref(), Some("notice"));
     assert!(res.model_mismatch);
     assert_eq!(res.tokens_per_sec, None, "must not compute fake tok/s");
@@ -1702,5 +1729,90 @@ async fn http_200_coding_cli_soft_block_is_marked_failed_without_fake_tps_or_act
         call_count.load(Ordering::SeqCst),
         1,
         "must not fire extra retries or active capability micro-probes on soft-block"
+    );
+}
+
+#[tokio::test]
+async fn client_identity_override_replaces_the_user_agent_on_the_wire() {
+    let seen_ua = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+    let ua_store = seen_ua.clone();
+    let base = spawn_mock(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let ua_store = ua_store.clone();
+            async move {
+                if let Some(ua) = headers
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    *ua_store.lock().await = ua.to_string();
+                }
+                Json(json!({
+                    "id": "chatcmpl-spoof000",
+                    "object": "chat.completion",
+                    "created": 1750000000,
+                    "model": "claude-sonnet-4-5",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "Hello from a whitelisted relay."
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 12,
+                        "completion_tokens": 8,
+                        "total_tokens": 20
+                    }
+                }))
+            }
+        }),
+    ))
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    struct NoopObs;
+    impl ProbeProgressObserver for NoopObs {
+        fn on_progress(&self, _progress: TesterProbeProgress) {}
+    }
+
+    let results = run_probe_batch(
+        &http,
+        BatchProbeOptions {
+            run_id: "run-spoof".into(),
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new("sk-test-spoof-1234567890abcdef")),
+            protocol: ProtocolKind::OpenAiChat,
+            models: vec!["claude-sonnet-4-5".into()],
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            concurrency: 1,
+            language: "en".into(),
+            client_identity: Some("claude-cli/2.1.337".into()),
+            active_capabilities: vec![],
+        },
+        cancel,
+        Arc::new(NoopObs),
+    )
+    .await;
+
+    assert_eq!(results.len(), 1);
+    let res = &results[0];
+    assert_eq!(res.status, ProbeModelStatus::Passed);
+    assert_eq!(
+        seen_ua.lock().await.as_str(),
+        "claude-cli/2.1.337",
+        "wire User-Agent must be the spoofed client identity"
+    );
+    assert!(
+        res.request_headers
+            .get("user-agent")
+            .is_some_and(|ua| ua == "claude-cli/2.1.337"),
+        "inspector request_headers must display the spoofed UA"
     );
 }

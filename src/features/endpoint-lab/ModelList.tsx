@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Terminal,
   X,
   XCircle,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { getIpc } from '@/lib/ipc';
+import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
 import type {
   CapabilityBadge,
   CapabilityKey,
@@ -100,6 +102,14 @@ interface ModelListProps {
 
   concurrency: number;
   onConcurrencyChange: (value: number) => void;
+
+  /**
+   * Wire-client identity override (User-Agent) for runs; `null` = the
+   * honest ModelProbe default. Rendered as the toolbar's client picker
+   * (relays that whitelist Coding CLIs reject the default UA).
+   */
+  clientIdentity: string | null;
+  onClientIdentityChange: (value: string | null) => void;
 
   isProbing: boolean;
   progress: { completed: number; total: number } | null;
@@ -510,6 +520,8 @@ export function ModelList({
   onCustomPromptChange,
   concurrency,
   onConcurrencyChange,
+  clientIdentity,
+  onClientIdentityChange,
   isProbing,
   progress,
   onRunSelected,
@@ -1036,6 +1048,17 @@ export function ModelList({
   }, [catalogRec, effectiveProtocol]);
   const hasModels = models.length > 0;
 
+  // Which client-picker option the current UA override maps to: a preset id,
+  // or 'custom' when a recorded UA (e.g. restored from history) matches none.
+  const clientPicker = useMemo(() => {
+    const ua = (clientIdentity ?? '').trim();
+    if (ua === '') return { value: 'default', isCustom: false, rawUa: '' };
+    const matched = CLIENT_IDENTITY_PRESETS.find((p) => p.userAgent === ua);
+    return matched
+      ? { value: matched.id, isCustom: false, rawUa: '' }
+      : { value: 'custom', isCustom: true, rawUa: ua };
+  }, [clientIdentity]);
+
   return (
     <div className="model-matrix-container flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       {/* Toolbar Row 1: Probe mode + Concurrency + Run/Stop */}
@@ -1109,6 +1132,44 @@ export function ModelList({
         </div>
 
         <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+            <Terminal className="h-3 w-3" aria-hidden />
+            <span className="hidden sm:inline">
+              {t('lab.models.clientIdentity')}
+            </span>
+            <select
+              value={clientPicker.value}
+              onChange={(e) => {
+                const preset = CLIENT_IDENTITY_PRESETS.find(
+                  (p) => p.id === e.target.value,
+                );
+                onClientIdentityChange(
+                  preset && preset.userAgent !== '' ? preset.userAgent : null,
+                );
+              }}
+              aria-label={t('lab.models.clientIdentity')}
+              title={
+                clientPicker.isCustom
+                  ? clientPicker.rawUa
+                  : CLIENT_IDENTITY_PRESETS.find(
+                      (p) => p.id === clientPicker.value,
+                    )?.userAgent || undefined
+              }
+              className="h-7 max-w-40 rounded-md border border-border bg-background px-2 text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {CLIENT_IDENTITY_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+              {clientPicker.isCustom && (
+                <option value="custom" title={clientPicker.rawUa}>
+                  {clientPicker.rawUa.slice(0, 24)}…
+                </option>
+              )}
+            </select>
+          </label>
+
           <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
             <SlidersHorizontal className="h-3 w-3" aria-hidden />
             <span className="hidden sm:inline">

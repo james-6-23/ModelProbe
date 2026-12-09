@@ -45,6 +45,9 @@ pub struct BatchProbeOptions {
     pub concurrency: usize,
     pub language: String,
     pub active_capabilities: Vec<CapabilityKey>,
+    /// Wire-client identity override for every request of this run
+    /// (probe + Tier-2 active probes); `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 /// Execute a batch of model probes concurrently, emitting `running` and `done`
@@ -237,6 +240,7 @@ pub async fn run_probe_batch(
                 profile: opts.profile,
                 custom_prompt: opts.custom_prompt.clone(),
                 language: opts.language.clone(),
+                client_identity: opts.client_identity.clone(),
             };
 
             let mut result = probe_model(&http, &probe_req, cancel_rx.clone()).await;
@@ -275,6 +279,7 @@ pub async fn run_probe_batch(
                     &opts.base_url,
                     opts.raw_url_mode,
                     opts.secret.as_ref(),
+                    opts.client_identity.as_deref(),
                     result.protocol,
                     &model_id,
                     &opts.active_capabilities,

@@ -727,6 +727,7 @@ describe('EndpointLabScreen', () => {
         protocolHint: null,
         vendorHint: null,
         candidateModels: [],
+        clientIdentity: null,
       });
 
       ctl.setHoldDetect(true);

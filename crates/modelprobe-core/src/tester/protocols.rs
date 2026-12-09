@@ -37,6 +37,20 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_GEMINI_PAGES: usize = 20;
 pub const TESTER_USER_AGENT: &str = concat!("ModelProbe/", env!("CARGO_PKG_VERSION"));
 
+/// Per-request wire-client identity override (the "spoofed client" option):
+/// relays that whitelist mainstream Coding CLIs by `User-Agent` accept probes
+/// presenting e.g. `claude-cli/…`. `None` / blank keeps the client-level
+/// transparent default [`TESTER_USER_AGENT`].
+pub(crate) fn apply_client_identity(
+    req: reqwest::RequestBuilder,
+    client_identity: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match client_identity.map(str::trim).filter(|ua| !ua.is_empty()) {
+        Some(ua) => req.header(reqwest::header::USER_AGENT, ua),
+        None => req,
+    }
+}
+
 #[derive(Debug)]
 struct RedirectBlockedError(String);
 
@@ -901,6 +915,8 @@ pub struct DetectEndpointRequest {
     pub protocol_hint: Option<ProtocolKind>,
     pub vendor_hint: Option<String>,
     pub candidate_models: Vec<String>,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 struct ModelsFetchOutcome {
@@ -936,6 +952,7 @@ pub async fn detect_endpoint(
         req.raw_url_mode,
         primary,
         req.secret.as_ref(),
+        req.client_identity.as_deref(),
         // Gemini was hinted or inferred from the host/key: the legacy
         // `?key=` fallback is a reasonable guess here.
         true,
@@ -1026,11 +1043,21 @@ pub async fn detect_endpoint(
                 let base = normalized_base_url.clone();
                 let raw = req.raw_url_mode;
                 let secret = req.secret.clone();
+                let client_identity = req.client_identity.clone();
                 // Speculative: never put the key in a URL query string for a
                 // host we are only guessing speaks Gemini — it would land in
                 // that relay's (or a WAF's) access logs on any 401/403.
                 async move {
-                    fetch_models_for_protocol(&http, &base, raw, p, secret.as_ref(), false).await
+                    fetch_models_for_protocol(
+                        &http,
+                        &base,
+                        raw,
+                        p,
+                        secret.as_ref(),
+                        client_identity.as_deref(),
+                        false,
+                    )
+                    .await
                 }
             });
 
@@ -1124,6 +1151,7 @@ pub async fn detect_endpoint(
             req.vendor_hint.as_deref(),
             is_new_api_fast_path,
             secret,
+            req.client_identity.as_deref(),
         )
         .await
     } else {
@@ -1168,6 +1196,7 @@ async fn fetch_models_for_protocol(
     raw_url_mode: bool,
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     allow_query_key_fallback: bool,
 ) -> ModelsFetchOutcome {
     if protocol == ProtocolKind::GeminiNative {
@@ -1176,6 +1205,7 @@ async fn fetch_models_for_protocol(
             base_url,
             raw_url_mode,
             secret,
+            client_identity,
             allow_query_key_fallback,
         )
         .await;
@@ -1184,10 +1214,13 @@ async fn fetch_models_for_protocol(
     let url = build_models_url(base_url, raw_url_mode, protocol);
     let display_url = sanitize_url_for_display(&url);
 
-    let send_fut = apply_protocol_auth(
-        http.get(&url).header("accept", "application/json"),
-        protocol,
-        secret,
+    let send_fut = apply_client_identity(
+        apply_protocol_auth(
+            http.get(&url).header("accept", "application/json"),
+            protocol,
+            secret,
+        ),
+        client_identity,
     )
     .send();
 
@@ -1396,6 +1429,7 @@ async fn fetch_gemini_models(
     base_url: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     allow_query_key_fallback: bool,
 ) -> ModelsFetchOutcome {
     let base_models_url = build_models_url(base_url, raw_url_mode, ProtocolKind::GeminiNative);
@@ -1432,18 +1466,21 @@ async fn fetch_gemini_models(
             }
         }
 
-        let rb = if use_query_key_fallback {
-            http.get(url.as_str())
-                .header("accept", "application/json")
-                .header("accept-encoding", "identity")
-                .header("cache-control", "no-store")
-        } else {
-            apply_protocol_auth(
-                http.get(url.as_str()).header("accept", "application/json"),
-                ProtocolKind::GeminiNative,
-                secret,
-            )
-        };
+        let rb = apply_client_identity(
+            if use_query_key_fallback {
+                http.get(url.as_str())
+                    .header("accept", "application/json")
+                    .header("accept-encoding", "identity")
+                    .header("cache-control", "no-store")
+            } else {
+                apply_protocol_auth(
+                    http.get(url.as_str()).header("accept", "application/json"),
+                    ProtocolKind::GeminiNative,
+                    secret,
+                )
+            },
+            client_identity,
+        );
 
         let resp = match tokio::time::timeout(DETECT_REQUEST_TIMEOUT, rb.send()).await {
             Ok(Ok(r)) => r,
@@ -1489,11 +1526,14 @@ async fn fetch_gemini_models(
                 .append_pair("key", secret.unwrap().expose());
             let retry_resp = match tokio::time::timeout(
                 DETECT_REQUEST_TIMEOUT,
-                http.get(retry_url.as_str())
-                    .header("accept", "application/json")
-                    .header("accept-encoding", "identity")
-                    .header("cache-control", "no-store")
-                    .send(),
+                apply_client_identity(
+                    http.get(retry_url.as_str())
+                        .header("accept", "application/json")
+                        .header("accept-encoding", "identity")
+                        .header("cache-control", "no-store"),
+                    client_identity,
+                )
+                .send(),
             )
             .await
             {
@@ -1717,6 +1757,7 @@ async fn peek_balance(
     vendor_hint: Option<&str>,
     is_new_api: bool,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
     let host = extract_host(base_url)
         .unwrap_or_default()
@@ -1726,10 +1767,10 @@ async fn peek_balance(
     // 1. OpenRouter: /api/v1/credits and/or /api/v1/auth/key
     if host.contains("openrouter.ai") || vendor_lower.contains("openrouter") {
         let v1 = openai_v1_base(base_url, raw_url_mode);
-        if let Some(snap) = fetch_openrouter_credits(http, &v1, secret).await {
+        if let Some(snap) = fetch_openrouter_credits(http, &v1, secret, client_identity).await {
             return Some(snap);
         }
-        if let Some(snap) = fetch_openrouter_auth_key(http, &v1, secret).await {
+        if let Some(snap) = fetch_openrouter_auth_key(http, &v1, secret, client_identity).await {
             return Some(snap);
         }
         return None;
@@ -1738,7 +1779,7 @@ async fn peek_balance(
     // 2. DeepSeek: /user/balance
     if host.contains("deepseek.com") || vendor_lower.contains("deepseek") {
         let root = strip_version_suffix(base_url.trim_end_matches('/'));
-        return fetch_deepseek_balance(http, root, secret).await;
+        return fetch_deepseek_balance(http, root, secret, client_identity).await;
     }
 
     // 3. New API / One API billing endpoints (never /api/user/self!)
@@ -1749,7 +1790,7 @@ async fn peek_balance(
         || vendor_lower.contains("oneapi")
     {
         let v1 = openai_v1_base(base_url, raw_url_mode);
-        return fetch_new_api_billing(http, &v1, secret).await;
+        return fetch_new_api_billing(http, &v1, secret, client_identity).await;
     }
 
     None
@@ -1759,15 +1800,19 @@ async fn get_json_best_effort(
     http: &reqwest::Client,
     url: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<Value> {
     let resp = tokio::time::timeout(
         BALANCE_REQUEST_TIMEOUT,
-        http.get(url)
-            .header("authorization", format!("Bearer {}", secret.expose()))
-            .header("accept", "application/json")
-            .header("accept-encoding", "identity")
-            .header("cache-control", "no-store")
-            .send(),
+        apply_client_identity(
+            http.get(url)
+                .header("authorization", format!("Bearer {}", secret.expose()))
+                .header("accept", "application/json")
+                .header("accept-encoding", "identity")
+                .header("cache-control", "no-store"),
+            client_identity,
+        )
+        .send(),
     )
     .await
     .ok()?
@@ -1798,8 +1843,10 @@ async fn fetch_openrouter_credits(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{v1_base}/credits"), secret).await?;
+    let body =
+        get_json_best_effort(http, &format!("{v1_base}/credits"), secret, client_identity).await?;
     let data = body.get("data").unwrap_or(&body);
     let total = parse_f64(data.get("total_credits"))?;
     let used = parse_f64(data.get("total_usage")).unwrap_or(0.0);
@@ -1818,8 +1865,15 @@ async fn fetch_openrouter_auth_key(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{v1_base}/auth/key"), secret).await?;
+    let body = get_json_best_effort(
+        http,
+        &format!("{v1_base}/auth/key"),
+        secret,
+        client_identity,
+    )
+    .await?;
     let data = body.get("data").unwrap_or(&body);
     let limit = parse_f64(data.get("limit"));
     let usage = parse_f64(data.get("usage"));
@@ -1844,8 +1898,15 @@ async fn fetch_deepseek_balance(
     http: &reqwest::Client,
     root: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{root}/user/balance"), secret).await?;
+    let body = get_json_best_effort(
+        http,
+        &format!("{root}/user/balance"),
+        secret,
+        client_identity,
+    )
+    .await?;
     let infos = body.get("balance_infos").and_then(Value::as_array)?;
     let chosen = infos
         .iter()
@@ -1871,11 +1932,13 @@ async fn fetch_new_api_billing(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
     let sub = get_json_best_effort(
         http,
         &format!("{v1_base}/dashboard/billing/subscription"),
         secret,
+        client_identity,
     )
     .await?;
     let total = parse_f64(
@@ -1888,7 +1951,7 @@ async fn fetch_new_api_billing(
     let end_date = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
     let usage_url =
         format!("{v1_base}/dashboard/billing/usage?start_date={start_date}&end_date={end_date}");
-    let used = get_json_best_effort(http, &usage_url, secret)
+    let used = get_json_best_effort(http, &usage_url, secret, client_identity)
         .await
         .and_then(|u| parse_f64(u.get("total_usage")))
         .map(|cents| cents / 100.0);
@@ -1923,6 +1986,8 @@ pub struct ProbeModelRequest {
     pub profile: ProbeProfile,
     pub custom_prompt: Option<String>,
     pub language: String,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 fn probe_prompt_and_max_tokens(
@@ -2012,6 +2077,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::OpenAiResponses,
                 &req.model_id,
                 json!({
@@ -2032,6 +2098,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::AnthropicMessages,
                 &req.model_id,
                 json!({
@@ -2056,6 +2123,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::GeminiNative,
                 &req.model_id,
                 body.clone(),
@@ -2073,6 +2141,7 @@ async fn probe_model_inner(
                     base,
                     req.raw_url_mode,
                     req.secret.as_ref(),
+                    req.client_identity.as_deref(),
                     ProtocolKind::GeminiNative,
                     &req.model_id,
                     body,
@@ -2122,6 +2191,7 @@ async fn probe_openai_chat_with_retries(
             base,
             req.raw_url_mode,
             req.secret.as_ref(),
+            req.client_identity.as_deref(),
             ProtocolKind::OpenAiChat,
             &req.model_id,
             payload,
@@ -2168,6 +2238,7 @@ async fn probe_openai_chat_with_retries(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::OpenAiResponses,
                 &req.model_id,
                 json!({
@@ -2204,6 +2275,7 @@ async fn execute_single_probe(
     base: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     payload: Value,
@@ -2235,29 +2307,36 @@ async fn execute_single_probe(
     }
 
     let sanitized_request_url = format!("POST {}", scrub_secret(&url, secret));
-    let sanitized_request_headers =
-        collect_sanitized_request_headers(protocol, secret, gemini_query_key_fallback);
+    let sanitized_request_headers = collect_sanitized_request_headers(
+        protocol,
+        secret,
+        client_identity,
+        gemini_query_key_fallback,
+    );
     let sanitized_request_body = serde_json::to_string_pretty(&payload)
         .ok()
         .map(|s| scrub_secret(&s, secret));
 
-    let rb = if gemini_query_key_fallback && protocol == ProtocolKind::GeminiNative {
-        http.post(&url)
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream, application/json")
-            .header("accept-encoding", "identity")
-            .header("cache-control", "no-store")
-            .json(&payload)
-    } else {
-        apply_protocol_auth(
+    let rb = apply_client_identity(
+        if gemini_query_key_fallback && protocol == ProtocolKind::GeminiNative {
             http.post(&url)
                 .header("content-type", "application/json")
-                .header("accept", "text/event-stream, application/json"),
-            protocol,
-            secret,
-        )
-        .json(&payload)
-    };
+                .header("accept", "text/event-stream, application/json")
+                .header("accept-encoding", "identity")
+                .header("cache-control", "no-store")
+                .json(&payload)
+        } else {
+            apply_protocol_auth(
+                http.post(&url)
+                    .header("content-type", "application/json")
+                    .header("accept", "text/event-stream, application/json"),
+                protocol,
+                secret,
+            )
+            .json(&payload)
+        },
+        client_identity,
+    );
 
     let send_res = tokio::select! {
         _ = cancel.changed() => {
@@ -2684,10 +2763,18 @@ async fn execute_single_probe(
 fn collect_sanitized_request_headers(
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     gemini_query_key_fallback: bool,
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    out.insert("user-agent".into(), TESTER_USER_AGENT.into());
+    out.insert(
+        "user-agent".into(),
+        client_identity
+            .map(str::trim)
+            .filter(|ua| !ua.is_empty())
+            .unwrap_or(TESTER_USER_AGENT)
+            .to_string(),
+    );
     out.insert("content-type".into(), "application/json".into());
     out.insert(
         "accept".into(),
@@ -2996,17 +3083,10 @@ fn is_synthetic_gateway_block_id(id: &str) -> bool {
     if lower.is_empty() {
         return false;
     }
-    let slug = [
-        "chatcmpl-",
-        "cmpl-",
-        "msg_",
-        "msg-",
-        "resp_",
-        "resp-",
-    ]
-    .into_iter()
-    .find_map(|prefix| lower.strip_prefix(prefix))
-    .unwrap_or(&lower);
+    let slug = ["chatcmpl-", "cmpl-", "msg_", "msg-", "resp_", "resp-"]
+        .into_iter()
+        .find_map(|prefix| lower.strip_prefix(prefix))
+        .unwrap_or(&lower);
 
     if slug.starts_with("freeblock") || slug.starts_with("blocked") {
         return true;
@@ -3077,8 +3157,9 @@ pub(crate) fn detect_gateway_soft_block(
     returned_id: Option<&str>,
     reply: &str,
 ) -> Option<ProbeErrorCategory> {
-    let synthetic_model = returned_model
-        .is_some_and(|ret| is_model_mismatch(requested_model, ret) && is_synthetic_gateway_model(ret));
+    let synthetic_model = returned_model.is_some_and(|ret| {
+        is_model_mismatch(requested_model, ret) && is_synthetic_gateway_model(ret)
+    });
     let synthetic_id = returned_id.is_some_and(is_synthetic_gateway_block_id);
     let explicit_banner = looks_like_unmistakable_client_block_banner(reply);
 
@@ -3530,6 +3611,8 @@ pub struct ChatStreamRequest {
     pub max_tokens: Option<u32>,
     pub enable_reasoning: bool,
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 /// Stream a live multi-turn chat against any of the 4 protocols, pushing
@@ -3561,14 +3644,17 @@ pub async fn chat_stream<F>(
     let mut adaptations_left = 2u8;
     let resp =
         loop {
-            let rb = apply_protocol_auth(
-                http.post(&url)
-                    .header("content-type", "application/json")
-                    .header("accept", "text/event-stream, application/json"),
-                req.protocol,
-                req.secret.as_ref(),
-            )
-            .json(&payload);
+            let rb = apply_client_identity(
+                apply_protocol_auth(
+                    http.post(&url)
+                        .header("content-type", "application/json")
+                        .header("accept", "text/event-stream, application/json"),
+                    req.protocol,
+                    req.secret.as_ref(),
+                )
+                .json(&payload),
+                req.client_identity.as_deref(),
+            );
 
             let send_res = tokio::select! {
                 _ = cancel.changed() => {
@@ -4105,6 +4191,7 @@ mod tests {
             max_tokens: Some(1024),
             enable_reasoning,
             reasoning_effort,
+            client_identity: None,
         }
     }
 

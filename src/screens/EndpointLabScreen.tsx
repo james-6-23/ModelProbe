@@ -259,6 +259,15 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [concurrency, setConcurrency] = useState(
     () => getUiPreferences().defaultLabConcurrency,
   );
+  /**
+   * Wire-client identity override (User-Agent) for this session's runs —
+   * the "spoofed client" option for relays that whitelist Coding CLIs.
+   * `null` = the honest `ModelProbe/<version>` default. The toolbar picker
+   * in ModelList sets it; history restore reproduces the run's recorded UA.
+   */
+  const [clientIdentity, setClientIdentity] = useState<string | null>(
+    () => getUiPreferences().defaultLabClientIdentity,
+  );
   const [autoTestTop3, setAutoTestTop3] = useState(
     () => getUiPreferences().defaultLabAutoTestTop3,
   );
@@ -673,6 +682,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           concurrency,
           language: lang,
           activeCapabilities: targetProfile === 'deep' ? deepCapabilities : [],
+          clientIdentity,
           presetId: targetPresetId,
           vendorHint: targetVendor,
           saveHistory: targetSaveHistory,
@@ -790,6 +800,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           protocolHint: opts.protocolHint,
           vendorHint: opts.vendorHint,
           candidateModels: opts.candidateModels,
+          clientIdentity,
         });
         if (seq !== detectSeqRef.current) return;
         setDetected(res);
@@ -1115,6 +1126,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       setCustomPrompt(run.customPrompt);
     }
     if (run.concurrency !== null) setConcurrency(run.concurrency);
+    // Faithful reproduction: the run presented this User-Agent (or the
+    // honest default when the row predates migration v2 / used no override).
+    setClientIdentity(run.clientIdentity ?? null);
     if (run.profile === 'deep') {
       const caps = run.activeCapabilities.filter(
         (c): c is DeepProbeCapability =>
@@ -1879,6 +1893,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
                   onCustomPromptChange={setCustomPrompt}
                   concurrency={concurrency}
                   onConcurrencyChange={setConcurrency}
+                  clientIdentity={clientIdentity}
+                  onClientIdentityChange={setClientIdentity}
                   isProbing={isProbing}
                   progress={probeProgress}
                   onRunSelected={() =>
@@ -2038,6 +2054,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         probeResult={
           inspectedModelId ? (results[inspectedModelId] ?? null) : null
         }
+        clientIdentity={clientIdentity}
         canStepPrev={(() => {
           if (inspectedModelId === null) return false;
           const order =

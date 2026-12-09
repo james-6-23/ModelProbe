@@ -212,6 +212,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
     durationMs: null,
     cancelled: false,
     modelsMismatch: 0,
+    clientIdentity: null,
     pinned: false,
     hasDetails: false,
   } satisfies Partial<ProbeRunSummary>;
@@ -1154,6 +1155,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           durationMs: Date.now() - runStartedAt,
           cancelled: results.some((r) => r.errorCategory === 'cancelled'),
           modelsMismatch: results.filter((r) => r.modelMismatch).length,
+          clientIdentity: input.clientIdentity ?? null,
           pinned: false,
           hasDetails: true,
         };

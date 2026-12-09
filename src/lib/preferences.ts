@@ -76,6 +76,12 @@ export interface UiPreferences {
   defaultLabPrompt: string;
   defaultLabConcurrency: number;
   defaultLabAutoTestTop3: boolean;
+  /**
+   * Default wire-client identity override for Endpoint Lab runs (the
+   * "spoofed client" option): a `User-Agent` string such as
+   * `claude-cli/2.1.337`, or `null` for the honest `ModelProbe/<version>`.
+   */
+  defaultLabClientIdentity: string | null;
   defaultReportFormat: ReportFormat;
   labClipboardPeek: boolean;
   historyLayout: HistoryLayoutMode;
@@ -101,6 +107,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   defaultLabPrompt: '',
   defaultLabConcurrency: 3,
   defaultLabAutoTestTop3: false,
+  defaultLabClientIdentity: null,
   defaultReportFormat: 'telegram',
   labClipboardPeek: true,
   historyLayout: 'split',
@@ -214,6 +221,11 @@ function normalizePreferences(raw: unknown): UiPreferences {
       typeof obj.defaultLabAutoTestTop3 === 'boolean'
         ? obj.defaultLabAutoTestTop3
         : DEFAULT_UI_PREFERENCES.defaultLabAutoTestTop3,
+    defaultLabClientIdentity:
+      typeof obj.defaultLabClientIdentity === 'string' &&
+      obj.defaultLabClientIdentity.trim().length > 0
+        ? obj.defaultLabClientIdentity.trim().slice(0, 300)
+        : null,
     defaultReportFormat: VALID_REPORT_FORMATS.has(
       obj.defaultReportFormat as ReportFormat,
     )

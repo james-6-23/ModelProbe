@@ -59,6 +59,12 @@ pub struct TestCommandArgs {
     #[arg(long, env = "MODELPROBE_PROXY")]
     pub proxy: Option<String>,
 
+    /// Wire-client identity override (User-Agent) for relays that whitelist
+    /// mainstream Coding CLIs, e.g. `claude-cli/2.1.337` or `codex_cli_rs/0.175.0`.
+    /// Omit for the transparent `ModelProbe/<version>` default.
+    #[arg(long, env = "MODELPROBE_CLIENT_IDENTITY")]
+    pub client_identity: Option<String>,
+
     /// Also treat a model that answers as a different model (mismatch) as a
     /// failure for the exit code.
     #[arg(long, default_value_t = false)]
@@ -171,6 +177,12 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         None => ProxyConfig::default(),
     };
     let http = build_tester_http_client_with_proxy(&proxy_cfg)?;
+    let client_identity = args
+        .client_identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let detected = detect_endpoint(
         &http,
@@ -181,6 +193,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             protocol_hint,
             vendor_hint: parsed.vendor_hint.clone(),
             candidate_models: parsed.candidate_models.clone(),
+            client_identity: client_identity.clone(),
         },
     )
     .await?;
@@ -232,6 +245,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             concurrency: args.concurrency.clamp(1, 8),
             language: args.language.clone(),
             active_capabilities,
+            client_identity,
         },
         cancel_rx,
         Arc::new(NoopProbeProgressObserver),

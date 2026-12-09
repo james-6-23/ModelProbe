@@ -534,6 +534,11 @@ pub struct ProbeRunSummary {
     /// Models whose upstream answered as a *different* model.
     #[serde(default)]
     pub models_mismatch: usize,
+    /// The `User-Agent` this run presented (wire-client identity override);
+    /// `None` = the transparent `ModelProbe/<version>` default. Recorded so
+    /// history re-tests reproduce the run faithfully.
+    #[serde(default)]
+    pub client_identity: Option<String>,
     /// Pinned runs are exempt from automatic retention pruning.
     #[serde(default)]
     pub pinned: bool,

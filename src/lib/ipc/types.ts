@@ -242,6 +242,11 @@ export interface ProbeRunSummary {
   cancelled: boolean;
   /** Models whose upstream answered as a different model. */
   modelsMismatch: number;
+  /**
+   * The `User-Agent` the run presented (wire-client identity override).
+   * Runs recorded before migration v2 report `null` (= ModelProbe default).
+   */
+  clientIdentity: string | null;
   /** Pinned runs are exempt from automatic retention pruning. */
   pinned: boolean;
   /** Full per-model results are stored. */
@@ -353,6 +358,8 @@ export type TesterDetectEndpointArgs = {
   protocolHint: ProtocolKind | null;
   vendorHint: string | null;
   candidateModels: string[];
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
 
 export type TesterProbeModelsArgs = {
@@ -378,6 +385,8 @@ export type TesterProbeModelsArgs = {
    * otherwise (or when omitted) the backend mints its own id.
    */
   runId?: string;
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
 
 export type TesterCancelProbeArgs = {
@@ -398,6 +407,8 @@ export type TesterChatStreamArgs = {
   maxTokens: number | null;
   enableReasoning: boolean;
   reasoningEffort?: ReasoningEffort | null;
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
 
 export type TesterCopyReportArgs = {

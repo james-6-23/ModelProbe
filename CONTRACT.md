@@ -263,6 +263,8 @@ export interface ProbeRunSummary {
   durationMs: number | null;
   cancelled: boolean; // 任一模型结果为 errorCategory === 'cancelled'
   modelsMismatch: number; // modelMismatch === true 的模型数
+  // —— Migration v2（客户端身份伪装）新增；v2 之前的旧记录为 null ——
+  clientIdentity: string | null; // 该次运行呈现的 User-Agent；null = ModelProbe 默认
   pinned: boolean; // 星标记录不参与自动清理
   hasDetails: boolean; // 是否保存了完整的逐模型结果
 }
@@ -354,10 +356,10 @@ export interface TesterProbeProgress {
 | Command | 入参（Tauri invoke 参数） | 返回 |
 |---|---|---|
 | `tester_parse_input` | `input: { text: string }` | `ParsedEndpointInput` |
-| `tester_detect_endpoint` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocolHint: ProtocolKind \| null; vendorHint: string \| null; candidateModels: string[] }` | `DetectedEndpoint` |
-| `tester_probe_models` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; models: string[]; profile: ProbeProfile; customPrompt: string \| null; concurrency: number; language: 'zh-CN' \| 'en'; activeCapabilities: CapabilityKey[]; presetId: string \| null; vendorHint: string \| null; saveHistory: boolean; balance?: BalanceSnapshot \| null; runId?: string }` | `{ runId: string; results: ProbeModelResult[]; historyId: string \| null }` |
+| `tester_detect_endpoint` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocolHint: ProtocolKind \| null; vendorHint: string \| null; candidateModels: string[]; clientIdentity: string \| null }` | `DetectedEndpoint` |
+| `tester_probe_models` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; models: string[]; profile: ProbeProfile; customPrompt: string \| null; concurrency: number; language: 'zh-CN' \| 'en'; activeCapabilities: CapabilityKey[]; clientIdentity: string \| null; presetId: string \| null; vendorHint: string \| null; saveHistory: boolean; balance?: BalanceSnapshot \| null; runId?: string }` | `{ runId: string; results: ProbeModelResult[]; historyId: string \| null }` |
 | `tester_cancel_probe` | `input: { runId: string }` | `{ cancelled: boolean }` |
-| `tester_chat_stream` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; messages: ChatMessage[]; temperature: number \| null; maxTokens: number \| null; enableReasoning: boolean; reasoningEffort?: 'off' \| 'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| null }`, `onEvent: Channel<ChatStreamEvent>` | `{ runId: string }` |
+| `tester_chat_stream` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; messages: ChatMessage[]; temperature: number \| null; maxTokens: number \| null; enableReasoning: boolean; reasoningEffort?: 'off' \| 'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| null; clientIdentity: string \| null }`, `onEvent: Channel<ChatStreamEvent>` | `{ runId: string }` |
 | `tester_peek_clipboard` | —（Rust 本地 `arboard` 嗅探；**绝不**返回剪贴板原文或明文 Key） | `{ detected: boolean; host: string \| null; keyCount: number; vendorHint: string \| null; protocolHint: ProtocolKind \| null }` |
 | `tester_consume_clipboard` | —（仅在用户主动点击横幅或快捷键后调用） | `ParsedEndpointInput \| null` |
 | `tester_copy_report` | `input: { reportMasked: string; reportTemplateWithKeyPlaceholder: string \| null; includeFullKey: boolean; auth: EndpointAuth }` | `{ ok: true }` |
@@ -420,6 +422,11 @@ export interface TesterProbeProgress {
   与 `Cache-Control: no-store`。重定向策略仅允许**同主机且不发生 `https → http` 降级**的最多 2 次跳转，
   跨主机重定向必须拦截并归类为 `redirectBlocked`（防止 API Key 随 302 泄露）。
   响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次流缓冲 `1 MiB`。
+- **客户端身份伪装（`clientIdentity`）**：detect / probe / active probe / chat 的全部出站请求接受可选的
+  `clientIdentity: string | null`（User-Agent 覆盖，空白视为 `null`），用于仅限主流 Coding 客户端的
+  中转站白名单（否则命中 `clientRestricted` 判定）。覆盖仅替换 `User-Agent` 请求头，
+  不改变上述其余头与重定向策略；每次运行随 `probe_runs.client_identity` 持久化（Migration v2），
+  历史「在工作台复测」时还原。预设为前端 `src/lib/clientIdentities.ts` 的 8 个白名单客户端。
 - **内网地址放行与协议限制**：允许 `http://` / `https://` 访问 `127.0.0.1`、`localhost`、`[::1]` 及
   RFC1918 局域网地址（支持本机 Ollama / LM Studio / vLLM / 本地代理）；拒绝其他任意非 `http(s)` scheme。
 - **日志脱敏**：内存中密钥统一用 `SecretString` 封装（`Debug` 恒输出 `[REDACTED]`）。

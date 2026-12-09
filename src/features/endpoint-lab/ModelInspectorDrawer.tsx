@@ -139,6 +139,11 @@ export interface ModelInspectorDrawerProps {
   ephemeralApiKey: string | null;
   keyMasked: string | null;
   probeResult: ProbeModelResult | null;
+  /**
+   * Wire-client identity override (User-Agent) for playground chat;
+   * `null` = the honest ModelProbe default.
+   */
+  clientIdentity?: string | null;
   onStepModel?: (delta: -1 | 1) => void;
   canStepPrev?: boolean;
   canStepNext?: boolean;
@@ -159,6 +164,7 @@ export function ModelInspectorDrawer({
   ephemeralApiKey,
   keyMasked,
   probeResult,
+  clientIdentity = null,
   onStepModel,
   canStepPrev = false,
   canStepNext = false,
@@ -430,6 +436,7 @@ export function ModelInspectorDrawer({
           maxTokens: null,
           enableReasoning,
           reasoningEffort: selectedEffort,
+          clientIdentity,
         },
         handleEvent,
       );

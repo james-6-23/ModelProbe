@@ -60,6 +60,8 @@ pub struct InsertProbeRunInput {
     pub started_at: Option<DateTime<Utc>>,
     pub duration_ms: Option<u64>,
     pub cancelled: bool,
+    /// Wire-client identity override the run presented; `None` = default UA.
+    pub client_identity: Option<String>,
     pub balance: Option<BalanceSnapshot>,
     /// Full per-model results, in the order they were requested.
     pub results: Vec<ProbeModelResult>,
@@ -93,6 +95,7 @@ impl InsertProbeRunInput {
             started_at: None,
             duration_ms: None,
             cancelled: false,
+            client_identity: None,
             balance: None,
             results: Vec::new(),
         }
@@ -104,7 +107,8 @@ const RUN_COLUMNS: &str = "id, preset_id, host, base_url, protocol, vendor_hint,
     profile, custom_prompt, language, concurrency, active_capabilities, raw_url_mode,
     started_at, duration_ms, cancelled, models_mismatch, pinned,
     EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id),
-    (api_key IS NOT NULL AND TRIM(api_key) != '')";
+    (api_key IS NOT NULL AND TRIM(api_key) != ''),
+    client_identity";
 
 /// Serialise a unit enum to its serde wire string (`"identity"`, `"vision"`).
 fn wire_str<T: Serialize>(value: &T) -> Option<String> {
@@ -250,7 +254,7 @@ impl Store {
             .query_row(
                 &format!("SELECT {RUN_COLUMNS}, balance_json FROM probe_runs WHERE id = ?1"),
                 params![id],
-                |r| Ok((row_to_probe_run(r)?, r.get::<_, Option<String>>(25)?)),
+                |r| Ok((row_to_probe_run(r)?, r.get::<_, Option<String>>(26)?)),
             )
             .optional()?;
         let Some((run, balance_json)) = found else {
@@ -313,9 +317,9 @@ impl Store {
                 models_total, models_passed, models_failed, summary_json, created_at,
                 profile, custom_prompt, language, concurrency, active_capabilities,
                 raw_url_mode, started_at, duration_ms, cancelled, models_mismatch,
-                pinned, balance_json
+                pinned, balance_json, client_identity
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 0, ?24)",
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 0, ?24, ?25)",
             params![
                 &id,
                 &input.preset_id,
@@ -341,6 +345,7 @@ impl Store {
                 input.cancelled,
                 models_mismatch as i64,
                 &balance_json,
+                &input.client_identity,
             ],
         )?;
         {
@@ -389,6 +394,7 @@ impl Store {
             duration_ms: input.duration_ms,
             cancelled: input.cancelled,
             models_mismatch,
+            client_identity: input.client_identity,
             pinned: false,
             has_details: !input.results.is_empty(),
         })
@@ -675,6 +681,7 @@ fn row_to_probe_run(row: &Row<'_>) -> rusqlite::Result<ProbeRunSummary> {
         duration_ms: duration_ms.map(|d| d.max(0) as u64),
         cancelled: row.get(20)?,
         models_mismatch: count(21)?,
+        client_identity: row.get(25)?,
         pinned: row.get(22)?,
         has_details: row.get(23)?,
     })

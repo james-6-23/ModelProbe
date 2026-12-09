@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/tooltip';
 import { copyTextViaBackend } from '@/hooks/useIpc';
 import { getIpc } from '@/lib/ipc';
+import { getUiPreferences } from '@/lib/preferences';
 import type {
   BalanceSnapshot,
   DetectedEndpoint,
@@ -264,6 +265,7 @@ export function KeyPoolPanel({
           protocolHint: protocol,
           vendorHint,
           candidateModels: [],
+          clientIdentity: getUiPreferences().defaultLabClientIdentity,
         });
 
         // Check if balance explicitly reports 0 remaining quota
@@ -341,6 +343,7 @@ export function KeyPoolPanel({
           concurrency: 1,
           language: langCode,
           activeCapabilities: [],
+          clientIdentity: getUiPreferences().defaultLabClientIdentity,
           presetId: null,
           vendorHint: det.vendorHint ?? vendorHint,
           saveHistory: false,
