@@ -6,8 +6,39 @@ import OpenCode from '@lobehub/icons/es/OpenCode';
 import Pi from '@lobehub/icons/es/Pi';
 import ZAI from '@lobehub/icons/es/ZAI';
 import { Option } from 'lucide-react';
-import type { ComponentType } from 'react';
+import { useId, type ComponentType } from 'react';
 import { BrandLogo } from './BrandLogo';
+
+/**
+ * The official Oh My Pi (omp) mark, inlined from the omp.sh site header: a
+ * pink→purple→cyan gradient π-glyph (`pi-mark` in their markup). ⌥ is only
+ * their tagline emoji; this is the actual logo.
+ */
+function OhMyPiMark({ size = 14 }: { size?: number }) {
+  // useId keeps the gradient id unique when several instances mount.
+  const gradientId = useId();
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      width={size}
+      height={size}
+      aria-hidden
+      className="shrink-0"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="oklch(0.7 0.24 340)" />
+          <stop offset=".5" stopColor="oklch(0.62 0.21 295)" />
+          <stop offset="1" stopColor="oklch(0.81 0.14 200)" />
+        </linearGradient>
+      </defs>
+      <path
+        fill={`url(#${gradientId})`}
+        d="M10 14h45v9h-9v33h-9V23h-9v22h-9V23h-9z"
+      />
+    </svg>
+  );
+}
 
 /**
  * Logo for each wire-client identity preset (`CLIENT_IDENTITY_PRESETS`).
@@ -16,7 +47,7 @@ import { BrandLogo } from './BrandLogo';
  * - `zcode` uses the Z.ai mark: ZCode is Z.ai's official agent harness
  *   (zai-org/ZCode).
  * - `ohMyPi` (Stencil Labs' Pi fork) has no `@lobehub/icons` entry, so it
- *   borrows lucide's `Option` — the ⌥ glyph from its own README.
+ *   inlines the official gradient π-mark from the omp.sh site header.
  */
 const LOBE_ICONS: Record<string, ComponentType<{ size?: number | string }>> = {
   claudeCode: ClaudeCode,
@@ -49,6 +80,7 @@ export function ClientIdentityIcon({
   }
   const Icon = LOBE_ICONS[presetId];
   if (Icon) return <Icon size={size} />;
-  // ohMyPi and any future preset without a brand icon.
+  if (presetId === 'ohMyPi') return <OhMyPiMark size={size} />;
+  // Any future preset without a brand icon yet.
   return <Option size={size} aria-hidden />;
 }
