@@ -300,8 +300,8 @@ const ModelRow = memo(function ModelRow({
               : '',
       )}
     >
-      {/* Col 1: Checkbox + Icon + Model ID (single clean line) */}
-      <div className="flex min-w-[150px] max-w-[260px] flex-[1.1] items-center gap-2">
+      {/* Col 1: Checkbox + Icon + Model ID (wraps to show the full id) */}
+      <div className="flex min-w-[150px] flex-[1.1] items-center gap-2">
         <Checkbox
           checked={checked}
           onCheckedChange={() => onToggleModel(model.id)}
@@ -317,7 +317,7 @@ const ModelRow = memo(function ModelRow({
             type="button"
             onClick={() => copyModelId(model.id)}
             title={t('lab.models.clickToCopy')}
-            className="truncate rounded font-mono text-[12px] font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="break-words rounded text-left font-mono text-[12px] font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {model.id}
           </button>
