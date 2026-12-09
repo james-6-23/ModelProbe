@@ -27,6 +27,22 @@ export default defineConfig({
       },
     ],
   },
+  optimizeDeps: {
+    // These are mostly reached through dynamic `import()` in lazily loaded
+    // windows (About, updater, markdown links), so the dep scanner can miss
+    // them. Discovered mid-session, they trigger a re-optimize that leaves the
+    // already-transformed modules pointing at a stale `?v=` hash: the import
+    // then 504s and, in the About window, every link row silently dies.
+    include: [
+      '@tauri-apps/api/app',
+      '@tauri-apps/api/core',
+      '@tauri-apps/api/event',
+      '@tauri-apps/api/window',
+      '@tauri-apps/plugin-opener',
+      '@tauri-apps/plugin-process',
+      '@tauri-apps/plugin-updater',
+    ],
+  },
   // Tauri prints its own output; don't let Vite wipe it.
   clearScreen: false,
   server: {

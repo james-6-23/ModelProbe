@@ -18,13 +18,21 @@ const WEBSITE_URL = 'https://modelprobe.live/';
 const FALLBACK_VERSION =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0';
 
-/** Opens a URL in the default browser, falling back to a new tab in dev. */
+/**
+ * Opens a URL in the default browser. Outside Tauri (plain browser dev) it
+ * falls back to a new tab; inside Tauri `window.open` goes nowhere, so a
+ * failure is logged instead of being silently swallowed.
+ */
 async function openExternal(url: string) {
+  if (!isTauri()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
   try {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
-  } catch {
-    window.open(url, '_blank', 'noopener,noreferrer');
+  } catch (error) {
+    console.error('[about] could not open external link', url, error);
   }
 }
 
