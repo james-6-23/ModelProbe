@@ -897,5 +897,15 @@
     "toastAvailable": "发现新版本 ModelProbe v{{version}}",
     "toastViewAction": "查看更新",
     "commandCheckUpdates": "检查软件更新"
+  },
+  "about": {
+    "tagline": "几秒内完成 AI 接口协议探测、真假模型验真、能力实测与密钥批量测活的原生桌面工作台与 CLI。",
+    "licenseBadge": "MIT 许可",
+    "github": "GitHub 仓库",
+    "releases": "更新日志与发版记录",
+    "issues": "反馈问题",
+    "checkUpdates": "检查更新",
+    "copyright": "© {{year}} kyx · ModelProbe",
+    "builtWith": "Tauri v2 · Rust · React 构建"
   }
 }

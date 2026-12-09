@@ -5,6 +5,7 @@
 //! it stays runnable via `modelprobe-cli` and testable without a WebView.
 //! What is here is the window, the app menu, and the IPC surface.
 
+mod about;
 mod clipboard;
 mod commands;
 mod events;
@@ -61,7 +62,7 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_denylist(&[tray::POPOVER_LABEL])
+                .with_denylist(&[tray::POPOVER_LABEL, about::ABOUT_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
@@ -236,6 +237,10 @@ pub fn run() {
             "toggle_tray_popover" => {
                 tray::toggle_popover(app, None);
             }
+            "app_about" => {
+                tray::hide_popover(app);
+                about::show_about(app);
+            }
             "help_github" => {
                 let _ = app
                     .opener()
@@ -320,7 +325,16 @@ pub fn run() {
 fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<tauri::Wry>> {
     #[cfg(target_os = "macos")]
     let app_submenu = {
-        let about = PredefinedMenuItem::about(app, Some(&t(lang, M::MenuAbout)), None)?;
+        // Custom item instead of `PredefinedMenuItem::about`: the native
+        // standard panel is a bare icon plus a duplicated version string,
+        // while the custom window below carries links and copyright.
+        let about = MenuItem::with_id(
+            app,
+            "app_about",
+            t(lang, M::MenuAbout),
+            true,
+            None::<&str>,
+        )?;
         let check_updates = MenuItem::with_id(
             app,
             "check_updates",
@@ -545,7 +559,30 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             true,
             None::<&str>,
         )?;
-        Submenu::with_items(app, t(lang, M::MenuSubHelp), true, &[&github, &issues])?
+        // On macOS the app menu already carries "About ModelProbe"; on
+        // Windows/Linux Help is the only place it can live.
+        #[cfg(not(target_os = "macos"))]
+        let about = MenuItem::with_id(
+            app,
+            "app_about",
+            t(lang, M::MenuAbout),
+            true,
+            None::<&str>,
+        )?;
+
+        #[cfg(target_os = "macos")]
+        {
+            Submenu::with_items(app, t(lang, M::MenuSubHelp), true, &[&github, &issues])?
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Submenu::with_items(
+                app,
+                t(lang, M::MenuSubHelp),
+                true,
+                &[&about, &github, &issues],
+            )?
+        }
     };
 
     #[cfg(target_os = "macos")]
