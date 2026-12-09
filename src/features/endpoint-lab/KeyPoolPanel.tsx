@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,7 +36,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { copyTextViaBackend } from '@/hooks/useIpc';
+import { copyTextViaBackend, useInvalidateProbeHistory } from '@/hooks/useIpc';
 import { getIpc } from '@/lib/ipc';
 import { getUiPreferences } from '@/lib/preferences';
 import type {
@@ -42,9 +44,12 @@ import type {
   DetectedEndpoint,
   DiscoveredModel,
   Language,
+  ProbeErrorCategory,
   ProbeModelResult,
+  ProbeProfile,
   ProtocolKind,
 } from '@/lib/ipc/types';
+import { useWorkbenchActions } from '@/stores/workbenchStore';
 import { useTranslation } from '@/lib/i18n';
 import {
   detectMaskedKeyTokens,
@@ -65,8 +70,21 @@ import {
   type ProviderTierInfo,
 } from '@/lib/tester/providerTier';
 import { cn } from '@/lib/utils';
+import { CapabilityIcon } from './CapabilityIcon';
 import { ProviderTierBadge } from './ProviderTierBadge';
-import { formatLatencyMs } from './types';
+import {
+  capabilityLabelKey,
+  DEEP_PROBE_CAPABILITIES,
+  formatLatencyMs,
+  type DeepProbeCapability,
+} from './types';
+
+const KEY_POOL_PROBE_PROFILES: readonly ProbeProfile[] = [
+  'ping',
+  'identity',
+  'deep',
+  'custom',
+];
 
 export type KeyCheckStatus =
   | 'untested'
@@ -88,6 +106,7 @@ export interface KeyProbeEntry {
   detail: string | null;
   detectedSnapshot: DetectedEndpoint | null;
   probeResult: ProbeModelResult | null;
+  historyId?: string | null;
 }
 
 interface KeyPoolPanelProps {
@@ -97,6 +116,7 @@ interface KeyPoolPanelProps {
   rawUrlMode: boolean;
   protocol: ProtocolKind;
   vendorHint: string | null;
+  clientIdentity?: string | null;
   apiKeys: string[];
   activeKeyIndex: number;
   onSelectActiveKey: (
@@ -105,6 +125,7 @@ interface KeyPoolPanelProps {
     probeResult?: ProbeModelResult | null,
   ) => void;
   onUpdateKeys: (nextKeys: string[], nextActiveIndex?: number) => void;
+  onHistoryRecorded?: () => void;
   availableModels: DiscoveredModel[];
   concurrency: number;
 }
@@ -140,6 +161,7 @@ function classifyFailure(
   if (
     httpStatus === 402 ||
     category === 'quota' ||
+    category === 'permissionOrQuota' ||
     /(quota|insufficient|balance|credit|billing|arrears|余额|额度)/i.test(text)
   ) {
     return 'quota';
@@ -147,6 +169,7 @@ function classifyFailure(
   if (
     httpStatus === 429 ||
     category === 'rateLimit' ||
+    category === 'rateLimited' ||
     /rate.?limit/i.test(text)
   ) {
     return 'rateLimited';
@@ -155,11 +178,62 @@ function classifyFailure(
     httpStatus === 401 ||
     httpStatus === 403 ||
     category === 'auth' ||
+    category === 'authInvalid' ||
     /(401|403|unauthorized|invalid.*key|authentication|鉴权|无效)/i.test(text)
   ) {
     return 'invalid';
   }
   return 'error';
+}
+
+function mapStatusToErrorCategory(
+  status: KeyCheckStatus,
+): ProbeErrorCategory | null {
+  switch (status) {
+    case 'invalid':
+      return 'authInvalid';
+    case 'quota':
+      return 'permissionOrQuota';
+    case 'rateLimited':
+      return 'rateLimited';
+    case 'error':
+      return 'networkOrTls';
+    default:
+      return null;
+  }
+}
+
+function buildKeyCheckModelResult(opts: {
+  modelId: string;
+  protocol: ProtocolKind;
+  passed: boolean;
+  totalMs: number;
+  replyPreview?: string | null;
+  httpStatus?: number | null;
+  errorCategory?: ProbeErrorCategory | null;
+  errorDetail?: string | null;
+}): ProbeModelResult {
+  return {
+    modelId: opts.modelId,
+    protocol: opts.protocol,
+    status: opts.passed ? 'passed' : 'failed',
+    ttftMs: null,
+    totalMs: opts.totalMs,
+    outputTokens: null,
+    inputTokens: null,
+    tokensPerSec: null,
+    replyPreview: opts.replyPreview ?? null,
+    fullReply: opts.replyPreview ?? null,
+    returnedModel: null,
+    modelMismatch: false,
+    repetitionWarning: false,
+    httpStatus: opts.httpStatus ?? null,
+    errorCategory: opts.errorCategory ?? null,
+    errorDetail: opts.errorDetail ?? null,
+    suggestedProtocol: null,
+    activeProbes: [],
+    responseHeaders: {},
+  };
 }
 
 export function KeyPoolPanel({
@@ -169,15 +243,26 @@ export function KeyPoolPanel({
   rawUrlMode,
   protocol,
   vendorHint,
+  clientIdentity,
   apiKeys,
   activeKeyIndex,
   onSelectActiveKey,
   onUpdateKeys,
+  onHistoryRecorded,
   availableModels,
   concurrency,
 }: KeyPoolPanelProps) {
   const { t, i18n } = useTranslation();
+  const invalidateHistory = useInvalidateProbeHistory();
+  const wbActions = useWorkbenchActions();
   const [mode, setMode] = useState<'ping' | 'zeroCost'>('ping');
+  const [probeProfile, setProbeProfile] = useState<ProbeProfile>('ping');
+  const [deepCapabilities, setDeepCapabilities] = useState<
+    DeepProbeCapability[]
+  >(['tools', 'reasoning', 'structuredOutput']);
+  const [customPrompt, setCustomPrompt] = useState(
+    () => getUiPreferences().defaultLabPrompt,
+  );
   const [benchmarkModel, setBenchmarkModel] = useState<string>('auto');
   const [collapsedMatrix, setCollapsedMatrix] = useState(false);
   const [showAppend, setShowAppend] = useState(false);
@@ -276,6 +361,42 @@ export function KeyPoolPanel({
     async (key: string): Promise<KeyProbeEntry> => {
       const started = performance.now();
       const ipc = getIpc();
+      const langCode: Language = i18n.language.startsWith('zh') ? 'zh-CN' : 'en';
+      const effectiveClientIdentity =
+        clientIdentity !== undefined
+          ? clientIdentity
+          : getUiPreferences().defaultLabClientIdentity;
+
+      const recordKeyCheck = async (opts: {
+        targetBaseUrl: string;
+        targetRawUrlMode: boolean;
+        targetProtocol: ProtocolKind;
+        targetVendorHint: string | null;
+        balance: BalanceSnapshot | null;
+        durationMs: number;
+        result: ProbeModelResult;
+      }): Promise<string | null> => {
+        try {
+          const rec = await ipc.testerRecordProbeRun({
+            baseUrl: opts.targetBaseUrl,
+            rawUrlMode: opts.targetRawUrlMode,
+            auth: { kind: 'ephemeral', apiKey: key },
+            protocol: opts.targetProtocol,
+            presetId: null,
+            vendorHint: opts.targetVendorHint,
+            profile: mode === 'ping' ? probeProfile : 'ping',
+            language: langCode,
+            durationMs: opts.durationMs,
+            clientIdentity: effectiveClientIdentity,
+            balance: opts.balance,
+            results: [opts.result],
+          });
+          return rec.historyId;
+        } catch {
+          return null;
+        }
+      };
+
       try {
         const det = await ipc.testerDetectEndpoint({
           baseUrl,
@@ -284,8 +405,12 @@ export function KeyPoolPanel({
           protocolHint: protocol,
           vendorHint,
           candidateModels: [],
-          clientIdentity: getUiPreferences().defaultLabClientIdentity,
+          clientIdentity: effectiveClientIdentity,
         });
+
+        const resolvedBaseUrl = det.normalizedBaseUrl || baseUrl;
+        const resolvedProtocol = det.preferredProtocol ?? protocol;
+        const resolvedVendor = det.vendorHint ?? vendorHint;
 
         // Check if balance explicitly reports 0 remaining quota
         const exhaustedBalance =
@@ -300,42 +425,89 @@ export function KeyPoolPanel({
         if (!anyVerified && det.models.length === 0) {
           const cls = classifyFailure(null, null, authDetail);
           if (cls === 'invalid' || cls === 'quota' || cls === 'rateLimited') {
+            const latencyMs = Math.round(performance.now() - started);
+            const syntheticResult = buildKeyCheckModelResult({
+              modelId: '/models',
+              protocol: resolvedProtocol,
+              passed: false,
+              totalMs: latencyMs,
+              errorCategory: mapStatusToErrorCategory(cls),
+              errorDetail: authDetail ?? t(`keyPool.status.${cls}`),
+            });
+            const historyId = await recordKeyCheck({
+              targetBaseUrl: resolvedBaseUrl,
+              targetRawUrlMode: det.rawUrlMode,
+              targetProtocol: resolvedProtocol,
+              targetVendorHint: resolvedVendor,
+              balance: det.balance,
+              durationMs: latencyMs,
+              result: syntheticResult,
+            });
             return {
               status: cls,
               balance: det.balance,
               providerTier: null,
               modelsCount: 0,
-              latencyMs: Math.round(performance.now() - started),
+              latencyMs,
               testedModel: null,
               detail: authDetail,
               detectedSnapshot: det,
-              probeResult: null,
+              probeResult: syntheticResult,
+              historyId,
             };
           }
         }
 
         if (mode === 'zeroCost') {
+          const latencyMs = Math.round(performance.now() - started);
+          const status: KeyCheckStatus = exhaustedBalance
+            ? 'quota'
+            : anyVerified || det.models.length > 0
+              ? 'reachable'
+              : 'error';
+          const passed = status === 'reachable';
+          const syntheticResult = buildKeyCheckModelResult({
+            modelId: '/models',
+            protocol: resolvedProtocol,
+            passed,
+            totalMs: latencyMs,
+            replyPreview: passed
+              ? t('keyPool.zeroCostVerifiedPreview', {
+                  count: det.models.length,
+                })
+              : null,
+            errorCategory: passed ? null : mapStatusToErrorCategory(status),
+            errorDetail: passed
+              ? null
+              : (authDetail ?? t(`keyPool.status.${status}`)),
+          });
+          const historyId = await recordKeyCheck({
+            targetBaseUrl: resolvedBaseUrl,
+            targetRawUrlMode: det.rawUrlMode,
+            targetProtocol: resolvedProtocol,
+            targetVendorHint: resolvedVendor,
+            balance: det.balance,
+            durationMs: latencyMs,
+            result: syntheticResult,
+          });
           return {
-            status: exhaustedBalance
-              ? 'quota'
-              : anyVerified || det.models.length > 0
-                ? 'reachable'
-                : 'error',
+            status,
             balance: det.balance,
             providerTier: null,
             modelsCount: det.models.length,
-            latencyMs: Math.round(performance.now() - started),
+            latencyMs,
             testedModel: null,
             detail: authDetail,
             detectedSnapshot: det,
-            probeResult: null,
+            probeResult: syntheticResult,
+            historyId,
           };
         }
 
         // Live 1-token ping mode
         const tierProv = detectTierProvider({
-          baseUrl: det.normalizedBaseUrl || baseUrl,
-          vendorHint: det.vendorHint ?? vendorHint,
+          baseUrl: resolvedBaseUrl,
+          vendorHint: resolvedVendor,
           apiKey: key,
         });
         const targetModel =
@@ -351,31 +523,34 @@ export function KeyPoolPanel({
                 ) ??
                 det.models.find((m) => !m.skipBatchByDefault)?.id ??
                 availableModels.find((m) => !m.skipBatchByDefault)?.id ??
-                FALLBACK_PING_MODEL[det.preferredProtocol ?? protocol]);
+                FALLBACK_PING_MODEL[resolvedProtocol]);
 
-        const langCode = i18n.language.startsWith('zh') ? 'zh-CN' : 'en';
         const probeOut = await ipc.testerProbeModels({
-          baseUrl: det.normalizedBaseUrl || baseUrl,
+          baseUrl: resolvedBaseUrl,
           rawUrlMode: det.rawUrlMode,
           auth: { kind: 'ephemeral', apiKey: key },
-          protocol: det.preferredProtocol ?? protocol,
+          protocol: resolvedProtocol,
           models: [targetModel],
-          profile: 'ping',
-          customPrompt: null,
+          profile: probeProfile,
+          customPrompt:
+            probeProfile !== 'ping' && customPrompt.trim()
+              ? customPrompt.trim()
+              : null,
           concurrency: 1,
           language: langCode,
-          activeCapabilities: [],
-          clientIdentity: getUiPreferences().defaultLabClientIdentity,
+          activeCapabilities: probeProfile === 'deep' ? deepCapabilities : [],
+          clientIdentity: effectiveClientIdentity,
           presetId: null,
-          vendorHint: det.vendorHint ?? vendorHint,
-          saveHistory: false,
+          vendorHint: resolvedVendor,
+          balance: det.balance,
+          saveHistory: true,
         });
 
         const first = probeOut.results[0] ?? null;
         const providerTier = first
           ? inferProviderTierFromResult(first, {
-              baseUrl: det.normalizedBaseUrl || baseUrl,
-              vendorHint: det.vendorHint ?? vendorHint,
+              baseUrl: resolvedBaseUrl,
+              vendorHint: resolvedVendor,
               apiKey: key,
             })
           : null;
@@ -390,6 +565,7 @@ export function KeyPoolPanel({
             detail: first.replyPreview ?? null,
             detectedSnapshot: det,
             probeResult: first,
+            historyId: probeOut.historyId,
           };
         }
 
@@ -408,19 +584,40 @@ export function KeyPoolPanel({
           detail: first?.errorDetail ?? authDetail,
           detectedSnapshot: det,
           probeResult: first,
+          historyId: probeOut.historyId,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const cls = classifyFailure(null, null, msg);
+        const latencyMs = Math.round(performance.now() - started);
+        const syntheticResult = buildKeyCheckModelResult({
+          modelId: '/models',
+          protocol,
+          passed: false,
+          totalMs: latencyMs,
+          errorCategory: mapStatusToErrorCategory(cls),
+          errorDetail: msg,
+        });
+        const historyId = await recordKeyCheck({
+          targetBaseUrl: baseUrl,
+          targetRawUrlMode: rawUrlMode,
+          targetProtocol: protocol,
+          targetVendorHint: vendorHint,
+          balance: null,
+          durationMs: latencyMs,
+          result: syntheticResult,
+        });
         return {
-          status: classifyFailure(null, null, msg),
+          status: cls,
           balance: null,
           providerTier: null,
           modelsCount: 0,
-          latencyMs: Math.round(performance.now() - started),
+          latencyMs,
           testedModel: null,
           detail: msg,
           detectedSnapshot: null,
-          probeResult: null,
+          probeResult: syntheticResult,
+          historyId,
         };
       }
     },
@@ -428,10 +625,15 @@ export function KeyPoolPanel({
       availableModels,
       baseUrl,
       benchmarkModel,
+      clientIdentity,
+      customPrompt,
+      deepCapabilities,
       i18n.language,
       mode,
+      probeProfile,
       protocol,
       rawUrlMode,
+      t,
       vendorHint,
     ],
   );
@@ -462,6 +664,7 @@ export function KeyPoolPanel({
     const workers = Math.max(1, Math.min(8, concurrency, targetKeys.length));
     let cursor = 0;
     let completed = 0;
+    const recordedIds: string[] = [];
 
     const workerLoop = async () => {
       while (!abortRef.current) {
@@ -469,6 +672,9 @@ export function KeyPoolPanel({
         if (idx >= targetKeys.length) break;
         const key = targetKeys[idx]!;
         const res = await probeSingleKey(key);
+        if (res.historyId) {
+          recordedIds.push(res.historyId);
+        }
         if (abortRef.current) break;
         completed += 1;
         setEntries((prev) => ({ ...prev, [key]: res }));
@@ -479,6 +685,22 @@ export function KeyPoolPanel({
     await Promise.all(Array.from({ length: workers }, () => workerLoop()));
     setRunning(false);
     setProgress(null);
+
+    if (recordedIds.length > 0) {
+      void invalidateHistory();
+      onHistoryRecorded?.();
+      const latestId = recordedIds[recordedIds.length - 1]!;
+      toast.success(
+        t('keyPool.recordedToast', { count: recordedIds.length }),
+        {
+          id: 'key-pool-recorded',
+          action: {
+            label: t('lab.toast.viewRecord'),
+            onClick: () => wbActions.openHistoryRun(latestId),
+          },
+        },
+      );
+    }
   };
 
   const handleStop = () => {
@@ -655,6 +877,34 @@ export function KeyPoolPanel({
             </Tooltip>
           </div>
 
+          {mode === 'ping' && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <select
+                  value={probeProfile}
+                  onChange={(e) =>
+                    setProbeProfile(e.target.value as ProbeProfile)
+                  }
+                  disabled={running}
+                  aria-label={t('keyPool.probeProfile')}
+                  className="h-7 rounded-md border border-border bg-background/80 px-2 text-[11px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                >
+                  {KEY_POOL_PROBE_PROFILES.map((p) => (
+                    <option key={p} value={p}>
+                      {t(`lab.profile.${p}`)}
+                    </option>
+                  ))}
+                </select>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                className="max-w-[260px] text-[11px]"
+              >
+                {t('keyPool.probeProfileHint')}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {mode === 'ping' && availableModels.length > 0 && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -803,6 +1053,60 @@ export function KeyPoolPanel({
           )}
         </div>
       </div>
+
+      {/* Mode-specific options: deep capability toggles or custom prompt */}
+      {mode === 'ping' && probeProfile === 'deep' && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {DEEP_PROBE_CAPABILITIES.map((cap) => {
+            const checked = deepCapabilities.includes(cap);
+            return (
+              <label
+                key={cap}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors select-none',
+                  checked
+                    ? 'border-primary/40 bg-primary/12 text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Checkbox
+                  checked={checked}
+                  disabled={running}
+                  onCheckedChange={() =>
+                    setDeepCapabilities((prev) =>
+                      prev.includes(cap)
+                        ? prev.filter((c) => c !== cap)
+                        : [...prev, cap],
+                    )
+                  }
+                  className="h-3 w-3"
+                />
+                <span className="inline-flex items-center gap-1">
+                  <CapabilityIcon
+                    capability={cap}
+                    colored={!checked}
+                    className="h-3 w-3"
+                  />
+                  <span>{t(capabilityLabelKey(cap))}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {mode === 'ping' && probeProfile === 'custom' && (
+        <div className="mt-2">
+          <Input
+            value={customPrompt}
+            disabled={running}
+            onChange={(e) => setCustomPrompt(e.target.value)}
+            placeholder={t('lab.profile.customPlaceholder')}
+            aria-label={t('lab.profile.customPlaceholder')}
+            className="h-7 max-w-md px-2.5 text-[11.5px]"
+          />
+        </div>
+      )}
 
       {/* Live progress bar */}
       {running && progress && progress.total > 0 && (

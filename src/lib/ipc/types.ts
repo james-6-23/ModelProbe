@@ -427,6 +427,25 @@ export type TesterCancelProbeArgs = {
   runId: string;
 };
 
+export type TesterRecordProbeRunArgs = {
+  baseUrl: string;
+  rawUrlMode: boolean;
+  auth: EndpointAuth;
+  protocol: ProtocolKind;
+  presetId: string | null;
+  vendorHint: string | null;
+  profile: ProbeProfile;
+  language: Language;
+  durationMs?: number | null;
+  clientIdentity: string | null;
+  balance?: BalanceSnapshot | null;
+  results: ProbeModelResult[];
+};
+
+export interface TesterRecordProbeRunResult {
+  historyId: string;
+}
+
 export type ReasoningEffort =
   'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -651,6 +670,9 @@ export interface IpcApi {
   testerCancelProbe(
     input: TesterCancelProbeArgs,
   ): Promise<{ cancelled: boolean }>;
+  testerRecordProbeRun(
+    input: TesterRecordProbeRunArgs,
+  ): Promise<TesterRecordProbeRunResult>;
   testerChatStream(
     input: TesterChatStreamArgs,
     onEvent: (event: ChatStreamEvent) => void,

@@ -1831,11 +1831,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
               rawUrlMode={rawUrlMode}
               protocol={effectiveProtocol}
               vendorHint={vendorHint || detected?.vendorHint || null}
+              clientIdentity={clientIdentity}
               apiKeys={apiKeys}
               activeKeyIndex={activeKeyIndex}
               onSelectActiveKey={(idx, snapshot, probeResult) => {
                 setActiveKeyIndex(idx);
-                if (probeResult) {
+                if (probeResult && probeResult.modelId !== '/models') {
                   setResults({ [probeResult.modelId]: probeResult });
                   setTestedOrder([probeResult.modelId]);
                 } else {
@@ -1866,6 +1867,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
                 if (nextActiveIdx !== undefined) {
                   setActiveKeyIndex(nextActiveIdx);
                 }
+              }}
+              onHistoryRecorded={() => {
+                void refreshSavedLists();
               }}
               availableModels={models}
               concurrency={concurrency}

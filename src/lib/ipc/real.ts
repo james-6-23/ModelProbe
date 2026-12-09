@@ -51,6 +51,8 @@ import type {
   TesterPresetSaveArgs,
   TesterProbeModelsArgs,
   TesterProbeModelsResult,
+  TesterRecordProbeRunArgs,
+  TesterRecordProbeRunResult,
   UnlistenFn,
 } from './types';
 
@@ -78,6 +80,8 @@ export function createRealIpc(): IpcApi {
       invoke<TesterProbeModelsResult>('tester_probe_models', { input }),
     testerCancelProbe: (input: TesterCancelProbeArgs) =>
       invoke<{ cancelled: boolean }>('tester_cancel_probe', { input }),
+    testerRecordProbeRun: (input: TesterRecordProbeRunArgs) =>
+      invoke<TesterRecordProbeRunResult>('tester_record_probe_run', { input }),
     testerChatStream: (
       input: TesterChatStreamArgs,
       onEvent: (event: ChatStreamEvent) => void,

@@ -288,6 +288,7 @@ pub fn run() {
             tester_commands::tester_detect_endpoint,
             tester_commands::tester_probe_models,
             tester_commands::tester_cancel_probe,
+            tester_commands::tester_record_probe_run,
             tester_commands::tester_chat_stream,
             tester_commands::tester_generate_image,
             tester_commands::tester_generate_speech,
