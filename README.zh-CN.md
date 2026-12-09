@@ -110,7 +110,7 @@
 | 系统平台 | 安装包下载 | 架构与说明 |
 | :--- | :--- | :--- |
 | **macOS** 13.0+ | [`.dmg` 通用安装包](https://github.com/james-6-23/ModelProbe/releases/latest) | 单包原生支持 **Apple Silicon (M1–M4)** 与 **Intel** 双架构 |
-| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | 原生 **x64** 与 **ARM64**（免安装 `Portable.zip` 同时内置桌面端与 `modelprobe.exe` CLI） |
+| **Windows** 10 / 11 | [`Setup.exe`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.msi`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`Portable.zip`](https://github.com/james-6-23/ModelProbe/releases/latest) | 原生 **x64** 与 **ARM64**（免安装 `Portable.zip` 同时内置桌面端与 `modelprobe-cli.exe` CLI） |
 | **Linux** | [`.deb`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.AppImage`](https://github.com/james-6-23/ModelProbe/releases/latest) · [`.rpm`](https://github.com/james-6-23/ModelProbe/releases/latest) | 原生 **x86_64** 与 **ARM64** 软件包 |
 | **Headless CLI** | [`modelprobe-cli-*.tar.gz`](https://github.com/james-6-23/ModelProbe/releases/latest) | macOS 与 Linux 独立零依赖命令行程序 |
 

@@ -5,6 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/src-tauri/icons/64x64.png" />
     <title>ModelProbe</title>
+    <style>
+      /* Pre-paint canvas: matches --background for the default theme so a
+         freshly opened window (About, tray popover) never flashes white or
+         the wrong theme before the bundle paints. */
+      html {
+        background: #f2f4f7;
+      }
+      html.dark {
+        background: #171a1f;
+      }
+    </style>
+    <script>
+      // Apply the stored theme synchronously, before first paint. Without
+      // this the hardcoded dark class above shows for one frame and light
+      // users get a dark→light flicker (most visible on the About window).
+      try {
+        var mode = localStorage.getItem('modelprobe:theme');
+        var dark =
+          mode === 'light'
+            ? false
+            : mode === 'system'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+              : true;
+        document.documentElement.classList.toggle('dark', dark);
+      } catch (e) {
+        /* keep the dark default */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

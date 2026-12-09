@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useInvalidateProbeHistory, useSettings } from '@/hooks/useIpc';
 import { useTauriEvent } from '@/hooks/useTauriEvent';
 import { getIpc, isTauri } from '@/lib/ipc';
+import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
 import { getUiPreferences, useUiPreferences } from '@/lib/preferences';
 import type {
   BalanceSnapshot,
@@ -66,6 +67,8 @@ import { ProtocolStrip } from '@/features/endpoint-lab/ProtocolStrip';
 import { catalogModelToCapabilities } from '@/features/endpoint-lab/catalogUtils';
 import {
   DEEP_PROBE_CAPABILITIES,
+  isImageGenModelId,
+  isTtsModelId,
   protocolShortLabelKey,
   type DeepProbeCapability,
   type ProtocolSelection,
@@ -102,6 +105,23 @@ function inferManualCapabilities(modelId: string): CapabilityBadge[] {
   const caps: CapabilityBadge[] = [];
   const add = (capability: CapabilityBadge['capability']) =>
     caps.push({ capability, source: 'inferred', detail: null });
+
+  if (isTtsModelId(modelId)) {
+    add('tts');
+    return caps;
+  }
+  if (isImageGenModelId(modelId)) {
+    add('imageGen');
+    return caps;
+  }
+  if (lower.includes('embed')) {
+    add('embedding');
+    return caps;
+  }
+  if (lower.includes('rerank')) {
+    add('rerank');
+    return caps;
+  }
 
   if (
     lower.includes('claude-3') ||
@@ -259,6 +279,27 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [concurrency, setConcurrency] = useState(
     () => getUiPreferences().defaultLabConcurrency,
   );
+  /**
+   * Wire-client identity override (User-Agent) for this session's runs —
+   * the "spoofed client" option for relays that whitelist Coding CLIs.
+   * `null` = the honest `ModelProbe/<version>` default. The toolbar picker
+   * in ModelList sets it; history restore reproduces the run's recorded UA.
+   */
+  const [clientIdentity, setClientIdentity] = useState<string | null>(
+    () => getUiPreferences().defaultLabClientIdentity,
+  );
+  // Selecting a wire-client preset also nudges the protocol switch to the
+  // path that client natively speaks (Codex CLI → Responses, Claude Code →
+  // Messages); presets without a preference leave the selection untouched.
+  const handleClientIdentityChange = useCallback((ua: string | null) => {
+    setClientIdentity(ua);
+    if (ua === null) return;
+    const preset = CLIENT_IDENTITY_PRESETS.find((p) => p.userAgent === ua);
+    if (preset?.preferredProtocol) {
+      setProtocolSelection(preset.preferredProtocol);
+    }
+  }, []);
+
   const [autoTestTop3, setAutoTestTop3] = useState(
     () => getUiPreferences().defaultLabAutoTestTop3,
   );
@@ -673,6 +714,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           concurrency,
           language: lang,
           activeCapabilities: targetProfile === 'deep' ? deepCapabilities : [],
+          clientIdentity,
           presetId: targetPresetId,
           vendorHint: targetVendor,
           saveHistory: targetSaveHistory,
@@ -790,6 +832,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           protocolHint: opts.protocolHint,
           vendorHint: opts.vendorHint,
           candidateModels: opts.candidateModels,
+          clientIdentity,
         });
         if (seq !== detectSeqRef.current) return;
         setDetected(res);
@@ -1115,6 +1158,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       setCustomPrompt(run.customPrompt);
     }
     if (run.concurrency !== null) setConcurrency(run.concurrency);
+    // Faithful reproduction: the run presented this User-Agent (or the
+    // honest default when the row predates migration v2 / used no override).
+    setClientIdentity(run.clientIdentity ?? null);
     if (run.profile === 'deep') {
       const caps = run.activeCapabilities.filter(
         (c): c is DeepProbeCapability =>
@@ -1434,7 +1480,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         ).then((enriched) => {
           const updates = new Map<string, CapabilityBadge[]>();
           for (const { id, found } of enriched) {
-            if (found) {
+            if (found && !isImageGenModelId(id) && !isTtsModelId(id)) {
               updates.set(id, catalogModelToCapabilities(found));
             }
           }
@@ -1879,6 +1925,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
                   onCustomPromptChange={setCustomPrompt}
                   concurrency={concurrency}
                   onConcurrencyChange={setConcurrency}
+                  clientIdentity={clientIdentity}
+                  onClientIdentityChange={handleClientIdentityChange}
                   isProbing={isProbing}
                   progress={probeProgress}
                   onRunSelected={() =>
@@ -2038,6 +2086,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         probeResult={
           inspectedModelId ? (results[inspectedModelId] ?? null) : null
         }
+        modelCapabilities={
+          inspectedModelId
+            ? models.find((m) => m.id === inspectedModelId)?.capabilities
+            : undefined
+        }
+        clientIdentity={clientIdentity}
         canStepPrev={(() => {
           if (inspectedModelId === null) return false;
           const order =

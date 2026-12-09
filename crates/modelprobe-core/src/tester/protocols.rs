@@ -15,7 +15,11 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use super::capabilities::{
-    extract_supported_protocols_from_metadata, infer_capabilities, should_skip_batch_by_default,
+    extract_supported_protocols_from_metadata, infer_capabilities, is_image_gen_name, is_tts_name,
+    should_skip_batch_by_default,
+};
+use super::media::{
+    probe_image_model, probe_tts_model, IMAGE_PROBE_TOTAL_TIMEOUT, TTS_PROBE_TOTAL_TIMEOUT,
 };
 use super::parser::extract_host;
 use super::{
@@ -35,6 +39,21 @@ const DETECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const BALANCE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_GEMINI_PAGES: usize = 20;
+pub const TESTER_USER_AGENT: &str = concat!("ModelProbe/", env!("CARGO_PKG_VERSION"));
+
+/// Per-request wire-client identity override (the "spoofed client" option):
+/// relays that whitelist mainstream Coding CLIs by `User-Agent` accept probes
+/// presenting e.g. `claude-cli/…`. `None` / blank keeps the client-level
+/// transparent default [`TESTER_USER_AGENT`].
+pub(crate) fn apply_client_identity(
+    req: reqwest::RequestBuilder,
+    client_identity: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match client_identity.map(str::trim).filter(|ua| !ua.is_empty()) {
+        Some(ua) => req.header(reqwest::header::USER_AGENT, ua),
+        None => req,
+    }
+}
 
 #[derive(Debug)]
 struct RedirectBlockedError(String);
@@ -129,8 +148,8 @@ pub fn build_tester_http_client() -> Result<reqwest::Client> {
 /// Build the dedicated `tester_http` client (`CONTRACT.md` §3.4.4) with an
 /// explicit [`ProxyConfig`].
 ///
-/// - `connect_timeout = 10s`, `read_timeout = 15s`, no global total timeout
-///   (per-probe 30s timeout is enforced via `tokio::time::timeout`).
+/// - `connect_timeout = 10s`, `read_timeout = 90s`, no global total timeout
+///   (per-probe 30s chat / 45s TTS / 90s image timeouts are enforced via `tokio::time::timeout`).
 /// - Always sends `Accept-Encoding: identity` and `Cache-Control: no-store`.
 /// - Allows at most 2 redirects strictly on the identical host without
 ///   `https -> http` downgrade; blocks cross-host redirects to prevent API key
@@ -183,8 +202,9 @@ pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwes
     });
 
     let builder = reqwest::Client::builder()
+        .user_agent(TESTER_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(90))
         .default_headers(default_headers)
         .redirect(redirect_policy);
     apply_proxy_config(builder, proxy)?
@@ -196,6 +216,7 @@ pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwes
 /// configured [`ProxyConfig`].
 pub fn build_catalog_http_client(proxy: &ProxyConfig) -> Result<reqwest::Client> {
     let builder = reqwest::Client::builder()
+        .user_agent(TESTER_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60));
     apply_proxy_config(builder, proxy)?
@@ -438,7 +459,7 @@ fn has_version_suffix(base: &str) -> bool {
     false
 }
 
-fn strip_version_suffix(base: &str) -> &str {
+pub(crate) fn strip_version_suffix(base: &str) -> &str {
     let lower = base.to_ascii_lowercase();
     for v in ["/v1beta", "/v1", "/v2", "/v3", "/v4"] {
         if lower.ends_with(v) {
@@ -448,7 +469,7 @@ fn strip_version_suffix(base: &str) -> &str {
     base
 }
 
-fn openai_v1_base(base: &str, raw_url_mode: bool) -> String {
+pub(crate) fn openai_v1_base(base: &str, raw_url_mode: bool) -> String {
     let b = base.trim_end_matches('/');
     if raw_url_mode || has_version_suffix(b) {
         b.to_string()
@@ -772,7 +793,9 @@ pub(crate) fn classify_http_error(
         402 => ProbeErrorCategory::PermissionOrQuota,
         429 => ProbeErrorCategory::RateLimited,
         403 => {
-            if lower.contains("invalid api key")
+            if looks_like_client_restriction(body) {
+                ProbeErrorCategory::ClientRestricted
+            } else if lower.contains("invalid api key")
                 || lower.contains("api key not valid")
                 || lower.contains("api_key_invalid")
                 || lower.contains("incorrect api key")
@@ -795,7 +818,9 @@ pub(crate) fn classify_http_error(
         }
         405 => ProbeErrorCategory::WrongPathOrProtocol,
         400 | 422 => {
-            if is_model_not_found_body(&lower) {
+            if looks_like_client_restriction(body) {
+                ProbeErrorCategory::ClientRestricted
+            } else if is_model_not_found_body(&lower) {
                 ProbeErrorCategory::ModelNotFound
             } else {
                 ProbeErrorCategory::ParamOrProtocolMismatch
@@ -894,6 +919,8 @@ pub struct DetectEndpointRequest {
     pub protocol_hint: Option<ProtocolKind>,
     pub vendor_hint: Option<String>,
     pub candidate_models: Vec<String>,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 struct ModelsFetchOutcome {
@@ -929,6 +956,7 @@ pub async fn detect_endpoint(
         req.raw_url_mode,
         primary,
         req.secret.as_ref(),
+        req.client_identity.as_deref(),
         // Gemini was hinted or inferred from the host/key: the legacy
         // `?key=` fallback is a reasonable guess here.
         true,
@@ -1019,11 +1047,21 @@ pub async fn detect_endpoint(
                 let base = normalized_base_url.clone();
                 let raw = req.raw_url_mode;
                 let secret = req.secret.clone();
+                let client_identity = req.client_identity.clone();
                 // Speculative: never put the key in a URL query string for a
                 // host we are only guessing speaks Gemini — it would land in
                 // that relay's (or a WAF's) access logs on any 401/403.
                 async move {
-                    fetch_models_for_protocol(&http, &base, raw, p, secret.as_ref(), false).await
+                    fetch_models_for_protocol(
+                        &http,
+                        &base,
+                        raw,
+                        p,
+                        secret.as_ref(),
+                        client_identity.as_deref(),
+                        false,
+                    )
+                    .await
                 }
             });
 
@@ -1117,6 +1155,7 @@ pub async fn detect_endpoint(
             req.vendor_hint.as_deref(),
             is_new_api_fast_path,
             secret,
+            req.client_identity.as_deref(),
         )
         .await
     } else {
@@ -1161,6 +1200,7 @@ async fn fetch_models_for_protocol(
     raw_url_mode: bool,
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     allow_query_key_fallback: bool,
 ) -> ModelsFetchOutcome {
     if protocol == ProtocolKind::GeminiNative {
@@ -1169,6 +1209,7 @@ async fn fetch_models_for_protocol(
             base_url,
             raw_url_mode,
             secret,
+            client_identity,
             allow_query_key_fallback,
         )
         .await;
@@ -1177,10 +1218,13 @@ async fn fetch_models_for_protocol(
     let url = build_models_url(base_url, raw_url_mode, protocol);
     let display_url = sanitize_url_for_display(&url);
 
-    let send_fut = apply_protocol_auth(
-        http.get(&url).header("accept", "application/json"),
-        protocol,
-        secret,
+    let send_fut = apply_client_identity(
+        apply_protocol_auth(
+            http.get(&url).header("accept", "application/json"),
+            protocol,
+            secret,
+        ),
+        client_identity,
     )
     .send();
 
@@ -1268,6 +1312,7 @@ async fn fetch_models_for_protocol(
         );
         let det_status = match cat {
             ProbeErrorCategory::AuthInvalid
+            | ProbeErrorCategory::ClientRestricted
             | ProbeErrorCategory::PermissionOrQuota
             | ProbeErrorCategory::RateLimited => ProtocolDetectionStatus::Partial,
             _ => ProtocolDetectionStatus::Unsupported,
@@ -1388,6 +1433,7 @@ async fn fetch_gemini_models(
     base_url: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     allow_query_key_fallback: bool,
 ) -> ModelsFetchOutcome {
     let base_models_url = build_models_url(base_url, raw_url_mode, ProtocolKind::GeminiNative);
@@ -1424,18 +1470,21 @@ async fn fetch_gemini_models(
             }
         }
 
-        let rb = if use_query_key_fallback {
-            http.get(url.as_str())
-                .header("accept", "application/json")
-                .header("accept-encoding", "identity")
-                .header("cache-control", "no-store")
-        } else {
-            apply_protocol_auth(
-                http.get(url.as_str()).header("accept", "application/json"),
-                ProtocolKind::GeminiNative,
-                secret,
-            )
-        };
+        let rb = apply_client_identity(
+            if use_query_key_fallback {
+                http.get(url.as_str())
+                    .header("accept", "application/json")
+                    .header("accept-encoding", "identity")
+                    .header("cache-control", "no-store")
+            } else {
+                apply_protocol_auth(
+                    http.get(url.as_str()).header("accept", "application/json"),
+                    ProtocolKind::GeminiNative,
+                    secret,
+                )
+            },
+            client_identity,
+        );
 
         let resp = match tokio::time::timeout(DETECT_REQUEST_TIMEOUT, rb.send()).await {
             Ok(Ok(r)) => r,
@@ -1481,11 +1530,14 @@ async fn fetch_gemini_models(
                 .append_pair("key", secret.unwrap().expose());
             let retry_resp = match tokio::time::timeout(
                 DETECT_REQUEST_TIMEOUT,
-                http.get(retry_url.as_str())
-                    .header("accept", "application/json")
-                    .header("accept-encoding", "identity")
-                    .header("cache-control", "no-store")
-                    .send(),
+                apply_client_identity(
+                    http.get(retry_url.as_str())
+                        .header("accept", "application/json")
+                        .header("accept-encoding", "identity")
+                        .header("cache-control", "no-store"),
+                    client_identity,
+                )
+                .send(),
             )
             .await
             {
@@ -1624,6 +1676,7 @@ async fn process_gemini_models_page(
         let cat = classify_http_error(status_code, &headers, &body_text);
         let det_status = match cat {
             ProbeErrorCategory::AuthInvalid
+            | ProbeErrorCategory::ClientRestricted
             | ProbeErrorCategory::PermissionOrQuota
             | ProbeErrorCategory::RateLimited => ProtocolDetectionStatus::Partial,
             _ => ProtocolDetectionStatus::Unsupported,
@@ -1708,6 +1761,7 @@ async fn peek_balance(
     vendor_hint: Option<&str>,
     is_new_api: bool,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
     let host = extract_host(base_url)
         .unwrap_or_default()
@@ -1717,10 +1771,10 @@ async fn peek_balance(
     // 1. OpenRouter: /api/v1/credits and/or /api/v1/auth/key
     if host.contains("openrouter.ai") || vendor_lower.contains("openrouter") {
         let v1 = openai_v1_base(base_url, raw_url_mode);
-        if let Some(snap) = fetch_openrouter_credits(http, &v1, secret).await {
+        if let Some(snap) = fetch_openrouter_credits(http, &v1, secret, client_identity).await {
             return Some(snap);
         }
-        if let Some(snap) = fetch_openrouter_auth_key(http, &v1, secret).await {
+        if let Some(snap) = fetch_openrouter_auth_key(http, &v1, secret, client_identity).await {
             return Some(snap);
         }
         return None;
@@ -1729,7 +1783,7 @@ async fn peek_balance(
     // 2. DeepSeek: /user/balance
     if host.contains("deepseek.com") || vendor_lower.contains("deepseek") {
         let root = strip_version_suffix(base_url.trim_end_matches('/'));
-        return fetch_deepseek_balance(http, root, secret).await;
+        return fetch_deepseek_balance(http, root, secret, client_identity).await;
     }
 
     // 3. New API / One API billing endpoints (never /api/user/self!)
@@ -1740,7 +1794,7 @@ async fn peek_balance(
         || vendor_lower.contains("oneapi")
     {
         let v1 = openai_v1_base(base_url, raw_url_mode);
-        return fetch_new_api_billing(http, &v1, secret).await;
+        return fetch_new_api_billing(http, &v1, secret, client_identity).await;
     }
 
     None
@@ -1750,15 +1804,19 @@ async fn get_json_best_effort(
     http: &reqwest::Client,
     url: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<Value> {
     let resp = tokio::time::timeout(
         BALANCE_REQUEST_TIMEOUT,
-        http.get(url)
-            .header("authorization", format!("Bearer {}", secret.expose()))
-            .header("accept", "application/json")
-            .header("accept-encoding", "identity")
-            .header("cache-control", "no-store")
-            .send(),
+        apply_client_identity(
+            http.get(url)
+                .header("authorization", format!("Bearer {}", secret.expose()))
+                .header("accept", "application/json")
+                .header("accept-encoding", "identity")
+                .header("cache-control", "no-store"),
+            client_identity,
+        )
+        .send(),
     )
     .await
     .ok()?
@@ -1789,8 +1847,10 @@ async fn fetch_openrouter_credits(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{v1_base}/credits"), secret).await?;
+    let body =
+        get_json_best_effort(http, &format!("{v1_base}/credits"), secret, client_identity).await?;
     let data = body.get("data").unwrap_or(&body);
     let total = parse_f64(data.get("total_credits"))?;
     let used = parse_f64(data.get("total_usage")).unwrap_or(0.0);
@@ -1809,8 +1869,15 @@ async fn fetch_openrouter_auth_key(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{v1_base}/auth/key"), secret).await?;
+    let body = get_json_best_effort(
+        http,
+        &format!("{v1_base}/auth/key"),
+        secret,
+        client_identity,
+    )
+    .await?;
     let data = body.get("data").unwrap_or(&body);
     let limit = parse_f64(data.get("limit"));
     let usage = parse_f64(data.get("usage"));
@@ -1835,8 +1902,15 @@ async fn fetch_deepseek_balance(
     http: &reqwest::Client,
     root: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
-    let body = get_json_best_effort(http, &format!("{root}/user/balance"), secret).await?;
+    let body = get_json_best_effort(
+        http,
+        &format!("{root}/user/balance"),
+        secret,
+        client_identity,
+    )
+    .await?;
     let infos = body.get("balance_infos").and_then(Value::as_array)?;
     let chosen = infos
         .iter()
@@ -1862,11 +1936,13 @@ async fn fetch_new_api_billing(
     http: &reqwest::Client,
     v1_base: &str,
     secret: &SecretString,
+    client_identity: Option<&str>,
 ) -> Option<BalanceSnapshot> {
     let sub = get_json_best_effort(
         http,
         &format!("{v1_base}/dashboard/billing/subscription"),
         secret,
+        client_identity,
     )
     .await?;
     let total = parse_f64(
@@ -1879,7 +1955,7 @@ async fn fetch_new_api_billing(
     let end_date = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
     let usage_url =
         format!("{v1_base}/dashboard/billing/usage?start_date={start_date}&end_date={end_date}");
-    let used = get_json_best_effort(http, &usage_url, secret)
+    let used = get_json_best_effort(http, &usage_url, secret, client_identity)
         .await
         .and_then(|u| parse_f64(u.get("total_usage")))
         .map(|cents| cents / 100.0);
@@ -1914,6 +1990,8 @@ pub struct ProbeModelRequest {
     pub profile: ProbeProfile,
     pub custom_prompt: Option<String>,
     pub language: String,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 fn probe_prompt_and_max_tokens(
@@ -1964,6 +2042,47 @@ pub async fn probe_model(
     }
 
     let base = normalize_base_url(&req.base_url, req.raw_url_mode);
+
+    if is_tts_name(&req.model_id) {
+        let fut = probe_tts_model(http, &base, req, &mut cancel, started);
+        return match tokio::time::timeout(TTS_PROBE_TOTAL_TIMEOUT, fut).await {
+            Ok(res) => res,
+            Err(_) => failed_probe_result(
+                &req.model_id,
+                req.protocol,
+                started,
+                None,
+                ProbeErrorCategory::NetworkOrTls,
+                format!(
+                    "TTS probe timed out after {}s",
+                    TTS_PROBE_TOTAL_TIMEOUT.as_secs()
+                ),
+                None,
+                BTreeMap::new(),
+            ),
+        };
+    }
+
+    if is_image_gen_name(&req.model_id) {
+        let fut = probe_image_model(http, &base, req, &mut cancel, started);
+        return match tokio::time::timeout(IMAGE_PROBE_TOTAL_TIMEOUT, fut).await {
+            Ok(res) => res,
+            Err(_) => failed_probe_result(
+                &req.model_id,
+                req.protocol,
+                started,
+                None,
+                ProbeErrorCategory::NetworkOrTls,
+                format!(
+                    "image probe timed out after {}s",
+                    IMAGE_PROBE_TOTAL_TIMEOUT.as_secs()
+                ),
+                None,
+                BTreeMap::new(),
+            ),
+        };
+    }
+
     let (prompt, max_tokens) =
         probe_prompt_and_max_tokens(req.profile, req.custom_prompt.as_deref(), &req.language);
 
@@ -2003,6 +2122,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::OpenAiResponses,
                 &req.model_id,
                 json!({
@@ -2023,6 +2143,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::AnthropicMessages,
                 &req.model_id,
                 json!({
@@ -2047,6 +2168,7 @@ async fn probe_model_inner(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::GeminiNative,
                 &req.model_id,
                 body.clone(),
@@ -2064,6 +2186,7 @@ async fn probe_model_inner(
                     base,
                     req.raw_url_mode,
                     req.secret.as_ref(),
+                    req.client_identity.as_deref(),
                     ProtocolKind::GeminiNative,
                     &req.model_id,
                     body,
@@ -2113,6 +2236,7 @@ async fn probe_openai_chat_with_retries(
             base,
             req.raw_url_mode,
             req.secret.as_ref(),
+            req.client_identity.as_deref(),
             ProtocolKind::OpenAiChat,
             &req.model_id,
             payload,
@@ -2159,6 +2283,7 @@ async fn probe_openai_chat_with_retries(
                 base,
                 req.raw_url_mode,
                 req.secret.as_ref(),
+                req.client_identity.as_deref(),
                 ProtocolKind::OpenAiResponses,
                 &req.model_id,
                 json!({
@@ -2195,6 +2320,7 @@ async fn execute_single_probe(
     base: &str,
     raw_url_mode: bool,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     payload: Value,
@@ -2226,29 +2352,36 @@ async fn execute_single_probe(
     }
 
     let sanitized_request_url = format!("POST {}", scrub_secret(&url, secret));
-    let sanitized_request_headers =
-        collect_sanitized_request_headers(protocol, secret, gemini_query_key_fallback);
+    let sanitized_request_headers = collect_sanitized_request_headers(
+        protocol,
+        secret,
+        client_identity,
+        gemini_query_key_fallback,
+    );
     let sanitized_request_body = serde_json::to_string_pretty(&payload)
         .ok()
         .map(|s| scrub_secret(&s, secret));
 
-    let rb = if gemini_query_key_fallback && protocol == ProtocolKind::GeminiNative {
-        http.post(&url)
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream, application/json")
-            .header("accept-encoding", "identity")
-            .header("cache-control", "no-store")
-            .json(&payload)
-    } else {
-        apply_protocol_auth(
+    let rb = apply_client_identity(
+        if gemini_query_key_fallback && protocol == ProtocolKind::GeminiNative {
             http.post(&url)
                 .header("content-type", "application/json")
-                .header("accept", "text/event-stream, application/json"),
-            protocol,
-            secret,
-        )
-        .json(&payload)
-    };
+                .header("accept", "text/event-stream, application/json")
+                .header("accept-encoding", "identity")
+                .header("cache-control", "no-store")
+                .json(&payload)
+        } else {
+            apply_protocol_auth(
+                http.post(&url)
+                    .header("content-type", "application/json")
+                    .header("accept", "text/event-stream, application/json"),
+                protocol,
+                secret,
+            )
+            .json(&payload)
+        },
+        client_identity,
+    );
 
     let send_res = tokio::select! {
         _ = cancel.changed() => {
@@ -2578,6 +2711,63 @@ async fn execute_single_probe(
         );
     }
 
+    let model_mismatch = acc
+        .returned_model
+        .as_deref()
+        .is_some_and(|ret| is_model_mismatch(model_id, ret));
+
+    // Catch HTTP 200 synthetic gateway soft-blocks (e.g. `model: "notice"`,
+    // `id: "chatcmpl-freeblock000"`, or client-whitelist banners returned as
+    // normal assistant messages) so they never inflate pass rate or fake tok/s.
+    if let Some(soft_block_cat) = detect_gateway_soft_block(
+        model_id,
+        acc.returned_model.as_deref(),
+        acc.returned_id.as_deref(),
+        &combined_reply,
+    ) {
+        let scrubbed_full =
+            (!combined_reply.is_empty()).then(|| scrub_secret(&combined_reply, secret));
+        let concise_detail = if combined_reply.is_empty() {
+            format!(
+                "gateway returned synthetic response (model: {})",
+                acc.returned_model.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            let one_line: String = combined_reply
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            truncate_chars(&scrub_secret(&one_line, secret), 240)
+        };
+        return ProbeModelResult {
+            model_id: model_id.to_string(),
+            protocol,
+            status: ProbeModelStatus::Failed,
+            ttft_ms: None,
+            total_ms,
+            output_tokens: None,
+            input_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
+            tokens_per_sec: None,
+            reply_preview: None,
+            full_reply: scrubbed_full,
+            returned_model: acc.returned_model,
+            model_mismatch,
+            repetition_warning: false,
+            http_status: Some(status_code),
+            error_category: Some(soft_block_cat),
+            error_detail: Some(concise_detail),
+            suggested_protocol: None,
+            active_probes: Vec::new(),
+            response_headers: sanitized_headers,
+            request_url: Some(sanitized_request_url),
+            request_headers: sanitized_request_headers,
+            request_body: sanitized_request_body,
+            response_body: sanitized_response_body,
+        };
+    }
+
     let ttft_ms = acc.ttft_ms.or(Some(total_ms));
     let tokens_per_sec = compute_tokens_per_sec(acc.output_tokens, ttft_ms, total_ms);
     let reply_preview = (!combined_reply.is_empty()).then(|| {
@@ -2588,10 +2778,6 @@ async fn execute_single_probe(
         truncate_chars(&one_line, 180)
     });
     let full_reply = (!combined_reply.is_empty()).then_some(combined_reply.clone());
-    let model_mismatch = acc
-        .returned_model
-        .as_deref()
-        .is_some_and(|ret| is_model_mismatch(model_id, ret));
     let repetition_warning = detect_repetition(&combined_reply);
 
     ProbeModelResult {
@@ -2602,6 +2788,8 @@ async fn execute_single_probe(
         total_ms,
         output_tokens: acc.output_tokens,
         input_tokens: acc.input_tokens,
+        cache_read_tokens: acc.cache_read_tokens,
+        cache_creation_tokens: acc.cache_creation_tokens,
         tokens_per_sec,
         reply_preview,
         full_reply,
@@ -2621,12 +2809,21 @@ async fn execute_single_probe(
     }
 }
 
-fn collect_sanitized_request_headers(
+pub(crate) fn collect_sanitized_request_headers(
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
+    client_identity: Option<&str>,
     gemini_query_key_fallback: bool,
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
+    out.insert(
+        "user-agent".into(),
+        client_identity
+            .map(str::trim)
+            .filter(|ua| !ua.is_empty())
+            .unwrap_or(TESTER_USER_AGENT)
+            .to_string(),
+    );
     out.insert("content-type".into(), "application/json".into());
     out.insert(
         "accept".into(),
@@ -2656,7 +2853,7 @@ fn collect_sanitized_request_headers(
     out
 }
 
-fn attach_exchange(
+pub(crate) fn attach_exchange(
     mut res: ProbeModelResult,
     request_url: String,
     request_headers: BTreeMap<String, String>,
@@ -2671,7 +2868,7 @@ fn attach_exchange(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn failed_probe_result(
+pub(crate) fn failed_probe_result(
     model_id: &str,
     protocol: ProtocolKind,
     started: Instant,
@@ -2689,6 +2886,8 @@ fn failed_probe_result(
         total_ms: started.elapsed().as_millis() as u64,
         output_tokens: None,
         input_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
         tokens_per_sec: None,
         reply_preview: None,
         full_reply: None,
@@ -2846,6 +3045,217 @@ fn strip_snapshot_tokens(tokens: &mut Vec<&str>) {
     }
 }
 
+/// Detect whether an HTTP error body or gateway notice is rejecting the caller
+/// due to a client / CLI / User-Agent whitelist (e.g. Coding-CLI-only relays).
+pub(crate) fn looks_like_client_restriction(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    if trimmed.contains("当前客户端不支持")
+        || trimmed.contains("不支持当前客户端")
+        || trimmed.contains("客户端不受支持")
+        || trimmed.contains("不允许当前客户端")
+        || trimmed.contains("禁止当前客户端")
+        || trimmed.contains("请使用指定客户端")
+        || trimmed.contains("请使用受支持的客户端")
+    {
+        return true;
+    }
+
+    let has_zh_only = trimmed.contains("仅限")
+        || trimmed.contains("只支持")
+        || trimmed.contains("仅允许")
+        || trimmed.contains("仅支持");
+    let has_client_target = trimmed.contains("客户端")
+        || lower.contains("coding cli")
+        || lower.contains("claude code")
+        || lower.contains("codex")
+        || lower.contains("opencode")
+        || lower.contains("cursor");
+    if has_zh_only && has_client_target {
+        return true;
+    }
+
+    if lower.contains("client not supported")
+        || lower.contains("client is not supported")
+        || lower.contains("unsupported client")
+        || lower.contains("client not allowed")
+        || lower.contains("client is not allowed")
+        || lower.contains("user-agent not allowed")
+        || lower.contains("user-agent is not allowed")
+        || lower.contains("unsupported user-agent")
+        || lower.contains("invalid user-agent")
+    {
+        return true;
+    }
+
+    let has_en_only = lower.contains("only supports")
+        || lower.contains("restricted to")
+        || lower.contains("only allowed for");
+    let has_en_client = lower.contains("client")
+        || lower.contains("coding cli")
+        || lower.contains("claude code")
+        || lower.contains("codex")
+        || lower.contains("opencode");
+    has_en_only && has_en_client
+}
+
+fn is_synthetic_gateway_model(returned: &str) -> bool {
+    let lower = returned.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let bare = lower.rsplit('/').next().unwrap_or(&lower);
+    matches!(
+        bare,
+        "notice"
+            | "system-notice"
+            | "gateway-notice"
+            | "admin-notice"
+            | "error"
+            | "system-error"
+            | "gateway-error"
+            | "block"
+            | "blocked"
+            | "freeblock"
+            | "warning"
+            | "forbidden"
+            | "denied"
+            | "rejected"
+            | "intercepted"
+    )
+}
+
+fn is_synthetic_gateway_block_id(id: &str) -> bool {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let slug = ["chatcmpl-", "cmpl-", "msg_", "msg-", "resp_", "resp-"]
+        .into_iter()
+        .find_map(|prefix| lower.strip_prefix(prefix))
+        .unwrap_or(&lower);
+
+    if slug.starts_with("freeblock") || slug.starts_with("blocked") {
+        return true;
+    }
+    for kw in ["block", "notice", "error", "reject", "denied", "forbidden"] {
+        if let Some(rest) = slug.strip_prefix(kw) {
+            if rest.is_empty()
+                || rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '_')
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn looks_like_unmistakable_client_block_banner(reply: &str) -> bool {
+    let trimmed = reply.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 600 || trimmed.contains("```") {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    if trimmed.contains("当前客户端不支持")
+        || trimmed.contains("不支持当前客户端")
+        || trimmed.contains("客户端不受支持")
+        || trimmed.contains("不允许当前客户端")
+    {
+        return true;
+    }
+
+    let has_gateway_subject_zh = trimmed.contains("本站仅限")
+        || trimmed.contains("本接口仅限")
+        || trimmed.contains("本渠道仅限")
+        || trimmed.contains("当前站点仅限")
+        || trimmed.contains("当前接口仅限")
+        || trimmed.contains("当前渠道仅限")
+        || trimmed.contains("当前分组仅限")
+        || trimmed.contains("本服务仅限");
+    if has_gateway_subject_zh && (trimmed.contains("客户端") || lower.contains("cli")) {
+        return true;
+    }
+
+    let has_gateway_subject_en = lower.contains("this site only supports")
+        || lower.contains("this endpoint only supports")
+        || lower.contains("this relay only supports");
+    if has_gateway_subject_en && (lower.contains("client") || lower.contains("cli")) {
+        return true;
+    }
+
+    (lower.contains("current client is not supported")
+        || lower.contains("this client is not supported"))
+        && (lower.contains("client")
+            || lower.contains("cli")
+            || lower.contains("codex")
+            || lower.contains("claude code"))
+}
+
+/// Detect HTTP 200 synthetic gateway soft-blocks (relays returning a synthetic
+/// completion message instead of HTTP 4xx so chat UIs display the notice) and
+/// classify the underlying failure reason.
+pub(crate) fn detect_gateway_soft_block(
+    requested_model: &str,
+    returned_model: Option<&str>,
+    returned_id: Option<&str>,
+    reply: &str,
+) -> Option<ProbeErrorCategory> {
+    let synthetic_model = returned_model.is_some_and(|ret| {
+        is_model_mismatch(requested_model, ret) && is_synthetic_gateway_model(ret)
+    });
+    let synthetic_id = returned_id.is_some_and(is_synthetic_gateway_block_id);
+    let explicit_banner = looks_like_unmistakable_client_block_banner(reply);
+
+    if !(synthetic_model || synthetic_id || explicit_banner) {
+        return None;
+    }
+
+    if looks_like_client_restriction(reply) {
+        return Some(ProbeErrorCategory::ClientRestricted);
+    }
+
+    let lower = reply.to_ascii_lowercase();
+    if lower.contains("rate limit")
+        || lower.contains("too many requests")
+        || reply.contains("频率")
+        || reply.contains("限流")
+        || reply.contains("请求过快")
+    {
+        return Some(ProbeErrorCategory::RateLimited);
+    }
+    if lower.contains("invalid api key")
+        || lower.contains("unauthorized")
+        || ((reply.contains("无效") || reply.contains("已过期") || reply.contains("失效"))
+            && (lower.contains("key") || reply.contains("令牌") || reply.contains("密钥")))
+    {
+        return Some(ProbeErrorCategory::AuthInvalid);
+    }
+    if lower.contains("cloudflare")
+        || lower.contains("waf")
+        || reply.contains("风控")
+        || reply.contains("防火墙")
+    {
+        return Some(ProbeErrorCategory::WafBlocked);
+    }
+    if lower.contains("maintenance")
+        || lower.contains("unavailable")
+        || reply.contains("维护")
+        || reply.contains("故障")
+    {
+        return Some(ProbeErrorCategory::UpstreamError);
+    }
+
+    Some(ProbeErrorCategory::PermissionOrQuota)
+}
+
 /// Detect severe repetitive looping in model replies (e.g. a broken relay model
 /// repeating the same phrase or sentence 3+ times).
 pub(crate) fn detect_repetition(text: &str) -> bool {
@@ -2900,8 +3310,11 @@ struct StreamAccumulator {
     text: String,
     reasoning: String,
     returned_model: Option<String>,
+    returned_id: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_creation_tokens: Option<u64>,
     saw_sse_data: bool,
     stream_error: Option<String>,
 }
@@ -2915,8 +3328,11 @@ impl StreamAccumulator {
             text: String::new(),
             reasoning: String::new(),
             returned_model: None,
+            returned_id: None,
             input_tokens: None,
             output_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             saw_sse_data: false,
             stream_error: None,
         }
@@ -2987,6 +3403,9 @@ impl StreamAccumulator {
 
         match self.protocol {
             ProtocolKind::OpenAiChat => {
+                if let Some(id) = val.get("id").and_then(Value::as_str) {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val.get("model").and_then(Value::as_str) {
                     self.returned_model = Some(m.to_string());
                 }
@@ -3028,6 +3447,14 @@ impl StreamAccumulator {
                     {
                         self.input_tokens = Some(p);
                     }
+                    // OpenAI reports prompt-cache hits under
+                    // `prompt_tokens_details.cached_tokens`.
+                    if let Some(cr) = usage
+                        .pointer("/prompt_tokens_details/cached_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.cache_read_tokens = Some(cr);
+                    }
                     if let Some(c) = usage
                         .get("completion_tokens")
                         .or_else(|| usage.get("output_tokens"))
@@ -3038,6 +3465,13 @@ impl StreamAccumulator {
                 }
             }
             ProtocolKind::OpenAiResponses => {
+                if let Some(id) = val
+                    .pointer("/response/id")
+                    .or_else(|| val.get("id"))
+                    .and_then(Value::as_str)
+                {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val
                     .pointer("/response/model")
                     .or_else(|| val.get("model"))
@@ -3100,6 +3534,14 @@ impl StreamAccumulator {
                     {
                         self.input_tokens = Some(p);
                     }
+                    // Responses API nests the cache hit count under
+                    // `input_tokens_details.cached_tokens`.
+                    if let Some(cr) = usage
+                        .pointer("/input_tokens_details/cached_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.cache_read_tokens = Some(cr);
+                    }
                     if let Some(c) = usage
                         .get("output_tokens")
                         .or_else(|| usage.get("completion_tokens"))
@@ -3110,6 +3552,13 @@ impl StreamAccumulator {
                 }
             }
             ProtocolKind::AnthropicMessages => {
+                if let Some(id) = val
+                    .pointer("/message/id")
+                    .or_else(|| val.get("id"))
+                    .and_then(Value::as_str)
+                {
+                    self.returned_id = Some(id.to_string());
+                }
                 if let Some(m) = val
                     .pointer("/message/model")
                     .or_else(|| val.get("model"))
@@ -3163,6 +3612,8 @@ impl StreamAccumulator {
                                 + cache_create.unwrap_or(0),
                         );
                     }
+                    self.cache_read_tokens = cache_read;
+                    self.cache_creation_tokens = cache_create;
                     if let Some(out) = usage.get("output_tokens").and_then(Value::as_u64) {
                         self.output_tokens = Some(out);
                     }
@@ -3200,6 +3651,13 @@ impl StreamAccumulator {
                         if let Some(c) = usage.get("candidatesTokenCount").and_then(Value::as_u64) {
                             self.output_tokens = Some(c);
                         }
+                        // Gemini surfaces implicit-cache hits as
+                        // `cachedContentTokenCount` (already inside promptTokenCount).
+                        if let Some(cr) =
+                            usage.get("cachedContentTokenCount").and_then(Value::as_u64)
+                        {
+                            self.cache_read_tokens = Some(cr);
+                        }
                     }
                 }
             }
@@ -3233,6 +3691,8 @@ pub struct ChatStreamRequest {
     pub max_tokens: Option<u32>,
     pub enable_reasoning: bool,
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Wire-client identity override; `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 /// Stream a live multi-turn chat against any of the 4 protocols, pushing
@@ -3264,14 +3724,17 @@ pub async fn chat_stream<F>(
     let mut adaptations_left = 2u8;
     let resp =
         loop {
-            let rb = apply_protocol_auth(
-                http.post(&url)
-                    .header("content-type", "application/json")
-                    .header("accept", "text/event-stream, application/json"),
-                req.protocol,
-                req.secret.as_ref(),
-            )
-            .json(&payload);
+            let rb = apply_client_identity(
+                apply_protocol_auth(
+                    http.post(&url)
+                        .header("content-type", "application/json")
+                        .header("accept", "text/event-stream, application/json"),
+                    req.protocol,
+                    req.secret.as_ref(),
+                )
+                .json(&payload),
+                req.client_identity.as_deref(),
+            );
 
             let send_res = tokio::select! {
                 _ = cancel.changed() => {
@@ -3477,12 +3940,41 @@ pub async fn chat_stream<F>(
         return;
     }
 
+    let combined_reply = if !acc.text.trim().is_empty() {
+        acc.text.trim().to_string()
+    } else {
+        acc.reasoning.trim().to_string()
+    };
+    if let Some(soft_block_cat) = detect_gateway_soft_block(
+        &req.model,
+        acc.returned_model.as_deref(),
+        acc.returned_id.as_deref(),
+        &combined_reply,
+    ) {
+        let msg = if combined_reply.is_empty() {
+            format!(
+                "gateway returned synthetic response (model: {})",
+                acc.returned_model.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            scrub_secret(&combined_reply, req.secret.as_ref())
+        };
+        on_event(ChatStreamEvent::Error {
+            error_category: soft_block_cat,
+            message: msg,
+            http_status: Some(status_code),
+        });
+        return;
+    }
+
     let total_ms = started.elapsed().as_millis() as u64;
     let tokens_per_sec = compute_tokens_per_sec(acc.output_tokens, acc.ttft_ms, total_ms);
     on_event(ChatStreamEvent::Done {
         total_ms,
         input_tokens: acc.input_tokens,
         output_tokens: acc.output_tokens,
+        cache_read_tokens: acc.cache_read_tokens,
+        cache_creation_tokens: acc.cache_creation_tokens,
         tokens_per_sec,
         returned_model: acc.returned_model,
     });
@@ -3743,6 +4235,48 @@ mod tests {
     }
 
     #[test]
+    fn accumulator_captures_cache_tokens_per_protocol() {
+        let now = Instant::now();
+
+        // OpenAI Chat: prompt-cache hits under `prompt_tokens_details.cached_tokens`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::OpenAiChat, now);
+        acc.feed_sse_line(
+            r#"data: {"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":64}}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(100));
+        assert_eq!(acc.output_tokens, Some(5));
+        assert_eq!(acc.cache_read_tokens, Some(64));
+        assert_eq!(acc.cache_creation_tokens, None);
+
+        // Anthropic: dedicated cache read / cache creation counters, all folded
+        // into input_tokens but kept separately for the ledger.
+        let mut acc = StreamAccumulator::new(ProtocolKind::AnthropicMessages, now);
+        acc.feed_sse_line(
+            r#"data: {"type":"message_delta","usage":{"input_tokens":10,"cache_read_input_tokens":4096,"cache_creation_input_tokens":512,"output_tokens":7}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(10 + 4096 + 512));
+        assert_eq!(acc.cache_read_tokens, Some(4096));
+        assert_eq!(acc.cache_creation_tokens, Some(512));
+
+        // OpenAI Responses: `input_tokens_details.cached_tokens`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::OpenAiResponses, now);
+        acc.feed_sse_line(
+            r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":50,"output_tokens":3,"input_tokens_details":{"cached_tokens":32}}}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(50));
+        assert_eq!(acc.cache_read_tokens, Some(32));
+
+        // Gemini: implicit-cache hits under `cachedContentTokenCount`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::GeminiNative, now);
+        acc.feed_sse_line(
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":4,"cachedContentTokenCount":48}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(80));
+        assert_eq!(acc.cache_read_tokens, Some(48));
+        assert_eq!(acc.cache_creation_tokens, None);
+    }
+
+    #[test]
     fn sanitize_url_strips_query_and_credentials() {
         assert_eq!(
             sanitize_url_for_display(
@@ -3781,6 +4315,7 @@ mod tests {
             max_tokens: Some(1024),
             enable_reasoning,
             reasoning_effort,
+            client_identity: None,
         }
     }
 
@@ -4045,5 +4580,83 @@ mod tests {
 
         let (p_default, _) = probe_prompt_and_max_tokens(ProbeProfile::Identity, Some("   "), "en");
         assert!(p_default.contains("What model are you"));
+    }
+
+    #[test]
+    fn gateway_soft_block_detects_coding_cli_notice_and_synthetic_models() {
+        // Exact real-world relay soft-block payload (`id: chatcmpl-freeblock000`, `model: notice`)
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-sonnet-4-5",
+                Some("notice"),
+                Some("chatcmpl-freeblock000"),
+                "本站仅限主流 Coding 客户端/CLI 使用，支持：Codex、Claude Code、OpenCode、Magpie、DeepSeek Harness、ZCode、Pi、Oh My Pi。当前客户端不支持。",
+            ),
+            Some(ProbeErrorCategory::ClientRestricted)
+        );
+
+        // Echoed model ID + random ID, but unmistakable client-restriction banner
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-5",
+                Some("gpt-5"),
+                Some("chatcmpl-AbCdEf1234567890XyZ98765"),
+                "本站仅限 Claude Code / Codex 客户端使用，当前客户端不支持。",
+            ),
+            Some(ProbeErrorCategory::ClientRestricted)
+        );
+
+        // Synthetic `model: notice` for quota exhaustion maps to PermissionOrQuota
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-4o",
+                Some("notice"),
+                Some("chatcmpl-notice-1"),
+                "您的免费体验额度已耗尽，请前往控制台充值。",
+            ),
+            Some(ProbeErrorCategory::PermissionOrQuota)
+        );
+
+        // Synthetic `model: error` for upstream maintenance maps to UpstreamError
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-opus-4-1",
+                Some("error"),
+                None,
+                "当前渠道正在维护中，请稍后再试。",
+            ),
+            Some(ProbeErrorCategory::UpstreamError)
+        );
+
+        // HTTP 403 client restriction also maps to ClientRestricted
+        let headers = HeaderMap::new();
+        assert_eq!(
+            classify_http_error(
+                403,
+                &headers,
+                r#"{"error":{"message":"This endpoint only supports Coding CLI clients (Claude Code, Codex). Current client is not supported."}}"#,
+            ),
+            ProbeErrorCategory::ClientRestricted
+        );
+
+        // Normal LLM answers (including dated snapshots or model mismatches to real models) are NOT soft-blocked
+        assert_eq!(
+            detect_gateway_soft_block(
+                "gpt-5",
+                Some("gpt-5-2025-08-07"),
+                Some("chatcmpl-B9xK2L3mN4pQ5rS6tU7vW8yZ"),
+                "9.9 更大，因为十分位上 9 大于 1。",
+            ),
+            None
+        );
+        assert_eq!(
+            detect_gateway_soft_block(
+                "claude-opus-4-1",
+                Some("gpt-4o-mini"),
+                Some("chatcmpl-B9xK2L3mN4pQ5rS6tU7vW8yZ"),
+                "I am GPT-4o mini, supporting CLI and desktop clients.",
+            ),
+            None
+        );
     }
 }

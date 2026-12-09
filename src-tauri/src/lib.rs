@@ -5,6 +5,7 @@
 //! it stays runnable via `modelprobe-cli` and testable without a WebView.
 //! What is here is the window, the app menu, and the IPC surface.
 
+mod about;
 mod clipboard;
 mod commands;
 mod events;
@@ -61,7 +62,7 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_denylist(&[tray::POPOVER_LABEL])
+                .with_denylist(&[tray::POPOVER_LABEL, about::ABOUT_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
@@ -106,6 +107,10 @@ pub fn run() {
                 let _ = app.set_menu(app_menu);
             }
             tray::sync_tray(app.handle(), show_in_menu_bar, initial_lang);
+
+            // Pre-build the About window (hidden) so the first open is
+            // instant and pays no window/page-creation cost.
+            about::prewarm(app.handle());
 
             // Non-blocking background refresh of the models.dev catalog if the
             // cache is missing or older than 24 hours. Failures stay silent and
@@ -236,6 +241,10 @@ pub fn run() {
             "toggle_tray_popover" => {
                 tray::toggle_popover(app, None);
             }
+            "app_about" => {
+                tray::hide_popover(app);
+                about::show_about(app);
+            }
             "help_github" => {
                 let _ = app
                     .opener()
@@ -250,6 +259,15 @@ pub fn run() {
             _ => {}
         })
         .on_window_event(|window, event| {
+            // The About window hides on close instead of being destroyed, so
+            // reopening it is instant (the webview stays warm).
+            if window.label() == about::ABOUT_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             // Closing the window hides it rather than quitting, like any other
             // macOS app; the Dock icon brings it back and Cmd-Q quits.
             // On Windows/Linux there is no Dock Reopen event, so closing quits cleanly.
@@ -275,6 +293,8 @@ pub fn run() {
             tester_commands::tester_probe_models,
             tester_commands::tester_cancel_probe,
             tester_commands::tester_chat_stream,
+            tester_commands::tester_generate_image,
+            tester_commands::tester_generate_speech,
             tester_commands::tester_peek_clipboard,
             tester_commands::tester_consume_clipboard,
             tester_commands::tester_copy_report,
@@ -284,6 +304,7 @@ pub fn run() {
             tester_commands::tester_history_list,
             tester_commands::tester_history_delete,
             tester_commands::tester_history_query,
+            tester_commands::tester_history_model_records,
             tester_commands::tester_history_get,
             tester_commands::tester_history_set_pinned,
             tester_commands::tester_history_clear,
@@ -320,7 +341,10 @@ pub fn run() {
 fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<tauri::Wry>> {
     #[cfg(target_os = "macos")]
     let app_submenu = {
-        let about = PredefinedMenuItem::about(app, Some(&t(lang, M::MenuAbout)), None)?;
+        // Custom item instead of `PredefinedMenuItem::about`: the native
+        // standard panel is a bare icon plus a duplicated version string,
+        // while the custom window below carries links and copyright.
+        let about = MenuItem::with_id(app, "app_about", t(lang, M::MenuAbout), true, None::<&str>)?;
         let check_updates = MenuItem::with_id(
             app,
             "check_updates",
@@ -545,7 +569,24 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
             true,
             None::<&str>,
         )?;
-        Submenu::with_items(app, t(lang, M::MenuSubHelp), true, &[&github, &issues])?
+        // On macOS the app menu already carries "About ModelProbe"; on
+        // Windows/Linux Help is the only place it can live.
+        #[cfg(not(target_os = "macos"))]
+        let about = MenuItem::with_id(app, "app_about", t(lang, M::MenuAbout), true, None::<&str>)?;
+
+        #[cfg(target_os = "macos")]
+        {
+            Submenu::with_items(app, t(lang, M::MenuSubHelp), true, &[&github, &issues])?
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Submenu::with_items(
+                app,
+                t(lang, M::MenuSubHelp),
+                true,
+                &[&about, &github, &issues],
+            )?
+        }
     };
 
     #[cfg(target_os = "macos")]

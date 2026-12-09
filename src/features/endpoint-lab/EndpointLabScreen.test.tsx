@@ -727,6 +727,7 @@ describe('EndpointLabScreen', () => {
         protocolHint: null,
         vendorHint: null,
         candidateModels: [],
+        clientIdentity: null,
       });
 
       ctl.setHoldDetect(true);
@@ -1137,11 +1138,12 @@ describe('EndpointLabScreen', () => {
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
 
-    // Switch to Family (gpt-*) grouping mode:
+    // Switch to Family (gpt-*) grouping mode via the grouping dropdown:
     // - gpt-* has 3 models -> renders as a collapsed group header
     // - claude-sonnet-4-5 / gemini-2.5-pro / codex-auto-review each have 1 model -> stay unwrapped
-    await user.click(
-      screen.getByRole('button', { name: /Family \(gpt-\*\)/i }),
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /model grouping mode/i }),
+      'majorPrefix',
     );
     const gptGroupCheckbox = await screen.findByRole('checkbox', {
       name: /Select group gpt-\*/i,
@@ -1175,6 +1177,40 @@ describe('EndpointLabScreen', () => {
     expect(
       screen.getByRole('button', { name: /Test Selected \(0\)/i }),
     ).toBeDisabled();
+  });
+
+  it('nudges the protocol switch to the path a wire-client preset natively speaks', async () => {
+    const user = userEvent.setup();
+    renderLab();
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Clipboard endpoint detected · jojocode\.com/i,
+      }),
+    );
+    await screen.findByText('gpt-6-astra');
+
+    const identityPicker = screen.getByRole('combobox', {
+      name: /Client identity/i,
+    });
+
+    // Codex CLI speaks the OpenAI Responses API…
+    await user.click(identityPicker);
+    await user.click(await screen.findByRole('option', { name: /Codex CLI/i }));
+    expect(screen.getByRole('tab', { name: /Responses/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // …and Claude Code the Anthropic Messages API.
+    await user.click(identityPicker);
+    await user.click(
+      await screen.findByRole('option', { name: /Claude Code/i }),
+    );
+    expect(screen.getByRole('tab', { name: /Messages/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   it('infers and labels OpenAI Tier from response headers for sk-proj- keys via Check Tier and includes it in reports', async () => {
@@ -1259,6 +1295,105 @@ describe('EndpointLabScreen', () => {
     await waitFor(() => expect(copyReportSpy).toHaveBeenCalledTimes(1));
     expect(copyReportSpy.mock.calls[0]![0].reportMasked).toContain(
       'Anthropic Tier: Custom (Enterprise) (13,000 RPM / 10,000,000 ITPM / 2,000,000 OTPM · claude-sonnet-4-5)',
+    );
+  });
+
+  it('filters Image Gen models, probes gpt-image-1, and previews generated image in Playground', async () => {
+    const user = userEvent.setup();
+    const genImgSpy = vi.spyOn(ipc, 'testerGenerateImage');
+
+    renderLab();
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Clipboard endpoint detected · jojocode\.com/i,
+      }),
+    );
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+
+    // Filter down to Image Gen models using the new Image filter chip
+    await user.click(screen.getByRole('button', { name: /^Image$/i }));
+    expect(await screen.findByText('gpt-image-1')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-6-astra')).not.toBeInTheDocument();
+
+    // Probe gpt-image-1 directly
+    await user.click(screen.getByRole('button', { name: /^Test$/i }));
+    expect(
+      await screen.findByText(/PNG 1024×1024 · 384\.2 KB/i),
+    ).toBeInTheDocument();
+
+    // Open drawer on tested gpt-image-1 (opens Inspect first), then switch to Playground tab -> auto-selects Image mode
+    await user.click(screen.getByRole('button', { name: /Chat \/ Inspect/i }));
+    await user.click(await screen.findByRole('tab', { name: /Playground/i }));
+    const imgInput = await screen.findByPlaceholderText(
+      /Describe an image to generate/i,
+    );
+    await user.type(imgInput, 'A neon astronaut cat{Enter}');
+
+    await waitFor(() =>
+      expect(genImgSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: 'gpt-image-1',
+          prompt: 'A neon astronaut cat',
+        }),
+      ),
+    );
+    const previewImg = await screen.findByRole('img', {
+      name: 'A neon astronaut cat',
+    });
+    expect(previewImg).toHaveAttribute(
+      'src',
+      expect.stringContaining('data:image/png;base64,'),
+    );
+  });
+
+  it('adds and probes a TTS model and synthesizes playable audio in Playground', async () => {
+    const user = userEvent.setup();
+    const genSpeechSpy = vi.spyOn(ipc, 'testerGenerateSpeech');
+
+    renderLab();
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Clipboard endpoint detected · jojocode\.com/i,
+      }),
+    );
+    expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
+
+    // Manually add and probe `tts-1`
+    await user.click(screen.getByRole('button', { name: /Add Model/i }));
+    const manualInput = await screen.findByPlaceholderText(/Enter model IDs/i);
+    await user.type(manualInput, 'tts-1');
+    await user.click(screen.getByRole('button', { name: /Add & Test/i }));
+
+    expect(
+      await screen.findByText(/MP3 · 8\.4 KB \(voice: alloy\)/i),
+    ).toBeInTheDocument();
+
+    // Filter to TTS chip, open drawer (opens Inspect first), then switch to Playground tab -> auto-selects TTS mode
+    await user.click(screen.getByRole('button', { name: /^TTS$/i }));
+    await user.click(screen.getByRole('button', { name: /Chat \/ Inspect/i }));
+    await user.click(await screen.findByRole('tab', { name: /Playground/i }));
+
+    const ttsInput = await screen.findByPlaceholderText(
+      /Enter text to synthesize/i,
+    );
+    await user.type(ttsInput, 'Hello voice test{Enter}');
+
+    await waitFor(() =>
+      expect(genSpeechSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: 'tts-1',
+          input: 'Hello voice test',
+          voice: 'alloy',
+        }),
+      ),
+    );
+    const audioEl = await screen.findByLabelText('Hello voice test');
+    expect(audioEl.tagName).toBe('AUDIO');
+    expect(audioEl).toHaveAttribute(
+      'src',
+      expect.stringContaining('data:audio/wav;base64,'),
     );
   });
 });

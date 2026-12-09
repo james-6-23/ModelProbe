@@ -92,9 +92,16 @@ export function extractProbePromptFromRequestBody(
       }
     }
 
-    // 4) Legacy completions fallback: `prompt`
+    // 4) Legacy completions / image generation fallback: `prompt` or `instances[0].prompt`
     if (typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
       return parsed.prompt.trim();
+    }
+    if (Array.isArray(parsed.instances) && parsed.instances.length > 0) {
+      const firstInst = parsed.instances[0];
+      if (firstInst && typeof firstInst === 'object') {
+        const p = (firstInst as Record<string, unknown>).prompt;
+        if (typeof p === 'string' && p.trim()) return p.trim();
+      }
     }
   } catch {
     return null;

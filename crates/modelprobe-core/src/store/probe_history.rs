@@ -25,9 +25,9 @@ use uuid::Uuid;
 
 use super::{decode_ts, encode_ts, Store};
 use crate::tester::{
-    BalanceSnapshot, CapabilityKey, ProbeErrorCategory, ProbeHistoryOutcome, ProbeHistoryPage,
-    ProbeHistoryQuery, ProbeHistoryStats, ProbeModelResult, ProbeModelStatus, ProbeProfile,
-    ProbeRunDetail, ProbeRunSummary, ProtocolKind, SecretString,
+    BalanceSnapshot, CapabilityKey, ModelProbeRecord, ModelRecordPage, ProbeErrorCategory,
+    ProbeHistoryOutcome, ProbeHistoryPage, ProbeHistoryQuery, ProbeHistoryStats, ProbeModelResult,
+    ProbeModelStatus, ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, SecretString,
 };
 use crate::{Error, Result};
 
@@ -60,6 +60,8 @@ pub struct InsertProbeRunInput {
     pub started_at: Option<DateTime<Utc>>,
     pub duration_ms: Option<u64>,
     pub cancelled: bool,
+    /// Wire-client identity override the run presented; `None` = default UA.
+    pub client_identity: Option<String>,
     pub balance: Option<BalanceSnapshot>,
     /// Full per-model results, in the order they were requested.
     pub results: Vec<ProbeModelResult>,
@@ -93,6 +95,7 @@ impl InsertProbeRunInput {
             started_at: None,
             duration_ms: None,
             cancelled: false,
+            client_identity: None,
             balance: None,
             results: Vec::new(),
         }
@@ -104,7 +107,8 @@ const RUN_COLUMNS: &str = "id, preset_id, host, base_url, protocol, vendor_hint,
     profile, custom_prompt, language, concurrency, active_capabilities, raw_url_mode,
     started_at, duration_ms, cancelled, models_mismatch, pinned,
     EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id),
-    (api_key IS NOT NULL AND TRIM(api_key) != '')";
+    (api_key IS NOT NULL AND TRIM(api_key) != ''),
+    client_identity";
 
 /// Serialise a unit enum to its serde wire string (`"identity"`, `"vision"`).
 fn wire_str<T: Serialize>(value: &T) -> Option<String> {
@@ -115,6 +119,87 @@ fn wire_str<T: Serialize>(value: &T) -> Option<String> {
 
 fn from_wire_str<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(raw.to_owned())).ok()
+}
+
+/// Run-level WHERE clauses plus bind args, shared by the run page query and
+/// the model-ledger query (both filter on unqualified `probe_runs` columns,
+/// so the ledger joins `probe_runs` without an alias).
+fn history_filter_clauses(query: &ProbeHistoryQuery) -> (String, Vec<SqlValue>) {
+    let mut clauses: Vec<&'static str> = Vec::new();
+    let mut args: Vec<SqlValue> = Vec::new();
+
+    if let Some(term) = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let pattern = format!("%{}%", escape_like(term));
+        clauses.push(
+            "(host LIKE ? ESCAPE '\\' OR base_url LIKE ? ESCAPE '\\'
+              OR IFNULL(vendor_hint, '') LIKE ? ESCAPE '\\'
+              OR IFNULL(key_masked, '') LIKE ? ESCAPE '\\'
+              OR EXISTS (SELECT 1 FROM probe_run_models m
+                         WHERE m.run_id = probe_runs.id AND m.model_id LIKE ? ESCAPE '\\')
+              OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                  AND summary_json LIKE ? ESCAPE '\\'))",
+        );
+        for _ in 0..6 {
+            args.push(SqlValue::Text(pattern.clone()));
+        }
+    }
+    if let Some(model_id) = query
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let json_token_pattern = format!("%\"{}\"%", escape_like(model_id));
+        clauses.push(
+            "(EXISTS (SELECT 1 FROM probe_run_models m
+                      WHERE m.run_id = probe_runs.id AND m.model_id = ?)
+              OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                  AND summary_json LIKE ? ESCAPE '\\'))",
+        );
+        args.push(SqlValue::Text(model_id.to_owned()));
+        args.push(SqlValue::Text(json_token_pattern));
+    }
+    match query.outcome {
+        ProbeHistoryOutcome::All => {}
+        ProbeHistoryOutcome::AllPassed => clauses.push("(models_failed = 0 AND models_passed > 0)"),
+        ProbeHistoryOutcome::HasFailed => clauses.push("models_failed > 0"),
+        ProbeHistoryOutcome::HasMismatch => clauses.push("models_mismatch > 0"),
+    }
+    if let Some(protocol) = query.protocol {
+        clauses.push("protocol = ?");
+        args.push(SqlValue::Text(protocol.as_wire_str().to_owned()));
+    }
+    if let Some(since) = query.since {
+        clauses.push("created_at >= ?");
+        args.push(SqlValue::Text(encode_ts(since)));
+    }
+    if query.pinned_only {
+        clauses.push("pinned = 1");
+    }
+
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    (where_sql, args)
+}
+
+/// Drop the heavy exchange fields from a ledger record: the run detail still
+/// serves them; the table only reads telemetry, tokens and the preview.
+fn slim_ledger_result(mut result: ProbeModelResult) -> ProbeModelResult {
+    result.full_reply = None;
+    result.response_headers = BTreeMap::new();
+    result.request_url = None;
+    result.request_headers = BTreeMap::new();
+    result.request_body = None;
+    result.response_body = None;
+    result
 }
 
 impl Store {
@@ -130,70 +215,7 @@ impl Store {
 
     /// Filtered, paged history plus aggregate totals for the whole filter.
     pub fn query_probe_runs(&self, query: &ProbeHistoryQuery) -> Result<ProbeHistoryPage> {
-        let mut clauses: Vec<&'static str> = Vec::new();
-        let mut args: Vec<SqlValue> = Vec::new();
-
-        if let Some(term) = query
-            .search
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let pattern = format!("%{}%", escape_like(term));
-            clauses.push(
-                "(host LIKE ? ESCAPE '\\' OR base_url LIKE ? ESCAPE '\\'
-                  OR IFNULL(vendor_hint, '') LIKE ? ESCAPE '\\'
-                  OR IFNULL(key_masked, '') LIKE ? ESCAPE '\\'
-                  OR EXISTS (SELECT 1 FROM probe_run_models m
-                             WHERE m.run_id = probe_runs.id AND m.model_id LIKE ? ESCAPE '\\')
-                  OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
-                      AND summary_json LIKE ? ESCAPE '\\'))",
-            );
-            for _ in 0..6 {
-                args.push(SqlValue::Text(pattern.clone()));
-            }
-        }
-        if let Some(model_id) = query
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let json_token_pattern = format!("%\"{}\"%", escape_like(model_id));
-            clauses.push(
-                "(EXISTS (SELECT 1 FROM probe_run_models m
-                          WHERE m.run_id = probe_runs.id AND m.model_id = ?)
-                  OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
-                      AND summary_json LIKE ? ESCAPE '\\'))",
-            );
-            args.push(SqlValue::Text(model_id.to_owned()));
-            args.push(SqlValue::Text(json_token_pattern));
-        }
-        match query.outcome {
-            ProbeHistoryOutcome::All => {}
-            ProbeHistoryOutcome::AllPassed => {
-                clauses.push("(models_failed = 0 AND models_passed > 0)")
-            }
-            ProbeHistoryOutcome::HasFailed => clauses.push("models_failed > 0"),
-            ProbeHistoryOutcome::HasMismatch => clauses.push("models_mismatch > 0"),
-        }
-        if let Some(protocol) = query.protocol {
-            clauses.push("protocol = ?");
-            args.push(SqlValue::Text(protocol.as_wire_str().to_owned()));
-        }
-        if let Some(since) = query.since {
-            clauses.push("created_at >= ?");
-            args.push(SqlValue::Text(encode_ts(since)));
-        }
-        if query.pinned_only {
-            clauses.push("pinned = 1");
-        }
-
-        let where_sql = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", clauses.join(" AND "))
-        };
+        let (where_sql, args) = history_filter_clauses(query);
         let limit = query
             .limit
             .unwrap_or(DEFAULT_PAGE_SIZE)
@@ -242,6 +264,130 @@ impl Store {
         })
     }
 
+    /// Per-model ledger for the history "model view": every recorded model
+    /// result across runs, newest run first, honouring the same filters the
+    /// run list uses. Runs without `probe_run_models` rows (pre-v11) fall
+    /// back to their compact `summary_json`.
+    pub fn query_model_records(&self, query: &ProbeHistoryQuery) -> Result<ModelRecordPage> {
+        let (where_sql, args) = history_filter_clauses(query);
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE);
+        let offset = query.offset.unwrap_or(0);
+        let conn = self.reader();
+
+        let model_filter = query
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let mut records: Vec<ModelProbeRecord> = Vec::new();
+
+        // Runs that carry per-model rows: filter the model at row level.
+        let mut ledger_args = args.clone();
+        let model_clause = if let Some(model) = model_filter {
+            ledger_args.push(SqlValue::Text(model.to_owned()));
+            " AND m.model_id = ?"
+        } else {
+            ""
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT probe_runs.id, probe_runs.host, probe_runs.base_url, probe_runs.vendor_hint,
+                    probe_runs.protocol, probe_runs.created_at, m.result_json
+             FROM probe_run_models m JOIN probe_runs ON probe_runs.id = m.run_id
+             {where_sql}{model_clause}
+             ORDER BY probe_runs.created_at DESC, probe_runs.id DESC, m.position ASC"
+        ))?;
+        for row in stmt.query_map(params_from_iter(ledger_args.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })? {
+            let (run_id, host, base_url, vendor_hint, protocol_raw, created_at, result_json) = row?;
+            let protocol = ProtocolKind::from_str(&protocol_raw).map_err(Error::Config)?;
+            let Ok(result) = serde_json::from_str::<ProbeModelResult>(&result_json) else {
+                continue;
+            };
+            records.push(ModelProbeRecord {
+                run_id,
+                host,
+                base_url,
+                vendor_hint,
+                protocol,
+                created_at: decode_ts(&created_at)?,
+                result: slim_ledger_result(result),
+            });
+        }
+
+        // Pre-v11 runs only carry the compact summary_json.
+        let legacy_where = if where_sql.is_empty() {
+            "WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)"
+                .to_string()
+        } else {
+            format!(
+                "WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                 AND {}",
+                &where_sql["WHERE ".len()..]
+            )
+        };
+        let mut legacy_stmt = conn.prepare(&format!(
+            "SELECT probe_runs.id, probe_runs.host, probe_runs.base_url, probe_runs.vendor_hint,
+                    probe_runs.protocol, probe_runs.created_at, probe_runs.summary_json
+             FROM probe_runs
+             {legacy_where}
+             ORDER BY probe_runs.created_at DESC, probe_runs.id DESC"
+        ))?;
+        for row in legacy_stmt.query_map(params_from_iter(args.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })? {
+            let (run_id, host, base_url, vendor_hint, protocol_raw, created_at, summary_json) =
+                row?;
+            let protocol = ProtocolKind::from_str(&protocol_raw).map_err(Error::Config)?;
+            let created = decode_ts(&created_at)?;
+            for result in legacy_results_from_summary(&summary_json) {
+                records.push(ModelProbeRecord {
+                    run_id: run_id.clone(),
+                    host: host.clone(),
+                    base_url: base_url.clone(),
+                    vendor_hint: vendor_hint.clone(),
+                    protocol,
+                    created_at: created,
+                    result: slim_ledger_result(result),
+                });
+            }
+        }
+
+        // Stable sort: newest run first; within a run keep probe order.
+        records.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.run_id.cmp(&a.run_id))
+        });
+
+        let total = records.len();
+        let page: Vec<ModelProbeRecord> = records.into_iter().skip(offset).take(limit).collect();
+        Ok(ModelRecordPage {
+            records: page,
+            total,
+        })
+    }
+
     /// One run with every recorded per-model result. Pre-v11 runs fall back
     /// to the compact `summary_json` (no reply text, headers or probes).
     pub fn get_probe_run_detail(&self, id: &str) -> Result<Option<ProbeRunDetail>> {
@@ -250,7 +396,7 @@ impl Store {
             .query_row(
                 &format!("SELECT {RUN_COLUMNS}, balance_json FROM probe_runs WHERE id = ?1"),
                 params![id],
-                |r| Ok((row_to_probe_run(r)?, r.get::<_, Option<String>>(25)?)),
+                |r| Ok((row_to_probe_run(r)?, r.get::<_, Option<String>>(26)?)),
             )
             .optional()?;
         let Some((run, balance_json)) = found else {
@@ -313,9 +459,9 @@ impl Store {
                 models_total, models_passed, models_failed, summary_json, created_at,
                 profile, custom_prompt, language, concurrency, active_capabilities,
                 raw_url_mode, started_at, duration_ms, cancelled, models_mismatch,
-                pinned, balance_json
+                pinned, balance_json, client_identity
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 0, ?24)",
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 0, ?24, ?25)",
             params![
                 &id,
                 &input.preset_id,
@@ -341,6 +487,7 @@ impl Store {
                 input.cancelled,
                 models_mismatch as i64,
                 &balance_json,
+                &input.client_identity,
             ],
         )?;
         {
@@ -389,6 +536,7 @@ impl Store {
             duration_ms: input.duration_ms,
             cancelled: input.cancelled,
             models_mismatch,
+            client_identity: input.client_identity,
             pinned: false,
             has_details: !input.results.is_empty(),
         })
@@ -604,6 +752,8 @@ fn legacy_results_from_summary(summary_json: &str) -> Vec<ProbeModelResult> {
             total_ms: m.total_ms,
             output_tokens: None,
             input_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             tokens_per_sec: m.tokens_per_sec,
             reply_preview: None,
             full_reply: None,
@@ -675,6 +825,7 @@ fn row_to_probe_run(row: &Row<'_>) -> rusqlite::Result<ProbeRunSummary> {
         duration_ms: duration_ms.map(|d| d.max(0) as u64),
         cancelled: row.get(20)?,
         models_mismatch: count(21)?,
+        client_identity: row.get(25)?,
         pinned: row.get(22)?,
         has_details: row.get(23)?,
     })
@@ -698,6 +849,8 @@ mod tests {
             total_ms: 900,
             output_tokens: Some(20),
             input_tokens: Some(12),
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             tokens_per_sec: Some(25.0),
             reply_preview: Some("I am a model".into()),
             full_reply: Some("I am a model made by someone.".into()),
@@ -754,6 +907,61 @@ mod tests {
                 ProtocolKind::OpenAiChat,
             )
         }
+    }
+
+    #[test]
+    fn model_records_ledger_slims_payloads_and_honours_filters() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert_probe_run(run_input(
+                "a.example.com",
+                vec![
+                    result("gpt-4o", true, None),
+                    result("deepseek-chat", true, None),
+                ],
+            ))
+            .unwrap();
+        store
+            .insert_probe_run(run_input(
+                "b.example.com",
+                vec![result("gpt-4o", false, None)],
+            ))
+            .unwrap();
+
+        let all = store
+            .query_model_records(&ProbeHistoryQuery::default())
+            .unwrap();
+        assert_eq!(all.total, 3);
+        for record in &all.records {
+            // Ledger rows carry telemetry + preview, never the exchange.
+            assert!(record.result.response_body.is_none());
+            assert!(record.result.request_body.is_none());
+            assert!(record.result.request_url.is_none());
+            assert!(record.result.response_headers.is_empty());
+            assert_eq!(record.result.input_tokens, Some(12));
+            assert!(record.result.reply_preview.is_some());
+        }
+
+        let by_model = store
+            .query_model_records(&ProbeHistoryQuery {
+                model: Some("gpt-4o".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_model.total, 2);
+        assert!(by_model
+            .records
+            .iter()
+            .all(|r| r.result.model_id == "gpt-4o"));
+
+        let paged = store
+            .query_model_records(&ProbeHistoryQuery {
+                limit: Some(2),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(paged.total, 3);
+        assert_eq!(paged.records.len(), 2);
     }
 
     #[test]

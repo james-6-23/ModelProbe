@@ -6,10 +6,11 @@ use anyhow::{bail, Result};
 use clap::{Args as ClapArgs, ValueEnum};
 use modelprobe_core::tester::{
     build_tester_http_client_with_proxy, detect_endpoint, format_u64_commas,
-    infer_provider_tier_from_results, mask_api_key, parse_endpoint_input, run_probe_batch,
-    BatchProbeOptions, CapabilityKey, DetectEndpointRequest, DetectedEndpoint, DiscoveredModel,
-    NoopProbeProgressObserver, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind,
-    ProviderTierInfo, ProxyConfig, ProxyMode, SecretString, TierProvider,
+    infer_provider_tier_from_results, is_image_gen_name, is_tts_name, mask_api_key,
+    parse_endpoint_input, run_probe_batch, BatchProbeOptions, CapabilityKey, DetectEndpointRequest,
+    DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver, ProbeModelResult,
+    ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, ProxyConfig, ProxyMode,
+    SecretString, TierProvider,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -59,10 +60,21 @@ pub struct TestCommandArgs {
     #[arg(long, env = "MODELPROBE_PROXY")]
     pub proxy: Option<String>,
 
+    /// Wire-client identity override (User-Agent) for relays that whitelist
+    /// mainstream Coding CLIs, e.g. `claude-cli/2.1.337` or `codex_cli_rs/0.175.0`.
+    /// Omit for the transparent `ModelProbe/<version>` default.
+    #[arg(long, env = "MODELPROBE_CLIENT_IDENTITY")]
+    pub client_identity: Option<String>,
+
     /// Also treat a model that answers as a different model (mismatch) as a
     /// failure for the exit code.
     #[arg(long, default_value_t = false)]
     pub strict: bool,
+
+    /// Include discovered Image Generation and TTS models in automatic batch probing
+    /// (skipped by default unless explicitly listed in `--models`).
+    #[arg(long, default_value_t = false)]
+    pub include_media: bool,
 }
 
 /// What the probe run found, for the process exit code.
@@ -171,6 +183,12 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         None => ProxyConfig::default(),
     };
     let http = build_tester_http_client_with_proxy(&proxy_cfg)?;
+    let client_identity = args
+        .client_identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let detected = detect_endpoint(
         &http,
@@ -181,6 +199,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             protocol_hint,
             vendor_hint: parsed.vendor_hint.clone(),
             candidate_models: parsed.candidate_models.clone(),
+            client_identity: client_identity.clone(),
         },
     )
     .await?;
@@ -196,7 +215,10 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         None => detected
             .models
             .iter()
-            .filter(|m| !m.skip_batch_by_default)
+            .filter(|m| {
+                !m.skip_batch_by_default
+                    || (args.include_media && (is_image_gen_name(&m.id) || is_tts_name(&m.id)))
+            })
             .map(|m| m.id.clone())
             .collect(),
     };
@@ -232,6 +254,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             concurrency: args.concurrency.clamp(1, 8),
             language: args.language.clone(),
             active_capabilities,
+            client_identity,
         },
         cancel_rx,
         Arc::new(NoopProbeProgressObserver),
@@ -345,7 +368,7 @@ fn format_telegram_report(
             Some(ttft) => format!("TTFT {ttft}ms / {}ms", r.total_ms),
             None => format!("{}ms", r.total_ms),
         };
-        let extra = if r.model_mismatch {
+        let extra = if r.status == ProbeModelStatus::Passed && r.model_mismatch {
             format!(
                 " ⚠️ 实际返回: {}",
                 r.returned_model.as_deref().unwrap_or("unknown")

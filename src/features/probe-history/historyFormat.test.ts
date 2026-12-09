@@ -40,6 +40,7 @@ function run(id: string, createdAt: string): ProbeRunSummary {
     durationMs: 1200,
     cancelled: false,
     modelsMismatch: 1,
+    clientIdentity: null,
     pinned: false,
     hasDetails: true,
   };

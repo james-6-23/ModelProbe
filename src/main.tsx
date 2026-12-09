@@ -14,9 +14,12 @@ import './index.css';
 bootTheme();
 applyAppearanceAttributes();
 
-const isTrayWindow =
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('window') === 'tray';
+const windowKind =
+  typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('window')
+    : null;
+const isTrayWindow = windowKind === 'tray';
+const isAboutWindow = windowKind === 'about';
 
 if (isTrayWindow) {
   document.documentElement.classList.add('tray-popover-window');
@@ -27,6 +30,9 @@ const MenuBarPopoverApp = lazy(() =>
   import('./features/menubar-popover/MenuBarPopoverApp').then((m) => ({
     default: m.MenuBarPopoverApp,
   })),
+);
+const AboutApp = lazy(() =>
+  import('./features/about/AboutApp').then((m) => ({ default: m.AboutApp })),
 );
 
 const queryClient = new QueryClient({
@@ -60,7 +66,13 @@ ReactDOM.createRoot(root).render(
     >
       <QueryClientProvider client={queryClient}>
         <Suspense fallback={null}>
-          {isTrayWindow ? <MenuBarPopoverApp /> : <App />}
+          {isTrayWindow ? (
+            <MenuBarPopoverApp />
+          ) : isAboutWindow ? (
+            <AboutApp />
+          ) : (
+            <App />
+          )}
         </Suspense>
       </QueryClientProvider>
     </ErrorBoundary>

@@ -2,10 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What the main window is allowed to do. Custom commands need no entry here; these cover the plugin and core APIs the UI calls.",
-  "windows": [
-    "main",
-    "tray-popover"
-  ],
+  "windows": ["main", "tray-popover", "about"],
   "permissions": [
     "core:default",
     "core:event:default",

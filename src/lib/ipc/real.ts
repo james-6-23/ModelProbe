@@ -29,8 +29,13 @@ import type {
   TesterClipboardPeek,
   TesterCopyReportArgs,
   TesterDetectEndpointArgs,
+  TesterGenerateImageArgs,
+  TesterGenerateImageResult,
+  TesterGenerateSpeechArgs,
+  TesterGenerateSpeechResult,
   ProbeHistoryPage,
   ProbeHistoryQuery,
+  ModelRecordPage,
   ProbeRunDetail,
   TesterHistoryClearArgs,
   TesterHistoryDeleteArgs,
@@ -84,6 +89,10 @@ export function createRealIpc(): IpcApi {
         onEvent: channel,
       });
     },
+    testerGenerateImage: (input: TesterGenerateImageArgs) =>
+      invoke<TesterGenerateImageResult>('tester_generate_image', { input }),
+    testerGenerateSpeech: (input: TesterGenerateSpeechArgs) =>
+      invoke<TesterGenerateSpeechResult>('tester_generate_speech', { input }),
     testerPeekClipboard: () =>
       invoke<TesterClipboardPeek>('tester_peek_clipboard'),
     testerConsumeClipboard: () =>
@@ -102,6 +111,8 @@ export function createRealIpc(): IpcApi {
       invoke<{ ok: true }>('tester_history_delete', { input }),
     testerHistoryQuery: (input: ProbeHistoryQuery) =>
       invoke<ProbeHistoryPage>('tester_history_query', { input }),
+    testerHistoryModelRecords: (input: ProbeHistoryQuery) =>
+      invoke<ModelRecordPage>('tester_history_model_records', { input }),
     testerHistoryGet: (input: TesterHistoryGetArgs) =>
       invoke<ProbeRunDetail | null>('tester_history_get', { input }),
     testerHistorySetPinned: (input: TesterHistorySetPinnedArgs) =>

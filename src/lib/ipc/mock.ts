@@ -29,12 +29,19 @@ import type {
   ParsedEndpointInput,
   ProbeModelResult,
   ProbeHistoryPage,
+  ProbeHistoryQuery,
+  ModelProbeRecord,
+  ModelRecordPage,
   ProbeRunDetail,
   ProbeRunSummary,
   ProtocolDetection,
   ProtocolKind,
   Settings,
   TesterClipboardPeek,
+  TesterGenerateImageArgs,
+  TesterGenerateImageResult,
+  TesterGenerateSpeechArgs,
+  TesterGenerateSpeechResult,
   UnlistenFn,
 } from './types';
 
@@ -84,6 +91,45 @@ export interface MockOptions {
    * `null` in deterministic test mode (`liveEvents: false`).
    */
   mockClipboardText?: string | null;
+}
+
+const MOCK_RED_16X16_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR42mP4z8BAEmIY1TCqYfhqAACQ+f8B8u7oVwAAAABJRU5ErkJggg==';
+// Valid 46-byte silent 8kHz 8-bit mono PCM RIFF WAV
+const MOCK_SILENT_WAV_B64 =
+  'UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAESsAAABAAgAZGF0YQIAAACAgA==';
+
+function isMockImageModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes('dall-e') ||
+    lower.includes('gpt-image') ||
+    lower.includes('imagen') ||
+    lower.includes('flux') ||
+    lower.includes('seedream') ||
+    lower.includes('kolors') ||
+    lower.includes('stable-diffusion') ||
+    lower.includes('sdxl') ||
+    lower.includes('ideogram') ||
+    lower.includes('recraft') ||
+    lower.includes('cogview') ||
+    lower.includes('wanx') ||
+    lower.includes('-image') ||
+    lower.includes('image-gen')
+  );
+}
+
+function isMockTtsModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.startsWith('tts-') ||
+    lower.endsWith('-tts') ||
+    lower.includes('-tts-') ||
+    lower.includes('cosyvoice') ||
+    lower.includes('kokoro') ||
+    lower.includes('fish-speech') ||
+    lower.startsWith('speech-0')
+  );
 }
 
 const DEFAULT_MOCK_CLIPBOARD =
@@ -212,6 +258,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
     durationMs: null,
     cancelled: false,
     modelsMismatch: 0,
+    clientIdentity: null,
     pinned: false,
     hasDetails: false,
   } satisfies Partial<ProbeRunSummary>;
@@ -354,6 +401,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       totalMs: 1_380,
       outputTokens: 28,
       inputTokens: 21,
+      cacheReadTokens: 12,
+      cacheCreationTokens: null,
       tokensPerSec: 29.8,
       replyPreview: `I am ${modelId}.`,
       fullReply: reply,
@@ -407,6 +456,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
         totalMs: 210,
         outputTokens: null,
         inputTokens: null,
+        cacheReadTokens: null,
+        cacheCreationTokens: null,
         tokensPerSec: null,
         replyPreview: null,
         fullReply: null,
@@ -554,6 +605,97 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
     if (latency <= 0) return Promise.resolve();
     return delay(latency * randomInt(rng, 80, 320));
   }
+
+  /** Model IDs a run recorded, from its detail rows or legacy summary. */
+  const runModelIds = (run: ProbeRunSummary): string[] => {
+    const detailed = testerHistoryDetails
+      .get(run.id)
+      ?.results.map((r) => r.modelId);
+    if (detailed && detailed.length > 0) return detailed;
+    try {
+      const parsed = JSON.parse(run.summaryJson) as {
+        models?: unknown;
+        results?: Array<{ modelId?: unknown }>;
+      };
+      if (Array.isArray(parsed.models)) {
+        return parsed.models.filter((m): m is string => typeof m === 'string');
+      }
+      if (Array.isArray(parsed.results)) {
+        return parsed.results
+          .map((r) => r.modelId)
+          .filter((m): m is string => typeof m === 'string');
+      }
+    } catch {
+      /* ignore */
+    }
+    return [];
+  };
+
+  /** Run-level filter predicate shared by the page and ledger queries. */
+  const runMatches = (
+    run: ProbeRunSummary,
+    input: ProbeHistoryQuery,
+  ): boolean => {
+    const term = input.search?.trim().toLowerCase() ?? '';
+    const exactModel = input.model?.trim() ?? '';
+    const since = input.since ? Date.parse(input.since) : null;
+    const runModels = runModelIds(run);
+    if (exactModel && !runModels.includes(exactModel)) return false;
+    if (term) {
+      const haystack = [
+        run.host,
+        run.baseUrl,
+        run.vendorHint ?? '',
+        run.keyMasked ?? '',
+        ...runModels,
+      ];
+      if (!haystack.some((v) => v.toLowerCase().includes(term))) {
+        return false;
+      }
+    }
+    switch (input.outcome ?? 'all') {
+      case 'allPassed':
+        if (run.modelsFailed > 0 || run.modelsPassed === 0) return false;
+        break;
+      case 'hasFailed':
+        if (run.modelsFailed === 0) return false;
+        break;
+      case 'hasMismatch':
+        if (run.modelsMismatch === 0) return false;
+        break;
+      default:
+        break;
+    }
+    if (input.protocol && run.protocol !== input.protocol) return false;
+    if (since !== null && Date.parse(run.createdAt) < since) return false;
+    if (input.pinnedOnly && !run.pinned) return false;
+    return true;
+  };
+
+  /** Per-model results of a run: stored details, else legacy summary. */
+  const resultsForRun = (run: ProbeRunSummary): ProbeModelResult[] => {
+    const stored = testerHistoryDetails.get(run.id);
+    if (stored) return stored.results;
+    try {
+      const doc = JSON.parse(run.summaryJson) as {
+        results?: Array<Partial<ProbeModelResult> & { modelId: string }>;
+      };
+      return (doc.results ?? []).map((r) => ({
+        ...seedResult(r.modelId),
+        replyPreview: null,
+        fullReply: null,
+        returnedModel: null,
+        outputTokens: null,
+        inputTokens: null,
+        cacheReadTokens: null,
+        cacheCreationTokens: null,
+        responseHeaders: {},
+        ...r,
+      }));
+    } catch {
+      return [];
+    }
+  };
 
   // --- IpcApi implementation ------------------------------------------------
 
@@ -811,6 +953,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
               totalMs: 0,
               outputTokens: null,
               inputTokens: null,
+              cacheReadTokens: null,
+              cacheCreationTokens: null,
               tokensPerSec: null,
               replyPreview: null,
               fullReply: null,
@@ -853,7 +997,101 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             modelId === 'codex-auto-review' && input.protocol === 'openaiChat';
 
           let result: ProbeModelResult;
-          if (shouldFailResponsesMismatch) {
+          if (isMockTtsModelId(modelId)) {
+            const cleanBase = input.baseUrl.replace(/\/+$/, '');
+            const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/audio/speech`;
+            result = {
+              modelId,
+              protocol: input.protocol,
+              status: 'passed',
+              ttftMs: 280,
+              totalMs: 410,
+              inputTokens: null,
+              outputTokens: null,
+              tokensPerSec: null,
+              replyPreview: '🔊 MP3 · 8.4 KB (voice: alloy)',
+              fullReply:
+                'Audio synthesis verified: format=MP3 (audio/mpeg), size=8,612 bytes, voice=alloy',
+              returnedModel: null,
+              modelMismatch: false,
+              repetitionWarning: false,
+              httpStatus: 200,
+              errorCategory: null,
+              errorDetail: null,
+              suggestedProtocol: null,
+              activeProbes: [],
+              responseHeaders: { 'content-type': 'audio/mpeg' },
+              requestUrl: `POST ${endpointUrl}`,
+              requestHeaders: {
+                'content-type': 'application/json',
+                authorization: 'Bearer sk-mock...1234',
+              },
+              requestBody: JSON.stringify(
+                {
+                  model: modelId,
+                  input: isZh ? '你好。' : 'Hi.',
+                  voice: 'alloy',
+                  response_format: 'mp3',
+                },
+                null,
+                2,
+              ),
+              responseBody:
+                '[binary audio/mpeg payload: 8,612 bytes, format: MP3]',
+            };
+          } else if (isMockImageModelId(modelId)) {
+            const cleanBase = input.baseUrl.replace(/\/+$/, '');
+            const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/images/generations`;
+            result = {
+              modelId,
+              protocol: input.protocol,
+              status: 'passed',
+              ttftMs: 1120,
+              totalMs: 1450,
+              inputTokens: null,
+              outputTokens: null,
+              tokensPerSec: null,
+              replyPreview: '🎨 PNG 1024×1024 · 384.2 KB',
+              fullReply:
+                'Image generation verified: format=PNG (1024×1024), size=393,420 bytes',
+              returnedModel: null,
+              modelMismatch: false,
+              repetitionWarning: false,
+              httpStatus: 200,
+              errorCategory: null,
+              errorDetail: null,
+              suggestedProtocol: null,
+              activeProbes: [],
+              responseHeaders: { 'content-type': 'application/json' },
+              requestUrl: `POST ${endpointUrl}`,
+              requestHeaders: {
+                'content-type': 'application/json',
+                authorization: 'Bearer sk-mock...1234',
+              },
+              requestBody: JSON.stringify(
+                {
+                  model: modelId,
+                  prompt:
+                    'A minimal flat red circle icon on a clean white background',
+                  n: 1,
+                },
+                null,
+                2,
+              ),
+              responseBody: JSON.stringify(
+                {
+                  created: Math.floor(Date.now() / 1000),
+                  data: [
+                    {
+                      b64_json: '<base64 image/png: 393,420 bytes>',
+                    },
+                  ],
+                },
+                null,
+                2,
+              ),
+            };
+          } else if (shouldFailResponsesMismatch) {
             result = {
               modelId,
               protocol: input.protocol,
@@ -862,6 +1100,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
               totalMs: 268,
               outputTokens: null,
               inputTokens: null,
+              cacheReadTokens: null,
+              cacheCreationTokens: null,
               tokensPerSec: null,
               replyPreview: null,
               fullReply: null,
@@ -1154,6 +1394,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           durationMs: Date.now() - runStartedAt,
           cancelled: results.some((r) => r.errorCategory === 'cancelled'),
           modelsMismatch: results.filter((r) => r.modelMismatch).length,
+          clientIdentity: input.clientIdentity ?? null,
           pinned: false,
           hasDetails: true,
         };
@@ -1222,6 +1463,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             totalMs: Math.max(420, Date.now() - start),
             inputTokens: 24,
             outputTokens: 36,
+            cacheReadTokens: 16,
+            cacheCreationTokens: null,
             tokensPerSec: 46.5,
             returnedModel:
               input.model === 'gpt-6-astra' ? 'codex-gpt-5' : input.model,
@@ -1232,6 +1475,78 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       })();
 
       return { runId };
+    },
+
+    async testerGenerateImage(
+      input: TesterGenerateImageArgs,
+    ): Promise<TesterGenerateImageResult> {
+      const requestedRunId = input.runId?.trim() ?? '';
+      const runId =
+        requestedRunId.length > 0
+          ? requestedRunId
+          : `mock-img-${nextTesterRunSeq++}`;
+      const runState = { cancelled: false };
+      activeTesterRuns.set(runId, runState);
+      try {
+        if (latency > 0) await delay(latency * 180);
+        if (runState.cancelled) {
+          throw new Error('Cancelled');
+        }
+        const cleanBase = input.baseUrl.replace(/\/+$/, '');
+        const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/images/generations`;
+        const [w, h] = (input.size ?? '1024x1024')
+          .split('x')
+          .map((n) => Number(n) || 1024);
+        return {
+          dataUri: `data:image/png;base64,${MOCK_RED_16X16_PNG_B64}`,
+          mimeType: 'image/png',
+          format: 'PNG',
+          width: w ?? 1024,
+          height: h ?? 1024,
+          byteLength: 79,
+          revisedPrompt: input.prompt.trim(),
+          returnedModel: input.model,
+          totalMs: 640,
+          httpStatus: 200,
+          endpointUrl,
+        };
+      } finally {
+        activeTesterRuns.delete(runId);
+      }
+    },
+
+    async testerGenerateSpeech(
+      input: TesterGenerateSpeechArgs,
+    ): Promise<TesterGenerateSpeechResult> {
+      const requestedRunId = input.runId?.trim() ?? '';
+      const runId =
+        requestedRunId.length > 0
+          ? requestedRunId
+          : `mock-tts-${nextTesterRunSeq++}`;
+      const runState = { cancelled: false };
+      activeTesterRuns.set(runId, runState);
+      try {
+        if (latency > 0) await delay(latency * 120);
+        if (runState.cancelled) {
+          throw new Error('Cancelled');
+        }
+        const cleanBase = input.baseUrl.replace(/\/+$/, '');
+        const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/audio/speech`;
+        const fmt = (input.responseFormat ?? 'wav').toUpperCase();
+        return {
+          dataUri: `data:audio/wav;base64,${MOCK_SILENT_WAV_B64}`,
+          mimeType: 'audio/wav',
+          format: fmt,
+          byteLength: 46,
+          voiceUsed: input.voice?.trim() || 'alloy',
+          ttftMs: 185,
+          totalMs: 310,
+          httpStatus: 200,
+          endpointUrl,
+        };
+      } finally {
+        activeTesterRuns.delete(runId);
+      }
     },
 
     async testerPeekClipboard(): Promise<TesterClipboardPeek> {
@@ -1408,35 +1723,10 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
 
     async testerHistoryQuery(input): Promise<ProbeHistoryPage> {
       await lag();
-      const getRunModelIds = (run: ProbeRunSummary): string[] => {
-        const detailed = testerHistoryDetails
-          .get(run.id)
-          ?.results.map((r) => r.modelId);
-        if (detailed && detailed.length > 0) return detailed;
-        try {
-          const parsed = JSON.parse(run.summaryJson) as {
-            models?: unknown;
-            results?: Array<{ modelId?: unknown }>;
-          };
-          if (Array.isArray(parsed.models)) {
-            return parsed.models.filter(
-              (m): m is string => typeof m === 'string',
-            );
-          }
-          if (Array.isArray(parsed.results)) {
-            return parsed.results
-              .map((r) => r.modelId)
-              .filter((m): m is string => typeof m === 'string');
-          }
-        } catch {
-          /* ignore */
-        }
-        return [];
-      };
 
       const modelCounts = new Map<string, number>();
       for (const r of testerHistory) {
-        for (const id of getRunModelIds(r)) {
+        for (const id of runModelIds(r)) {
           const trimmed = id.trim();
           if (trimmed) {
             modelCounts.set(trimmed, (modelCounts.get(trimmed) ?? 0) + 1);
@@ -1447,44 +1737,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([id]) => id);
 
-      const term = input.search?.trim().toLowerCase() ?? '';
-      const exactModel = input.model?.trim() ?? '';
-      const since = input.since ? Date.parse(input.since) : null;
-      const matches = testerHistory.filter((run) => {
-        const runModels = getRunModelIds(run);
-        if (exactModel && !runModels.includes(exactModel)) {
-          return false;
-        }
-        if (term) {
-          const haystack = [
-            run.host,
-            run.baseUrl,
-            run.vendorHint ?? '',
-            run.keyMasked ?? '',
-            ...runModels,
-          ];
-          if (!haystack.some((v) => v.toLowerCase().includes(term))) {
-            return false;
-          }
-        }
-        switch (input.outcome ?? 'all') {
-          case 'allPassed':
-            if (run.modelsFailed > 0 || run.modelsPassed === 0) return false;
-            break;
-          case 'hasFailed':
-            if (run.modelsFailed === 0) return false;
-            break;
-          case 'hasMismatch':
-            if (run.modelsMismatch === 0) return false;
-            break;
-          default:
-            break;
-        }
-        if (input.protocol && run.protocol !== input.protocol) return false;
-        if (since !== null && Date.parse(run.createdAt) < since) return false;
-        if (input.pinnedOnly && !run.pinned) return false;
-        return true;
-      });
+      const matches = testerHistory.filter((run) => runMatches(run, input));
       const offset = input.offset ?? 0;
       const limit = Math.min(500, Math.max(1, input.limit ?? 50));
       return {
@@ -1501,38 +1754,56 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       };
     },
 
+    async testerHistoryModelRecords(input): Promise<ModelRecordPage> {
+      await lag();
+      const matching = testerHistory.filter((run) => runMatches(run, input));
+      const exactModel = input.model?.trim() ?? '';
+      const records: ModelProbeRecord[] = [];
+      for (const run of matching) {
+        for (const result of resultsForRun(run)) {
+          if (exactModel && result.modelId !== exactModel) continue;
+          records.push({
+            runId: run.id,
+            host: run.host,
+            baseUrl: run.baseUrl,
+            vendorHint: run.vendorHint,
+            protocol: run.protocol,
+            createdAt: run.createdAt,
+            result: {
+              ...result,
+              fullReply: null,
+              responseHeaders: {},
+              requestUrl: null,
+              requestHeaders: {},
+              requestBody: null,
+              responseBody: null,
+            },
+          });
+        }
+      }
+      records.sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) ||
+          b.runId.localeCompare(a.runId),
+      );
+      const offset = input.offset ?? 0;
+      const limit = Math.min(500, Math.max(1, input.limit ?? 50));
+      return {
+        records: records.slice(offset, offset + limit),
+        total: records.length,
+      };
+    },
+
     async testerHistoryGet(input): Promise<ProbeRunDetail | null> {
       await lag();
       const run = testerHistory.find((h) => h.id === input.id);
       if (!run) return null;
       const stored = testerHistoryDetails.get(run.id);
-      if (stored) {
-        return {
-          run: { ...run },
-          results: stored.results.map((r) => ({ ...r })),
-          balance: stored.balance,
-        };
-      }
-      // Pre-v11 rows: only the compact summary survives.
-      let legacy: ProbeModelResult[] = [];
-      try {
-        const doc = JSON.parse(run.summaryJson) as {
-          results?: Array<Partial<ProbeModelResult> & { modelId: string }>;
-        };
-        legacy = (doc.results ?? []).map((r) => ({
-          ...seedResult(r.modelId),
-          replyPreview: null,
-          fullReply: null,
-          returnedModel: null,
-          outputTokens: null,
-          inputTokens: null,
-          responseHeaders: {},
-          ...r,
-        }));
-      } catch {
-        legacy = [];
-      }
-      return { run: { ...run }, results: legacy, balance: null };
+      return {
+        run: { ...run },
+        results: resultsForRun(run).map((r) => ({ ...r })),
+        balance: stored?.balance ?? null,
+      };
     },
 
     async testerHistorySetPinned(input): Promise<{ ok: boolean }> {

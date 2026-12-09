@@ -17,13 +17,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
+use modelprobe_core::tester::active_probes::RED_16X16_PNG_BASE64;
 use modelprobe_core::tester::{
-    build_tester_http_client, chat_stream, detect_endpoint, mask_api_key, parse_endpoint_input,
-    probe_model, run_active_probes, run_probe_batch, BatchProbeOptions, CapabilityKey, ChatMessage,
-    ChatRole, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest, EndpointAuth,
+    build_tester_http_client, chat_stream, detect_endpoint, generate_image, generate_speech,
+    mask_api_key, parse_endpoint_input, probe_model, run_active_probes, run_probe_batch,
+    BatchProbeOptions, CapabilityKey, ChatMessage, ChatRole, ChatStreamEvent, ChatStreamRequest,
+    DetectEndpointRequest, EndpointAuth, GenerateImageRequest, GenerateSpeechRequest,
     ParsedEndpointInput, ProbeErrorCategory, ProbeModelRequest, ProbeModelStatus, ProbeProfile,
     ProbeProgressObserver, ProtocolDetectionStatus, ProtocolKind, SecretString, TesterProbePhase,
-    TesterProbeProgress,
+    TesterProbeProgress, TtsOutputFormat,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -174,6 +176,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -202,6 +205,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -221,6 +225,7 @@ async fn openai_chat_sse_spoof_detection_and_400_retries() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -274,6 +279,7 @@ async fn openai_chat_404_auto_fallbacks_to_responses_and_sets_suggested_protocol
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -336,6 +342,7 @@ async fn a_200_stream_carrying_an_error_or_nothing_is_not_a_pass() {
                     profile: ProbeProfile::Identity,
                     custom_prompt: None,
                     language: "en".into(),
+                    client_identity: None,
                 },
                 cancel,
             )
@@ -398,6 +405,7 @@ async fn anthropic_messages_sse_probe() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -491,6 +499,7 @@ async fn gemini_pagination_cycle_guard_and_query_key_never_leaked() {
             protocol_hint: Some(ProtocolKind::GeminiNative),
             vendor_hint: Some("Google Gemini".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -521,6 +530,7 @@ async fn gemini_pagination_cycle_guard_and_query_key_never_leaked() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -618,6 +628,7 @@ async fn new_api_fast_path_uses_zero_extra_discovery_calls_and_fetches_billing()
             protocol_hint: None,
             vendor_hint: Some("New API".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -739,6 +750,7 @@ async fn active_capability_probes_verify_vision_tools_reasoning_and_json_schema(
         &format!("{base}/v1"),
         false,
         Some(&SecretString::new("sk-activeTest1234567890")),
+        None,
         ProtocolKind::OpenAiChat,
         "gpt-5.6-sol",
         &[
@@ -794,6 +806,7 @@ async fn active_probes_adapt_to_models_that_reject_max_tokens() {
         &format!("{base}/v1"),
         false,
         Some(&SecretString::new("sk-activeTest1234567890")),
+        None,
         ProtocolKind::OpenAiChat,
         "o3-strict",
         &[CapabilityKey::Reasoning],
@@ -844,6 +857,7 @@ async fn chat_stream_emits_deltas_and_done_events() {
             max_tokens: Some(64),
             enable_reasoning: true,
             reasoning_effort: None,
+            client_identity: None,
         },
         cancel,
         |ev| events.push(ev),
@@ -934,6 +948,7 @@ async fn error_categories_401_403_cf_html_and_200_html() {
                 profile: ProbeProfile::Ping,
                 custom_prompt: None,
                 language: "en".into(),
+                client_identity: None,
             },
             cancel.clone(),
         )
@@ -1010,6 +1025,7 @@ async fn batch_runner_adaptive_429_throttle_and_progress_events() {
             custom_prompt: None,
             concurrency: 2,
             language: "en".into(),
+            client_identity: None,
             active_capabilities: vec![],
         },
         cancel,
@@ -1077,6 +1093,7 @@ async fn mid_stream_cancellation_aborts_within_200ms() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel_rx,
     )
@@ -1163,6 +1180,7 @@ async fn redirect_policy_blocks_cross_host_and_allows_same_host() {
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -1187,6 +1205,7 @@ async fn redirect_policy_blocks_cross_host_and_allows_same_host() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1222,6 +1241,7 @@ async fn models_list_enforces_8_mib_body_cap() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1390,6 +1410,7 @@ async fn empty_models_endpoint_falls_back_to_candidate_models_gracefully() {
             protocol_hint: Some(ProtocolKind::OpenAiChat),
             vendor_hint: None,
             candidate_models: vec!["gpt-5".into(), "claude-sonnet-4-5".into()],
+            client_identity: None,
         },
     )
     .await
@@ -1473,6 +1494,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
             protocol_hint: Some(ProtocolKind::GeminiNative),
             vendor_hint: Some("Google Gemini".into()),
             candidate_models: vec![],
+            client_identity: None,
         },
     )
     .await
@@ -1496,6 +1518,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
             profile: ProbeProfile::Ping,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel.clone(),
     )
@@ -1516,6 +1539,7 @@ async fn gemini_query_key_fallback_reqwest_error_never_leaks_encoded_or_raw_key(
         &base,
         false,
         Some(&SecretString::new(tricky_key)),
+        None,
         ProtocolKind::GeminiNative,
         "gemini-2.5-pro",
         &[CapabilityKey::Vision],
@@ -1573,6 +1597,7 @@ async fn probe_captures_complete_sanitized_request_and_response_payloads() {
             profile: ProbeProfile::Identity,
             custom_prompt: None,
             language: "en".into(),
+            client_identity: None,
         },
         cancel,
     )
@@ -1603,4 +1628,440 @@ async fn probe_captures_complete_sanitized_request_and_response_payloads() {
     assert!(resp_body.contains("msg_011ChmJKzy1Dq7PTSANc7eSz"));
     assert!(resp_body.contains("CAQSggcKEAgUGAI4AUII"));
     assert!(!resp_body.contains(secret_key));
+}
+
+#[tokio::test]
+async fn http_200_coding_cli_soft_block_is_marked_failed_without_fake_tps_or_active_probes() {
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let seen_ua = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+    let cc = call_count.clone();
+    let ua_store = seen_ua.clone();
+    let base = spawn_mock(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let cc = cc.clone();
+            let ua_store = ua_store.clone();
+            async move {
+                cc.fetch_add(1, Ordering::SeqCst);
+                if let Some(ua) = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()) {
+                    *ua_store.lock().await = ua.to_string();
+                }
+                Json(json!({
+                    "id": "chatcmpl-freeblock000",
+                    "object": "chat.completion",
+                    "created": 1750000000,
+                    "model": "notice",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "本站仅限主流 Coding 客户端/CLI 使用，支持：Codex、Claude Code、OpenCode、Magpie、DeepSeek Harness、ZCode、Pi、Oh My Pi。当前客户端不支持。"
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 24,
+                        "completion_tokens": 230,
+                        "total_tokens": 254
+                    }
+                }))
+            }
+        }),
+    ))
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    struct NoopObs;
+    impl ProbeProgressObserver for NoopObs {
+        fn on_progress(&self, _progress: TesterProbeProgress) {}
+    }
+
+    let results = run_probe_batch(
+        &http,
+        BatchProbeOptions {
+            run_id: "run-soft-block".into(),
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new("sk-test-softblock-1234567890")),
+            protocol: ProtocolKind::OpenAiChat,
+            models: vec!["claude-sonnet-4-5".into()],
+            profile: ProbeProfile::Deep,
+            custom_prompt: None,
+            concurrency: 2,
+            language: "zh-CN".into(),
+            client_identity: None,
+            // Even when Deep active probes are requested, a soft-blocked model must NOT trigger them
+            active_capabilities: vec![CapabilityKey::Tools, CapabilityKey::StructuredOutput],
+        },
+        cancel,
+        Arc::new(NoopObs),
+    )
+    .await;
+
+    assert_eq!(results.len(), 1);
+    let res = &results[0];
+    assert_eq!(res.status, ProbeModelStatus::Failed);
+    assert_eq!(res.http_status, Some(200));
+    assert_eq!(
+        res.error_category,
+        Some(ProbeErrorCategory::ClientRestricted)
+    );
+    assert_eq!(res.returned_model.as_deref(), Some("notice"));
+    assert!(res.model_mismatch);
+    assert_eq!(res.tokens_per_sec, None, "must not compute fake tok/s");
+    assert_eq!(res.ttft_ms, None);
+    assert!(res.active_probes.is_empty());
+    assert!(res
+        .error_detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("当前客户端不支持"));
+    assert!(res
+        .request_headers
+        .get("user-agent")
+        .is_some_and(|ua| ua.starts_with("ModelProbe/")));
+    assert!(
+        seen_ua.lock().await.starts_with("ModelProbe/"),
+        "expected transparent ModelProbe/<version> User-Agent on the wire"
+    );
+    assert_eq!(
+        call_count.load(Ordering::SeqCst),
+        1,
+        "must not fire extra retries or active capability micro-probes on soft-block"
+    );
+}
+
+#[tokio::test]
+async fn client_identity_override_replaces_the_user_agent_on_the_wire() {
+    let seen_ua = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+    let ua_store = seen_ua.clone();
+    let base = spawn_mock(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let ua_store = ua_store.clone();
+            async move {
+                if let Some(ua) = headers
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    *ua_store.lock().await = ua.to_string();
+                }
+                Json(json!({
+                    "id": "chatcmpl-spoof000",
+                    "object": "chat.completion",
+                    "created": 1750000000,
+                    "model": "claude-sonnet-4-5",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "Hello from a whitelisted relay."
+                        },
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 12,
+                        "completion_tokens": 8,
+                        "total_tokens": 20
+                    }
+                }))
+            }
+        }),
+    ))
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    struct NoopObs;
+    impl ProbeProgressObserver for NoopObs {
+        fn on_progress(&self, _progress: TesterProbeProgress) {}
+    }
+
+    let results = run_probe_batch(
+        &http,
+        BatchProbeOptions {
+            run_id: "run-spoof".into(),
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new("sk-test-spoof-1234567890abcdef")),
+            protocol: ProtocolKind::OpenAiChat,
+            models: vec!["claude-sonnet-4-5".into()],
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            concurrency: 1,
+            language: "en".into(),
+            client_identity: Some("claude-cli/2.1.337".into()),
+            active_capabilities: vec![],
+        },
+        cancel,
+        Arc::new(NoopObs),
+    )
+    .await;
+
+    assert_eq!(results.len(), 1);
+    let res = &results[0];
+    assert_eq!(res.status, ProbeModelStatus::Passed);
+    assert_eq!(
+        seen_ua.lock().await.as_str(),
+        "claude-cli/2.1.337",
+        "wire User-Agent must be the spoofed client identity"
+    );
+    assert!(
+        res.request_headers
+            .get("user-agent")
+            .is_some_and(|ua| ua == "claude-cli/2.1.337"),
+        "inspector request_headers must display the spoofed UA"
+    );
+}
+
+#[tokio::test]
+async fn probes_and_generates_images_and_tts_across_openai_and_gemini() {
+    // Valid ID3v2 + MP3 audio bytes
+    let mp3_bytes: Vec<u8> =
+        [b"ID3\x04\x00\x00\x00\x00\x00\x00".as_slice(), &[0x55u8; 64]].concat();
+    let mp3_for_route = mp3_bytes.clone();
+
+    let base = spawn_mock(
+        Router::new()
+            .route(
+                "/v1/images/generations",
+                post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if auth != "Bearer sk-media-secret-key123456" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({ "error": { "message": "invalid key" } })),
+                        )
+                            .into_response();
+                    }
+                    let model = body["model"].as_str().unwrap_or("");
+                    if model == "dall-e-3-html-fake" {
+                        return (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "text/html")],
+                            "<!DOCTYPE html><html><body>Fake 200 Login Page</body></html>",
+                        )
+                            .into_response();
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "created": 1700000000,
+                            "data": [{
+                                "b64_json": RED_16X16_PNG_BASE64,
+                                "revised_prompt": "A crisp red 16x16 icon"
+                            }]
+                        })),
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/v1/audio/speech",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                    let audio = mp3_for_route.clone();
+                    async move {
+                        let auth = headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        if auth != "Bearer sk-media-secret-key123456" {
+                            return (
+                                StatusCode::UNAUTHORIZED,
+                                Json(json!({ "error": { "message": "invalid key" } })),
+                            )
+                                .into_response();
+                        }
+                        if body["model"].as_str() == Some("tts-1-fake-html") {
+                            return (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, "text/html")],
+                                "<html><body>Gateway Error</body></html>",
+                            )
+                                .into_response();
+                        }
+                        (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "audio/mpeg")],
+                            Bytes::from(audio),
+                        )
+                            .into_response()
+                    }
+                }),
+            )
+            .route(
+                "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+                post(|Json(_body): Json<Value>| async move {
+                    // 320 bytes of raw 16-bit PCM encoded in base64 ("AAAA...")
+                    let pcm_b64 = "A".repeat(428);
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "candidates": [{
+                                "content": {
+                                    "parts": [{
+                                        "inlineData": {
+                                            "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                            "data": pcm_b64
+                                        }
+                                    }]
+                                }
+                            }]
+                        })),
+                    )
+                }),
+            ),
+    )
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+    let secret = Some(SecretString::new("sk-media-secret-key123456"));
+
+    // 1. Image Generation Probe (`gpt-image-1`) — even when endpoint protocol is AnthropicMessages,
+    //    `/v1/images/generations` authenticates via Bearer and verifies PNG 16x16 dimensions.
+    let img_probe = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::AnthropicMessages,
+            model_id: "gpt-image-1".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "en".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(img_probe.status, ProbeModelStatus::Passed);
+    assert!(
+        img_probe
+            .reply_preview
+            .as_deref()
+            .unwrap_or("")
+            .contains("PNG 16×16"),
+        "expected PNG 16x16 preview, got {:?}",
+        img_probe.reply_preview
+    );
+    assert!(
+        !img_probe
+            .response_body
+            .as_deref()
+            .unwrap_or("")
+            .contains("sk-media-secret"),
+        "response_body must never leak secret"
+    );
+
+    // 2. Interactive Image Generation (`generate_image`) returns verified data URI
+    let gen_img = generate_image(
+        &http,
+        GenerateImageRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "gpt-image-1".into(),
+            prompt: "Red icon".into(),
+            size: Some("1024x1024".into()),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await
+    .expect("generate_image succeeds");
+    assert_eq!(gen_img.format, "PNG");
+    assert_eq!(gen_img.width, Some(16));
+    assert_eq!(gen_img.height, Some(16));
+    assert!(gen_img.data_uri.starts_with("data:image/png;base64,"));
+    assert_eq!(
+        gen_img.revised_prompt.as_deref(),
+        Some("A crisp red 16x16 icon")
+    );
+
+    // 3. Fake HTTP 200 HTML on image endpoint is caught as NonJsonHtml
+    let fake_img = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "dall-e-3-html-fake".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "en".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(fake_img.status, ProbeModelStatus::Failed);
+    assert_eq!(
+        fake_img.error_category,
+        Some(ProbeErrorCategory::NonJsonHtml)
+    );
+
+    // 4. OpenAI TTS Probe (`tts-1`) verifies MP3 magic header & measures TTFT
+    let tts_probe = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "tts-1".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(tts_probe.status, ProbeModelStatus::Passed);
+    assert!(tts_probe.ttft_ms.is_some());
+    assert!(
+        tts_probe
+            .reply_preview
+            .as_deref()
+            .unwrap_or("")
+            .contains("MP3"),
+        "expected MP3 preview, got {:?}",
+        tts_probe.reply_preview
+    );
+
+    // 5. Gemini Native TTS (`generate_speech`) wraps raw `audio/L16` PCM into playable WAV
+    let gem_speech = generate_speech(
+        &http,
+        GenerateSpeechRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: Some(SecretString::new("AIzaSyDummyGeminiTestKey123456")),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-2.5-flash-preview-tts".into(),
+            input: "Hello Gemini voice".into(),
+            voice: None,
+            response_format: Some(TtsOutputFormat::Wav),
+            speed: None,
+            client_identity: None,
+        },
+        cancel,
+    )
+    .await
+    .expect("Gemini TTS speech synthesis succeeds");
+    assert_eq!(gem_speech.format, "WAV");
+    assert_eq!(gem_speech.mime_type, "audio/wav");
+    assert_eq!(gem_speech.voice_used, "Kore");
+    assert!(gem_speech.data_uri.starts_with("data:audio/wav;base64,"));
 }

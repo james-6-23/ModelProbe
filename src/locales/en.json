@@ -84,6 +84,9 @@
     "labDefaults": {
       "profile": "Default probe profile",
       "concurrency": "Default concurrency",
+      "clientIdentity": "Default client identity",
+      "clientIdentityDefault": "None",
+      "clientIdentityHelp": "User-Agent presented when probing. Pick a Coding CLI preset for relays that whitelist mainstream clients; \"ModelProbe\" keeps the honest default.",
       "reportFormat": "Default report format",
       "autoTestTop3": "Auto-probe top 3 after paste",
       "autoTestTop3Help": "Automatically start probing the first 3 discovered models after paste.",
@@ -278,6 +281,7 @@
       "embedding": "Embed",
       "rerank": "Rerank",
       "imageGen": "Image",
+      "tts": "TTS",
       "source": {
         "metadata": "Declared by upstream metadata",
         "inferred": "Inferred from model ID",
@@ -293,11 +297,15 @@
       "tools": "Tools",
       "reasoning": "Reasoning",
       "files": "Files",
+      "imageGen": "Image",
+      "tts": "TTS",
       "untested": "Untested"
     },
     "models": {
       "searchPlaceholder": "Filter models…",
       "concurrency": "Concurrency",
+      "clientIdentity": "Client identity",
+      "clientIdentityDefault": "None",
       "testSelected": "Test Selected ({{count}})",
       "stop": "Stop",
       "selectTop5": "Top 5",
@@ -365,6 +373,7 @@
     "errors": {
       "authInvalid": "Invalid or revoked key (401)",
       "wafBlocked": "Blocked by Cloudflare / WAF",
+      "clientRestricted": "Client restricted (CLI whitelist)",
       "permissionOrQuota": "Quota exhausted or forbidden",
       "modelNotFound": "Model not found",
       "wrongPathOrProtocol": "Wrong path or protocol",
@@ -378,7 +387,13 @@
     },
     "drawer": {
       "tabPlayground": "Playground",
+      "tabPlaygroundImage": "Playground",
+      "tabPlaygroundTts": "Playground",
       "tabInspect": "Inspect",
+      "modeAria": "Playground modality",
+      "modeChat": "Chat",
+      "modeImage": "Image",
+      "modeTts": "TTS",
       "copiedCurl": "Copied cURL command",
       "systemPrompt": "System Prompt",
       "systemPromptPlaceholder": "Optional system prompt…",
@@ -397,6 +412,28 @@
       "thinkingTrace": "Reasoning trace",
       "chatPlaceholder": "Send a test message…",
       "send": "Send",
+      "imageSize": "Size",
+      "imageSizeAuto": "Default (Auto)",
+      "imageEmpty": "Enter a prompt or pick a sample below to generate and preview live image output.",
+      "imageSample1": "Minimalist flat astronaut orange cat icon on a clean white background",
+      "imageSample2": "Cyberpunk neon rainy Tokyo street at night, cinematic volumetric lighting",
+      "imagePlaceholder": "Describe an image to generate…",
+      "imageGenerate": "Generate",
+      "imageGenerating": "Generating image (typically 5–45s)…",
+      "imageDownload": "Download",
+      "imageRevisedPrompt": "Revised prompt",
+      "ttsVoice": "Voice",
+      "ttsVoiceCustom": "Custom…",
+      "ttsVoiceCustomPlaceholder": "Voice ID…",
+      "ttsFormat": "Format",
+      "ttsSpeed": "Speed",
+      "ttsSampleBtn": "Sample text",
+      "ttsSampleText": "Welcome to ModelProbe speech synthesis testing, verifying first-byte latency and audio fidelity.",
+      "ttsEmpty": "Enter text or click Sample text to synthesize and listen to live TTS audio.",
+      "ttsPlaceholder": "Enter text to synthesize…",
+      "ttsSynthesize": "Synthesize",
+      "ttsSynthesizing": "Synthesizing audio…",
+      "ttsDownload": "Download",
       "inspectEmpty": "Run a probe on this model to inspect its full reply, returned model ID, and headers.",
       "status": "Status",
       "requestedModel": "Requested model",
@@ -415,7 +452,11 @@
       "catalogSpecContext": "Context / Output",
       "catalogSpecPrice": "Ref. price (/1M)",
       "catalogSpecCacheRead": "Cache read",
-      "catalogSpecCapabilities": "Declared capabilities"
+      "catalogSpecCapabilities": "Declared capabilities",
+      "cacheRead": "cache↓ {{count}}",
+      "cacheWrite": "cache+ {{count}}",
+      "cacheReadHint": "Prompt tokens served from the provider’s prompt cache",
+      "cacheWriteHint": "Tokens billed at the cache-write rate (cache creation)"
     },
     "exchange": {
       "title": "Full Request & Response",
@@ -576,7 +617,8 @@
       "prevRun": "Previous run",
       "nextRun": "Next run",
       "detailDrawerAria": "Verification run detail drawer",
-      "detailDrawerTitle": "Run details"
+      "detailDrawerTitle": "Run details",
+      "models": "Model view"
     },
     "table": {
       "host": "Host",
@@ -701,7 +743,24 @@
       },
       "collapseAll": "Collapse all",
       "expandAll": "Expand all",
-      "noResults": "No model results match"
+      "noResults": "No model results match",
+      "resultsViewAria": "Result view",
+      "resultsViewList": "List",
+      "resultsViewTable": "Table",
+      "colModel": "Model",
+      "colStatus": "Status",
+      "colTps": "tok/s",
+      "colTokens": "Tokens",
+      "colCache": "Cache",
+      "colTtft": "TTFT",
+      "colTotal": "Total",
+      "cacheTokensAria": "Cache tokens"
+    },
+    "models": {
+      "colProtocol": "Protocol",
+      "drillHint": "Open {{host}} — this run",
+      "emptyTitle": "No model records yet",
+      "emptyDesc": "Run a verification and every tested model shows up here with its tokens, cache hits and latency."
     }
   },
   "errorBoundary": {
@@ -731,6 +790,7 @@
     "modeZeroCostHint": "Checks /models and balance endpoints only — no model invocation, zero token cost",
     "benchmarkModel": "Benchmark Model",
     "benchmarkAuto": "Auto lightweight model",
+    "benchmarkHint": "Ping targets ranked for cheap checks: lightweight text models (…-mini / …-luna) first, then other text models; image / voice / moderation utilities are kept out.",
     "runAll": "Test All Keys ({{count}})",
     "stop": "Stop ({{done}}/{{total}})",
     "addKeys": "Append Keys",
@@ -891,5 +951,16 @@
     "toastAvailable": "ModelProbe v{{version}} is available",
     "toastViewAction": "View Update",
     "commandCheckUpdates": "Check for Software Updates"
+  },
+  "about": {
+    "tagline": "The native desktop workbench & CLI for verifying AI API endpoints, model authenticity, capabilities, and keys.",
+    "licenseBadge": "MIT License",
+    "website": "Official Website",
+    "github": "GitHub Repository",
+    "releases": "Release Notes",
+    "issues": "Report an Issue",
+    "checkUpdates": "Check for Updates",
+    "copyright": "© {{year}} kyx · ModelProbe",
+    "builtWith": "Built with Tauri v2 · Rust · React"
   }
 }

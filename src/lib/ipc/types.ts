@@ -93,7 +93,8 @@ export type CapabilityKey =
   | 'webSearch'
   | 'embedding'
   | 'rerank'
-  | 'imageGen';
+  | 'imageGen'
+  | 'tts';
 
 export interface CapabilityBadge {
   capability: CapabilityKey;
@@ -104,6 +105,7 @@ export interface CapabilityBadge {
 export type ProbeErrorCategory =
   | 'authInvalid'
   | 'wafBlocked'
+  | 'clientRestricted'
   | 'permissionOrQuota'
   | 'modelNotFound'
   | 'wrongPathOrProtocol'
@@ -177,6 +179,15 @@ export interface ProbeModelResult {
   totalMs: number;
   outputTokens: number | null;
   inputTokens: number | null;
+  /**
+   * Prompt tokens served from the provider's prompt cache (Anthropic
+   * `cache_read_input_tokens`, OpenAI `*.cached_tokens`, Gemini
+   * `cachedContentTokenCount`). Already included in `inputTokens`; absent on
+   * runs recorded before cache tracking.
+   */
+  cacheReadTokens?: number | null;
+  /** Tokens billed at the cache-write rate (Anthropic cache creation). */
+  cacheCreationTokens?: number | null;
   tokensPerSec: number | null;
   replyPreview: string | null;
   fullReply: string | null;
@@ -241,6 +252,11 @@ export interface ProbeRunSummary {
   cancelled: boolean;
   /** Models whose upstream answered as a different model. */
   modelsMismatch: number;
+  /**
+   * The `User-Agent` the run presented (wire-client identity override).
+   * Runs recorded before migration v2 report `null` (= ModelProbe default).
+   */
+  clientIdentity: string | null;
   /** Pinned runs are exempt from automatic retention pruning. */
   pinned: boolean;
   /** Full per-model results are stored. */
@@ -289,6 +305,28 @@ export interface ProbeHistoryPage {
   availableModels?: string[];
 }
 
+/**
+ * One per-model verification record across runs — the ledger behind the
+ * history "model view". `result` is slimmed: no request/response bodies,
+ * headers or exchange (the run detail still carries them).
+ */
+export interface ModelProbeRecord {
+  runId: string;
+  host: string;
+  baseUrl: string;
+  vendorHint: string | null;
+  protocol: ProtocolKind;
+  /** When the owning run was recorded. */
+  createdAt: string;
+  result: ProbeModelResult;
+}
+
+export interface ModelRecordPage {
+  records: ModelProbeRecord[];
+  /** Records matching the filter (all pages). */
+  total: number;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -306,6 +344,8 @@ export type ChatStreamEvent =
       totalMs: number;
       inputTokens: number | null;
       outputTokens: number | null;
+      cacheReadTokens: number | null;
+      cacheCreationTokens: number | null;
       tokensPerSec: number | null;
       returnedModel: string | null;
     }
@@ -352,6 +392,8 @@ export type TesterDetectEndpointArgs = {
   protocolHint: ProtocolKind | null;
   vendorHint: string | null;
   candidateModels: string[];
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
 
 export type TesterProbeModelsArgs = {
@@ -377,6 +419,8 @@ export type TesterProbeModelsArgs = {
    * otherwise (or when omitted) the backend mints its own id.
    */
   runId?: string;
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
 
 export type TesterCancelProbeArgs = {
@@ -397,7 +441,68 @@ export type TesterChatStreamArgs = {
   maxTokens: number | null;
   enableReasoning: boolean;
   reasoningEffort?: ReasoningEffort | null;
+  /** Wire-client identity override (User-Agent); `null` = ModelProbe default. */
+  clientIdentity: string | null;
 };
+
+export type TtsOutputFormat = 'mp3' | 'wav' | 'opus' | 'aac' | 'flac';
+
+export type TesterGenerateImageArgs = {
+  baseUrl: string;
+  rawUrlMode: boolean;
+  auth: EndpointAuth;
+  protocol: ProtocolKind;
+  model: string;
+  prompt: string;
+  /** Optional size such as '1024x1024', '1024x1792', '1792x1024', '512x512'; null = upstream default. */
+  size?: string | null;
+  clientIdentity: string | null;
+  /** Optional client-generated runId so `testerCancelProbe` can cancel in flight. */
+  runId?: string;
+};
+
+export interface TesterGenerateImageResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  width: number | null;
+  height: number | null;
+  byteLength: number;
+  revisedPrompt: string | null;
+  returnedModel: string | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
+
+export type TesterGenerateSpeechArgs = {
+  baseUrl: string;
+  rawUrlMode: boolean;
+  auth: EndpointAuth;
+  protocol: ProtocolKind;
+  model: string;
+  input: string;
+  /** Voice ID (e.g. 'alloy', 'nova', 'Cherry', 'Kore'); null/empty = model default. */
+  voice?: string | null;
+  responseFormat?: TtsOutputFormat | null;
+  /** Synthesis speed (0.25..=4.0); null = upstream default (1.0). */
+  speed?: number | null;
+  clientIdentity: string | null;
+  /** Optional client-generated runId so `testerCancelProbe` can cancel in flight. */
+  runId?: string;
+};
+
+export interface TesterGenerateSpeechResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  byteLength: number;
+  voiceUsed: string;
+  ttftMs: number | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
 
 export type TesterCopyReportArgs = {
   reportMasked: string;
@@ -550,6 +655,12 @@ export interface IpcApi {
     input: TesterChatStreamArgs,
     onEvent: (event: ChatStreamEvent) => void,
   ): Promise<{ runId: string }>;
+  testerGenerateImage(
+    input: TesterGenerateImageArgs,
+  ): Promise<TesterGenerateImageResult>;
+  testerGenerateSpeech(
+    input: TesterGenerateSpeechArgs,
+  ): Promise<TesterGenerateSpeechResult>;
   testerPeekClipboard(): Promise<TesterClipboardPeek>;
   testerConsumeClipboard(): Promise<ParsedEndpointInput | null>;
   testerCopyReport(input: TesterCopyReportArgs): Promise<{ ok: true }>;
@@ -561,6 +672,8 @@ export interface IpcApi {
   testerHistoryList(input: TesterHistoryListArgs): Promise<ProbeRunSummary[]>;
   testerHistoryDelete(input: TesterHistoryDeleteArgs): Promise<{ ok: true }>;
   testerHistoryQuery(input: ProbeHistoryQuery): Promise<ProbeHistoryPage>;
+
+  testerHistoryModelRecords(input: ProbeHistoryQuery): Promise<ModelRecordPage>;
   testerHistoryGet(input: TesterHistoryGetArgs): Promise<ProbeRunDetail | null>;
   testerHistorySetPinned(
     input: TesterHistorySetPinnedArgs,

@@ -4,7 +4,8 @@ import type { ReportFormat } from '@/lib/tester/report';
 
 export type DefaultScreenPref = 'lab' | 'history';
 export type DefaultLabProfilePref = ProbeProfile;
-export type HistoryLayoutMode = 'split' | 'cards' | 'table' | 'stacked';
+export type HistoryLayoutMode =
+  'split' | 'cards' | 'table' | 'stacked' | 'models';
 
 export type VisualStylePref = 'liquidGlass' | 'frostedCrystal' | 'crispStudio';
 export type ColorThemePref =
@@ -76,6 +77,12 @@ export interface UiPreferences {
   defaultLabPrompt: string;
   defaultLabConcurrency: number;
   defaultLabAutoTestTop3: boolean;
+  /**
+   * Default wire-client identity override for Endpoint Lab runs (the
+   * "spoofed client" option): a `User-Agent` string such as
+   * `claude-cli/2.1.337`, or `null` for the honest `ModelProbe/<version>`.
+   */
+  defaultLabClientIdentity: string | null;
   defaultReportFormat: ReportFormat;
   labClipboardPeek: boolean;
   historyLayout: HistoryLayoutMode;
@@ -101,6 +108,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   defaultLabPrompt: '',
   defaultLabConcurrency: 3,
   defaultLabAutoTestTop3: false,
+  defaultLabClientIdentity: null,
   defaultReportFormat: 'telegram',
   labClipboardPeek: true,
   historyLayout: 'split',
@@ -134,6 +142,7 @@ const VALID_HISTORY_LAYOUTS = new Set<HistoryLayoutMode>([
   'cards',
   'table',
   'stacked',
+  'models',
 ]);
 const VALID_VISUAL_STYLES = new Set<VisualStylePref>([
   'liquidGlass',
@@ -214,6 +223,11 @@ function normalizePreferences(raw: unknown): UiPreferences {
       typeof obj.defaultLabAutoTestTop3 === 'boolean'
         ? obj.defaultLabAutoTestTop3
         : DEFAULT_UI_PREFERENCES.defaultLabAutoTestTop3,
+    defaultLabClientIdentity:
+      typeof obj.defaultLabClientIdentity === 'string' &&
+      obj.defaultLabClientIdentity.trim().length > 0
+        ? obj.defaultLabClientIdentity.trim().slice(0, 300)
+        : null,
     defaultReportFormat: VALID_REPORT_FORMATS.has(
       obj.defaultReportFormat as ReportFormat,
     )

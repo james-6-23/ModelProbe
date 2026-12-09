@@ -59,10 +59,12 @@ pub fn infer_capabilities(model_id: &str, raw_meta: Option<&Value>) -> Vec<Capab
     let specialized_non_chat = is_embedding_name(model_id)
         || is_rerank_name(model_id)
         || is_image_gen_name(model_id)
+        || is_tts_name(model_id)
         || is_audio_video_or_moderation_name(model_id)
         || badges.contains_key(&CapabilityKey::Embedding)
         || badges.contains_key(&CapabilityKey::Rerank)
-        || badges.contains_key(&CapabilityKey::ImageGen);
+        || badges.contains_key(&CapabilityKey::ImageGen)
+        || badges.contains_key(&CapabilityKey::Tts);
 
     if is_embedding_name(model_id) {
         insert_inferred(&mut badges, CapabilityKey::Embedding, None);
@@ -72,6 +74,9 @@ pub fn infer_capabilities(model_id: &str, raw_meta: Option<&Value>) -> Vec<Capab
     }
     if is_image_gen_name(model_id) {
         insert_inferred(&mut badges, CapabilityKey::ImageGen, None);
+    }
+    if is_tts_name(model_id) {
+        insert_inferred(&mut badges, CapabilityKey::Tts, None);
     }
 
     if !specialized_non_chat {
@@ -113,6 +118,7 @@ pub fn should_skip_batch_by_default(model_id: &str, raw_meta: Option<&Value>) ->
     if is_embedding_name(model_id)
         || is_rerank_name(model_id)
         || is_image_gen_name(model_id)
+        || is_tts_name(model_id)
         || is_audio_video_or_moderation_name(model_id)
     {
         return true;
@@ -244,6 +250,10 @@ fn extract_metadata_capabilities(
         .pointer("/architecture/output_modalities")
         .and_then(Value::as_array)
     {
+        let has_text_out = outputs
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|m| m.eq_ignore_ascii_case("text"));
         for m in outputs.iter().filter_map(Value::as_str) {
             if m.eq_ignore_ascii_case("image") {
                 insert_metadata(
@@ -251,6 +261,8 @@ fn extract_metadata_capabilities(
                     CapabilityKey::ImageGen,
                     Some("output_modalities".into()),
                 );
+            } else if m.eq_ignore_ascii_case("audio") && !has_text_out {
+                insert_metadata(badges, CapabilityKey::Tts, Some("output_modalities".into()));
             }
         }
     }
@@ -268,6 +280,9 @@ fn extract_metadata_capabilities(
             }
             if rhs.contains("image") {
                 insert_metadata(badges, CapabilityKey::ImageGen, Some("modality".into()));
+            }
+            if rhs.contains("audio") && !rhs.contains("text") {
+                insert_metadata(badges, CapabilityKey::Tts, Some("modality".into()));
             }
         }
     }
@@ -326,6 +341,13 @@ fn extract_metadata_capabilities(
                     insert_metadata(
                         badges,
                         CapabilityKey::Rerank,
+                        Some("supported_endpoint_types".into()),
+                    );
+                }
+                "tts" | "audio-speech" | "speech" | "text-to-speech" => {
+                    insert_metadata(
+                        badges,
+                        CapabilityKey::Tts,
                         Some("supported_endpoint_types".into()),
                     );
                 }
@@ -410,6 +432,9 @@ fn map_capability_token(
         "image_generation" | "image_gen" | "imagegen" => {
             insert_metadata(badges, CapabilityKey::ImageGen, Some(source_detail.into()))
         }
+        "tts" | "text_to_speech" | "speech" => {
+            insert_metadata(badges, CapabilityKey::Tts, Some(source_detail.into()))
+        }
         _ => {}
     }
 }
@@ -447,10 +472,13 @@ fn is_rerank_name(model_id: &str) -> bool {
     name.contains("rerank")
 }
 
-fn is_image_gen_name(model_id: &str) -> bool {
+pub fn is_image_gen_name(model_id: &str) -> bool {
     let (name, _) = canonical_model_name(model_id);
     name.contains("dall-e")
         || name.contains("gpt-image")
+        || name.starts_with("gpt-4o-image")
+        || name.starts_with("sora_image")
+        || name.starts_with("sora-image")
         || name.starts_with("imagen")
         || name.contains("flux")
         || name.contains("midjourney")
@@ -463,17 +491,42 @@ fn is_image_gen_name(model_id: &str) -> bool {
         || name.contains("cogview")
         || name.contains("kolors")
         || name.contains("wanx")
+        || name.contains("hunyuan-image")
+        || name.contains("qwen-image")
+        || name.contains("hidream")
+        || name.starts_with("janus-pro")
+        || name.contains("grok-2-image")
+        || name.contains("grok-image")
+        || (name.starts_with("gemini-") && name.contains("-image"))
+        || name.ends_with("-image")
         || name.contains("-image-generation")
         || name.contains("image-gen")
 }
 
-fn is_audio_video_or_moderation_name(model_id: &str) -> bool {
+pub fn is_tts_name(model_id: &str) -> bool {
     let (name, _) = canonical_model_name(model_id);
-    name.starts_with("whisper")
-        || name.contains("-whisper")
-        || name.starts_with("tts-")
+    name.starts_with("tts-")
         || name.ends_with("-tts")
         || name.contains("-tts-")
+        || name.contains("cosyvoice")
+        || name.starts_with("kokoro")
+        || name.starts_with("chattts")
+        || name.contains("fish-speech")
+        || name.starts_with("f5-tts")
+        || name.starts_with("index-tts")
+        || name.starts_with("spark-tts")
+        || name.starts_with("orpheus-tts")
+        || name.starts_with("eleven_")
+        || name.contains("elevenlabs")
+        || name.starts_with("speech-01")
+        || name.starts_with("speech-02")
+}
+
+fn is_audio_video_or_moderation_name(model_id: &str) -> bool {
+    let (name, _) = canonical_model_name(model_id);
+    is_tts_name(model_id)
+        || name.starts_with("whisper")
+        || name.contains("-whisper")
         || name.contains("transcribe")
         || name.contains("moderation")
         || name.starts_with("sora")

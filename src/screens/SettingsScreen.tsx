@@ -62,6 +62,8 @@ import {
   type UiDensityPref,
   type VisualStylePref,
 } from '@/lib/preferences';
+import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
+import { ClientIdentityIcon } from '@/components/ClientIdentityIcon';
 import {
   getIpc,
   type Language,
@@ -1578,6 +1580,50 @@ export function SettingsScreen() {
                           );
                         })}
                       </div>
+                    </div>
+
+                    <div className="rc-row">
+                      <div className="text-[13px] font-medium text-foreground">
+                        {t('settings.labDefaults.clientIdentity')}
+                      </div>
+                      <Select
+                        value={
+                          CLIENT_IDENTITY_PRESETS.find(
+                            (p) =>
+                              p.userAgent ===
+                              (uiPrefs.defaultLabClientIdentity ?? ''),
+                          )?.id ?? 'default'
+                        }
+                        onValueChange={(v) => {
+                          const preset = CLIENT_IDENTITY_PRESETS.find(
+                            (p) => p.id === v,
+                          );
+                          updateUiPreferences({
+                            defaultLabClientIdentity:
+                              preset && preset.userAgent !== ''
+                                ? preset.userAgent
+                                : null,
+                          });
+                        }}
+                      >
+                        <SelectTrigger className="w-56">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CLIENT_IDENTITY_PRESETS.map((p) => (
+                            <SelectItem key={p.id} value={p.id}>
+                              <span className="inline-flex items-center gap-1.5">
+                                <ClientIdentityIcon presetId={p.id} />
+                                {p.id === 'default'
+                                  ? t(
+                                      'settings.labDefaults.clientIdentityDefault',
+                                    )
+                                  : p.label}
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     <div className="rc-row">

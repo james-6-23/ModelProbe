@@ -57,6 +57,7 @@ describe('selectIpc', () => {
       'testerHistoryList',
       'testerHistoryDelete',
       'testerHistoryQuery',
+      'testerHistoryModelRecords',
       'testerHistoryGet',
       'testerHistorySetPinned',
       'testerHistoryClear',

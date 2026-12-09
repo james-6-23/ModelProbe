@@ -179,4 +179,48 @@ describe('report formatter', () => {
       ]),
     ).toBe('👁 🎨');
   });
+
+  it('renders HTTP 200 gateway soft-blocks as failed without mismatch noise', () => {
+    const noticeMsg =
+      '本站仅限主流 Coding 客户端/CLI 使用，支持：Codex、Claude Code、OpenCode。当前客户端不支持。';
+    const out = formatEndpointReport({
+      format: 'telegram',
+      testedOnly: true,
+      keyMasked: 'sk-free…0000',
+      vendorHint: 'Coding Relay',
+      baseUrl: 'https://relay.example.com/v1',
+      protocol: 'openaiChat',
+      models: [SAMPLE_MODELS[0]!],
+      results: {
+        'gpt-6-astra': {
+          modelId: 'gpt-6-astra',
+          protocol: 'openaiChat',
+          status: 'failed',
+          ttftMs: null,
+          totalMs: 285,
+          outputTokens: null,
+          inputTokens: null,
+          tokensPerSec: null,
+          replyPreview: null,
+          fullReply: noticeMsg,
+          returnedModel: 'notice',
+          modelMismatch: true,
+          repetitionWarning: false,
+          httpStatus: 200,
+          errorCategory: 'clientRestricted',
+          errorDetail: noticeMsg,
+          suggestedProtocol: null,
+          activeProbes: [],
+          responseHeaders: {},
+        },
+      },
+      testedOrder: ['gpt-6-astra'],
+      language: 'zh-CN',
+    });
+
+    expect(out).toContain('❌ gpt-6-astra (285ms)');
+    expect(out).not.toContain('实际返回: notice');
+    expect(out).toContain(`❌ ${noticeMsg}`);
+    expect(out).toContain('1. gpt-6-astra ❌');
+  });
 });

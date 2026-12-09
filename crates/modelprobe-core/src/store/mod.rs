@@ -90,6 +90,13 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_probe_runs_pinned_created ON probe_runs (pinned, created_at DESC, id DESC);
     CREATE INDEX idx_probe_run_models_model ON probe_run_models (model_id);
     "#,
+    // v2 — per-run wire-client identity (the "spoofed client" option). Records
+    // the `User-Agent` a run presented (e.g. `claude-cli/…` for CLI-whitelist
+    // relays) so history re-tests reproduce the run faithfully. NULL = the
+    // transparent `ModelProbe/<version>` default.
+    r#"
+    ALTER TABLE probe_runs ADD COLUMN client_identity TEXT;
+    "#,
 ];
 
 /// Create the database file as 0600 *before* SQLite opens it, so there is no

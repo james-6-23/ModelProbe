@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex, Semaphore};
 
 use super::active_probes::run_active_probes;
+use super::capabilities::{is_image_gen_name, is_tts_name};
 use super::protocols::{probe_model, ProbeModelRequest};
 use super::{
     CapabilityKey, ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile,
@@ -45,6 +46,9 @@ pub struct BatchProbeOptions {
     pub concurrency: usize,
     pub language: String,
     pub active_capabilities: Vec<CapabilityKey>,
+    /// Wire-client identity override for every request of this run
+    /// (probe + Tier-2 active probes); `None` keeps `ModelProbe/<version>`.
+    pub client_identity: Option<String>,
 }
 
 /// Execute a batch of model probes concurrently, emitting `running` and `done`
@@ -237,6 +241,7 @@ pub async fn run_probe_batch(
                 profile: opts.profile,
                 custom_prompt: opts.custom_prompt.clone(),
                 language: opts.language.clone(),
+                client_identity: opts.client_identity.clone(),
             };
 
             let mut result = probe_model(&http, &probe_req, cancel_rx.clone()).await;
@@ -265,9 +270,11 @@ pub async fn run_probe_batch(
                 }
             }
 
-            // Tier-2 active capability probes (only when primary probe passed and not cancelled)
+            // Tier-2 active capability probes (chat models only, when primary probe passed)
             if result.status == ProbeModelStatus::Passed
                 && !opts.active_capabilities.is_empty()
+                && !is_image_gen_name(&model_id)
+                && !is_tts_name(&model_id)
                 && !*cancel_rx.borrow()
             {
                 let active_outcomes = run_active_probes(
@@ -275,6 +282,7 @@ pub async fn run_probe_batch(
                     &opts.base_url,
                     opts.raw_url_mode,
                     opts.secret.as_ref(),
+                    opts.client_identity.as_deref(),
                     result.protocol,
                     &model_id,
                     &opts.active_capabilities,
@@ -323,6 +331,8 @@ fn cancelled_result(model_id: &str, protocol: ProtocolKind) -> ProbeModelResult 
         total_ms: 0,
         output_tokens: None,
         input_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
         tokens_per_sec: None,
         reply_preview: None,
         full_reply: None,

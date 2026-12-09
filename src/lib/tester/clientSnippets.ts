@@ -6,6 +6,8 @@ import { API_KEY_PLACEHOLDER } from './report';
 export type ClientSnippetTarget =
   'claudeCode' | 'openaiCodex' | 'cherryStudio' | 'curl';
 
+export type PlaygroundModality = 'chat' | 'image' | 'tts';
+
 export interface ClientSnippetOptions {
   baseUrl: string;
   rawUrlMode: boolean;
@@ -18,6 +20,8 @@ export interface ClientSnippetOptions {
   vendorHint?: string | null;
   /** Default false for presets; when true and `apiKey` is provided, embeds plaintext key. */
   includeSecret?: boolean;
+  /** Optional modality override for cURL export ('chat' | 'image' | 'tts'). */
+  modality?: PlaygroundModality;
 }
 
 function stripTrailingSlash(url: string): string {
@@ -124,6 +128,93 @@ export function buildClientSnippet(
     }
 
     case 'curl': {
+      if (opts.modality === 'image') {
+        if (opts.protocol === 'geminiNative') {
+          const root = cleanBase.replace(/\/v1beta$/i, '');
+          const isImagen = model.toLowerCase().startsWith('imagen');
+          const action = isImagen ? 'predict' : 'generateContent';
+          const imgUrl = opts.rawUrlMode
+            ? cleanBase
+            : `${root}/v1beta/models/${encodeURIComponent(model)}:${action}`;
+          const body = JSON.stringify(
+            isImagen
+              ? {
+                  instances: [{ prompt: 'A minimal flat red circle icon' }],
+                  parameters: { sampleCount: 1 },
+                }
+              : {
+                  contents: [
+                    {
+                      role: 'user',
+                      parts: [{ text: 'A minimal flat red circle icon' }],
+                    },
+                  ],
+                  generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+                },
+          );
+          return [
+            `curl "${escapeShellDouble(imgUrl)}" \\`,
+            '  -H "Content-Type: application/json" \\',
+            `  -H "x-goog-api-key: ${escapeShellDouble(key)}" \\`,
+            `  -d '${body}'`,
+          ].join('\n');
+        }
+        const imgUrl = opts.rawUrlMode
+          ? cleanBase
+          : `${ensureV1Base(cleanBase, false)}/images/generations`;
+        const body = JSON.stringify({
+          model,
+          prompt: 'A minimal flat red circle icon on white background',
+          n: 1,
+        });
+        return [
+          `curl "${escapeShellDouble(imgUrl)}" \\`,
+          '  -H "Content-Type: application/json" \\',
+          `  -H "Authorization: Bearer ${escapeShellDouble(key)}" \\`,
+          `  -d '${body}'`,
+        ].join('\n');
+      }
+
+      if (opts.modality === 'tts') {
+        if (opts.protocol === 'geminiNative') {
+          const root = cleanBase.replace(/\/v1beta$/i, '');
+          const ttsUrl = opts.rawUrlMode
+            ? cleanBase
+            : `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+          const body = JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Hello, world!' }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
+              },
+            },
+          });
+          return [
+            `curl "${escapeShellDouble(ttsUrl)}" \\`,
+            '  -H "Content-Type: application/json" \\',
+            `  -H "x-goog-api-key: ${escapeShellDouble(key)}" \\`,
+            `  -d '${body}'`,
+          ].join('\n');
+        }
+        const ttsUrl = opts.rawUrlMode
+          ? cleanBase
+          : `${ensureV1Base(cleanBase, false)}/audio/speech`;
+        const body = JSON.stringify({
+          model,
+          input: 'Hello, this is a voice synthesis test.',
+          voice: 'alloy',
+          response_format: 'mp3',
+        });
+        return [
+          `curl "${escapeShellDouble(ttsUrl)}" \\`,
+          '  -H "Content-Type: application/json" \\',
+          `  -H "Authorization: Bearer ${escapeShellDouble(key)}" \\`,
+          `  -d '${body}' \\`,
+          '  --output speech.mp3',
+        ].join('\n');
+      }
+
       const url = buildCurlEndpoint(
         cleanBase,
         opts.rawUrlMode,

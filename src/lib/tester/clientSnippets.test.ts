@@ -97,4 +97,30 @@ describe('buildClientSnippet', () => {
     expect(anthropicCurl).toContain('/v1/messages');
     expect(anthropicCurl).toContain('anthropic-version: 2023-06-01');
   });
+
+  it('generates dedicated image generation and TTS speech cURL commands', () => {
+    const imgCurl = buildClientSnippet('curl', {
+      baseUrl: 'https://api.openai.com/v1',
+      rawUrlMode: false,
+      protocol: 'openaiChat',
+      apiKey: null,
+      keyMasked: 'sk-proj…1234',
+      modelId: 'gpt-image-1',
+      modality: 'image',
+    });
+    expect(imgCurl).toContain('/v1/images/generations');
+    expect(imgCurl).toContain('"model":"gpt-image-1"');
+
+    const ttsCurl = buildClientSnippet('curl', {
+      baseUrl: 'https://api.openai.com',
+      rawUrlMode: false,
+      protocol: 'openaiChat',
+      apiKey: null,
+      keyMasked: 'sk-proj…1234',
+      modelId: 'tts-1',
+      modality: 'tts',
+    });
+    expect(ttsCurl).toContain('/v1/audio/speech');
+    expect(ttsCurl).toContain('--output speech.mp3');
+  });
 });

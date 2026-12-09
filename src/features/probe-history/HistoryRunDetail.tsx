@@ -19,12 +19,14 @@ import {
   GitCompareArrows,
   Info,
   KeyRound,
+  List,
   MoreHorizontal,
   Pin,
   PinOff,
   Repeat2,
   Search,
   SlidersHorizontal,
+  Table2,
   Trash2,
   X,
   XCircle,
@@ -67,7 +69,7 @@ import {
 } from '@/lib/tester/clientSnippets';
 import { extractProbePromptFromRequestBody } from '@/lib/tester/exchangeFormat';
 import type { EndpointAuth } from '@/lib/ipc/types';
-import { cn, formatDateTime } from '@/lib/utils';
+import { cn, formatDateTime, formatNumber } from '@/lib/utils';
 import { CapabilityIcon } from '@/features/endpoint-lab/CapabilityIcon';
 import { HttpExchangeViewer } from '@/features/endpoint-lab/HttpExchangeViewer';
 import { ProviderTierBadge } from '@/features/endpoint-lab/ProviderTierBadge';
@@ -112,6 +114,50 @@ function average(values: Array<number | null>): number | null {
   const nums = values.filter((v): v is number => v !== null);
   if (nums.length === 0) return null;
   return nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+/** Token counts render grouped (`386,527`); null stays an em dash. */
+function fmtTokens(value: number | null | undefined): string {
+  return value == null ? '—' : formatNumber(value);
+}
+
+/**
+ * `in 21 / out 28` with the words muted so the numbers carry the weight;
+ * shared by the card row and the table ledger so both read identically.
+ */
+export function ResultTokensLabel({ result }: { result: ProbeModelResult }) {
+  if (result.inputTokens === null && result.outputTokens === null) {
+    return <>—</>;
+  }
+  return (
+    <>
+      <span className="text-muted-foreground/75">in </span>
+      {fmtTokens(result.inputTokens)}
+      <span className="text-muted-foreground/75"> / out </span>
+      {fmtTokens(result.outputTokens)}
+    </>
+  );
+}
+
+/** Cache sub-line under a token count: `↓4,605` reads, `↑512` creations. */
+export function fmtCacheSubLine(read: number, write: number): string {
+  const parts: string[] = [];
+  if (read > 0) parts.push(`↓${formatNumber(read)}`);
+  if (write > 0) parts.push(`${read > 0 ? ' ' : ''}↑${formatNumber(write)}`);
+  return parts.join('');
+}
+
+export function cacheHint(
+  read: number,
+  write: number,
+  t: (key: string) => string,
+): string {
+  if (read > 0 && write > 0) {
+    return `${t('lab.drawer.cacheReadHint')} · ${t('lab.drawer.cacheWriteHint')}`;
+  }
+  return read > 0
+    ? t('lab.drawer.cacheReadHint')
+    : t('lab.drawer.cacheWriteHint');
 }
 
 function MetaItem({
@@ -162,6 +208,7 @@ function ResultRow({
   expanded,
   onToggle,
   onCopy,
+  tableMode = false,
 }: {
   result: ProbeModelResult;
   index: number;
@@ -169,20 +216,33 @@ function ResultRow({
   expanded: boolean;
   onToggle: () => void;
   onCopy: (text: string, toastMsg: string) => void;
+  tableMode?: boolean;
 }) {
   const { t } = useTranslation();
   const [copiedId, setCopiedId] = useState(false);
   const passed = result.status === 'passed';
-  const body = result.fullReply ?? result.replyPreview ?? null;
-  const promptText = useMemo(
-    () => extractProbePromptFromRequestBody(result.requestBody),
-    [result.requestBody],
-  );
   const ttftValue = result.ttftMs ?? result.totalMs;
   const speedBarPct =
     passed && maxTtftMs > 0
       ? Math.max(8, Math.min(100, Math.round((ttftValue / maxTtftMs) * 100)))
       : 0;
+  const cacheRead = result.cacheReadTokens ?? 0;
+  const cacheWrite = result.cacheCreationTokens ?? 0;
+
+  if (tableMode) {
+    return (
+      <ResultTableRow
+        result={result}
+        passed={passed}
+        expanded={expanded}
+        onToggle={onToggle}
+        cacheRead={cacheRead}
+        cacheWrite={cacheWrite}
+      >
+        {expanded ? <ResultRowDetail result={result} onCopy={onCopy} /> : null}
+      </ResultTableRow>
+    );
+  }
 
   return (
     <li
@@ -279,6 +339,21 @@ function ResultRow({
             </span>
           )}
 
+          {/* Input / output tokens + cache-hit sub-line (container-query responsive) */}
+          <div className="history-detail-tokens tabular min-w-[6.5rem] max-w-[10.5rem] shrink-0 text-right font-mono text-[10.5px] text-foreground/85">
+            <div className="truncate">
+              <ResultTokensLabel result={result} />
+            </div>
+            {(cacheRead > 0 || cacheWrite > 0) && (
+              <div
+                className="whitespace-nowrap text-[10px] leading-tight text-status-active"
+                title={cacheHint(cacheRead, cacheWrite, t)}
+              >
+                {fmtCacheSubLine(cacheRead, cacheWrite)}
+              </div>
+            )}
+          </div>
+
           {/* Latency + Relative TTFT Speed Bar (container-query responsive) */}
           <div className="history-detail-latency tabular w-[11.5rem] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground">
             <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
@@ -337,168 +412,330 @@ function ResultRow({
         </button>
       </div>
 
-      {expanded && (
-        <div className="space-y-3 border-t border-border/50 bg-foreground/[0.015] px-4 py-3 text-[12px]">
-          <dl className="history-detail-row-dl gap-x-4 gap-y-2">
-            <MetaItem label={t('lab.drawer.status')}>
-              {result.httpStatus ?? '—'} ·{' '}
-              {passed
-                ? t('lab.models.passed')
-                : result.errorCategory
-                  ? t(errorCategoryLabelKey(result.errorCategory))
-                  : t('lab.models.failed')}
-            </MetaItem>
-            <MetaItem label={t('lab.drawer.returnedModel')}>
-              <span
-                className={cn(
-                  'font-mono text-[11.5px]',
-                  result.modelMismatch && 'font-semibold text-status-cooling',
-                )}
-              >
-                {result.returnedModel ?? '—'}
-              </span>
-            </MetaItem>
-            <MetaItem label={t('lab.drawer.latency')}>
-              <span className="tabular font-mono text-[11.5px]">
-                TTFT {formatLatencyMs(result.ttftMs)} / Total{' '}
-                {formatLatencyMs(result.totalMs)}
-              </span>
-            </MetaItem>
-            <MetaItem label={t('lab.drawer.tokens')}>
-              <span className="tabular font-mono text-[11.5px]">
-                {result.inputTokens ?? '—'} in / {result.outputTokens ?? '—'}{' '}
-                out
-                {result.tokensPerSec !== null
-                  ? ` · ${result.tokensPerSec.toFixed(1)} tok/s`
-                  : ''}
-              </span>
-            </MetaItem>
-            <MetaItem label={t('history.detail.protocolUsed')}>
-              {t(protocolShortLabelKey(result.protocol))}
-              {result.suggestedProtocol &&
-                result.suggestedProtocol !== result.protocol && (
-                  <span className="ml-1 text-muted-foreground">
-                    →{' '}
-                    {t('history.detail.suggested', {
-                      protocol: t(
-                        protocolShortLabelKey(result.suggestedProtocol),
-                      ),
-                    })}
-                  </span>
-                )}
-            </MetaItem>
-          </dl>
-
-          {(promptText || body || result.errorDetail) && (
-            <section className="space-y-2.5">
-              {promptText && (
-                <div className="space-y-1">
-                  <h4 className="text-[11px] font-medium text-muted-foreground">
-                    {t('lab.drawer.testRequest')}
-                  </h4>
-                  <div className="rounded-xl border border-primary/20 bg-primary/[0.045] px-3.5 py-2 text-[12px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
-                    {promptText}
-                  </div>
-                </div>
-              )}
-              {body && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-[11px] font-medium text-muted-foreground">
-                      {t('lab.drawer.fullReply')}
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCopy(body, t('history.toast.replyCopied'))
-                      }
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      <Copy className="h-3 w-3" />
-                      {t('history.detail.copyReply')}
-                    </button>
-                  </div>
-                  <div className="max-h-72 overflow-auto rounded-xl border border-border/55 bg-background/70 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-foreground/95">
-                    <MarkdownContent content={body} />
-                  </div>
-                </div>
-              )}
-              {result.errorDetail && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-[11px] font-medium text-muted-foreground">
-                      {t('lab.drawer.errorDetail')}
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCopy(
-                          result.errorDetail!,
-                          t('history.toast.errorCopied'),
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      <Copy className="h-3 w-3" />
-                      {t('history.detail.copyError')}
-                    </button>
-                  </div>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-status-dead/25 bg-status-dead/[0.05] p-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
-                    {result.errorDetail}
-                  </pre>
-                </div>
-              )}
-            </section>
-          )}
-
-          {result.activeProbes.length > 0 && (
-            <section className="space-y-1.5">
-              <h4 className="text-[11px] font-medium text-muted-foreground">
-                {t('lab.drawer.activeProbes')}
-              </h4>
-              <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-background/60">
-                {result.activeProbes.map((ap) => (
-                  <li
-                    key={ap.capability}
-                    className="flex items-start justify-between gap-2 px-2.5 py-1.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="inline-flex items-center gap-1.5 font-medium">
-                        <CapabilityIcon capability={ap.capability} />
-                        {t(capabilityLabelKey(ap.capability))}
-                      </div>
-                      {ap.detail && (
-                        <div className="text-[11px] text-muted-foreground">
-                          {ap.detail}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
-                      <span className="text-muted-foreground">
-                        {formatLatencyMs(ap.latencyMs)}
-                      </span>
-                      {ap.passed ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-status-active" />
-                      ) : (
-                        <XCircle className="h-3.5 w-3.5 text-status-dead" />
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Full HTTP Request & Response Exchange (JSON / Raw SSE / Headers) */}
-          <section className="space-y-1.5">
-            <h4 className="text-[11px] font-medium text-muted-foreground">
-              {t('lab.exchange.title')}
-            </h4>
-            <HttpExchangeViewer result={result} compact onCopy={onCopy} />
-          </section>
-        </div>
-      )}
+      {expanded && <ResultRowDetail result={result} onCopy={onCopy} />}
     </li>
+  );
+}
+
+/** Column header of the table view; shares the row grid template. */
+function ResultTableHeader() {
+  const { t } = useTranslation();
+  return (
+    <li
+      aria-hidden
+      className="history-result-grid bg-[hsl(var(--surface-subtle))] py-1.5 text-[10.5px] font-medium text-muted-foreground"
+    >
+      <span />
+      <span>{t('history.detail.colModel')}</span>
+      <span>{t('history.detail.colStatus')}</span>
+      <span className="history-result-col-tps text-right">
+        {t('history.detail.colTps')}
+      </span>
+      <span className="history-result-col-tokens text-right">
+        {t('history.detail.colTokens')}
+      </span>
+      <span className="text-right">{t('history.detail.colTtft')}</span>
+      <span className="text-right">{t('history.detail.colTotal')}</span>
+    </li>
+  );
+}
+
+/**
+ * One ledger row of the table view — the dense record table: model, status,
+ * tok/s, input/output tokens with the cache-hit sub-line, TTFT and total.
+ */
+function ResultTableRow({
+  result,
+  passed,
+  expanded,
+  onToggle,
+  cacheRead,
+  cacheWrite,
+  children,
+}: {
+  result: ProbeModelResult;
+  passed: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  cacheRead: number;
+  cacheWrite: number;
+  children?: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li
+      className={cn('transition-colors', expanded && 'bg-foreground/[0.025]')}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className={cn(
+          'history-result-grid w-full py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70',
+          expanded ? '' : 'hover:bg-foreground/[0.035]',
+        )}
+      >
+        <span className="flex items-center justify-center text-muted-foreground">
+          {expanded ? (
+            <ChevronDown className="h-3 w-3" aria-hidden />
+          ) : (
+            <ChevronRight className="h-3 w-3" aria-hidden />
+          )}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {passed ? (
+            <CheckCircle2
+              className="h-3.5 w-3.5 shrink-0 text-status-active"
+              aria-label={t('lab.models.passed')}
+            />
+          ) : (
+            <XCircle
+              className="h-3.5 w-3.5 shrink-0 text-status-dead"
+              aria-label={t('lab.models.failed')}
+            />
+          )}
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border/55 bg-background/70">
+            <ModelBrandIcon modelId={result.modelId} size={11} />
+          </span>
+          <code className="truncate font-mono text-[11.5px] font-medium text-foreground">
+            {result.modelId}
+          </code>
+          {result.modelMismatch && (
+            <AlertTriangle
+              className="h-3 w-3 shrink-0 text-status-cooling"
+              aria-label={t('history.detail.mismatchBadge')}
+            />
+          )}
+          {result.repetitionWarning && (
+            <Repeat2
+              className="h-3 w-3 shrink-0 text-status-cooling"
+              aria-label={t('lab.models.repetitionWarning')}
+            />
+          )}
+        </span>
+        <span className="truncate text-[11px] text-muted-foreground">
+          {passed
+            ? t('lab.models.passed')
+            : result.httpStatus !== null
+              ? String(result.httpStatus)
+              : t('lab.models.failed')}
+        </span>
+        <span className="history-result-col-tps tabular text-right font-mono text-[11px] text-muted-foreground">
+          {result.tokensPerSec !== null ? result.tokensPerSec.toFixed(1) : '—'}
+        </span>
+        <span className="history-result-col-tokens tabular text-right font-mono text-[11px] text-foreground/90">
+          <span className="block leading-tight">
+            <ResultTokensLabel result={result} />
+          </span>
+          {(cacheRead > 0 || cacheWrite > 0) && (
+            <span
+              className="block text-[10px] leading-tight text-status-active"
+              title={cacheHint(cacheRead, cacheWrite, t)}
+            >
+              {fmtCacheSubLine(cacheRead, cacheWrite)}
+            </span>
+          )}
+        </span>
+        <span className="tabular text-right font-mono text-[11px] text-muted-foreground">
+          {formatLatencyMs(result.ttftMs)}
+        </span>
+        <span className="tabular text-right font-mono text-[11px] text-muted-foreground">
+          {formatLatencyMs(result.totalMs)}
+        </span>
+      </button>
+      {children}
+    </li>
+  );
+}
+
+/** Expandable detail body shared by the card list and the table view. */
+function ResultRowDetail({
+  result,
+  onCopy,
+}: {
+  result: ProbeModelResult;
+  onCopy: (text: string, toastMsg: string) => void;
+}) {
+  const { t } = useTranslation();
+  const passed = result.status === 'passed';
+  const body = result.fullReply ?? result.replyPreview ?? null;
+  const promptText = useMemo(
+    () => extractProbePromptFromRequestBody(result.requestBody),
+    [result.requestBody],
+  );
+
+  return (
+    <div className="space-y-3 border-t border-border/50 bg-foreground/[0.015] px-4 py-3 text-[12px]">
+      <dl className="history-detail-row-dl gap-x-4 gap-y-2">
+        <MetaItem label={t('lab.drawer.status')}>
+          {result.httpStatus ?? '—'} ·{' '}
+          {passed
+            ? t('lab.models.passed')
+            : result.errorCategory
+              ? t(errorCategoryLabelKey(result.errorCategory))
+              : t('lab.models.failed')}
+        </MetaItem>
+        <MetaItem label={t('lab.drawer.returnedModel')}>
+          <span
+            className={cn(
+              'font-mono text-[11.5px]',
+              result.modelMismatch && 'font-semibold text-status-cooling',
+            )}
+          >
+            {result.returnedModel ?? '—'}
+          </span>
+        </MetaItem>
+        <MetaItem label={t('lab.drawer.latency')}>
+          <span className="tabular font-mono text-[11.5px]">
+            TTFT {formatLatencyMs(result.ttftMs)} / Total{' '}
+            {formatLatencyMs(result.totalMs)}
+          </span>
+        </MetaItem>
+        <MetaItem label={t('lab.drawer.tokens')}>
+          <span className="tabular font-mono text-[11.5px]">
+            {fmtTokens(result.inputTokens)} in /{' '}
+            {fmtTokens(result.outputTokens)} out
+            {result.tokensPerSec !== null
+              ? ` · ${result.tokensPerSec.toFixed(1)} tok/s`
+              : ''}
+            {(result.cacheReadTokens ?? 0) > 0 && (
+              <span
+                className="text-status-active"
+                title={t('lab.drawer.cacheReadHint')}
+              >
+                {' · '}
+                {t('lab.drawer.cacheRead', {
+                  count: result.cacheReadTokens ?? 0,
+                })}
+              </span>
+            )}
+            {(result.cacheCreationTokens ?? 0) > 0 && (
+              <span title={t('lab.drawer.cacheWriteHint')}>
+                {' · '}
+                {t('lab.drawer.cacheWrite', {
+                  count: result.cacheCreationTokens ?? 0,
+                })}
+              </span>
+            )}
+          </span>
+        </MetaItem>
+        <MetaItem label={t('history.detail.protocolUsed')}>
+          {t(protocolShortLabelKey(result.protocol))}
+          {result.suggestedProtocol &&
+            result.suggestedProtocol !== result.protocol && (
+              <span className="ml-1 text-muted-foreground">
+                →{' '}
+                {t('history.detail.suggested', {
+                  protocol: t(protocolShortLabelKey(result.suggestedProtocol)),
+                })}
+              </span>
+            )}
+        </MetaItem>
+      </dl>
+
+      {(promptText || body || result.errorDetail) && (
+        <section className="space-y-2.5">
+          {promptText && (
+            <div className="space-y-1">
+              <h4 className="text-[11px] font-medium text-muted-foreground">
+                {t('lab.drawer.testRequest')}
+              </h4>
+              <div className="rounded-xl border border-primary/20 bg-primary/[0.045] px-3.5 py-2 text-[12px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                {promptText}
+              </div>
+            </div>
+          )}
+          {body && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] font-medium text-muted-foreground">
+                  {t('lab.drawer.fullReply')}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => onCopy(body, t('history.toast.replyCopied'))}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                >
+                  <Copy className="h-3 w-3" />
+                  {t('history.detail.copyReply')}
+                </button>
+              </div>
+              <div className="max-h-72 overflow-auto rounded-xl border border-border/55 bg-background/70 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-foreground/95">
+                <MarkdownContent content={body} />
+              </div>
+            </div>
+          )}
+          {result.errorDetail && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] font-medium text-muted-foreground">
+                  {t('lab.drawer.errorDetail')}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCopy(result.errorDetail!, t('history.toast.errorCopied'))
+                  }
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                >
+                  <Copy className="h-3 w-3" />
+                  {t('history.detail.copyError')}
+                </button>
+              </div>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-status-dead/25 bg-status-dead/[0.05] p-2.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                {result.errorDetail}
+              </pre>
+            </div>
+          )}
+        </section>
+      )}
+
+      {result.activeProbes.length > 0 && (
+        <section className="space-y-1.5">
+          <h4 className="text-[11px] font-medium text-muted-foreground">
+            {t('lab.drawer.activeProbes')}
+          </h4>
+          <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-background/60">
+            {result.activeProbes.map((ap) => (
+              <li
+                key={ap.capability}
+                className="flex items-start justify-between gap-2 px-2.5 py-1.5"
+              >
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 font-medium">
+                    <CapabilityIcon capability={ap.capability} />
+                    {t(capabilityLabelKey(ap.capability))}
+                  </div>
+                  {ap.detail && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {ap.detail}
+                    </div>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                  <span className="text-muted-foreground">
+                    {formatLatencyMs(ap.latencyMs)}
+                  </span>
+                  {ap.passed ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-status-active" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 text-status-dead" />
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Full HTTP Request & Response Exchange (JSON / Raw SSE / Headers) */}
+      <section className="space-y-1.5">
+        <h4 className="text-[11px] font-medium text-muted-foreground">
+          {t('lab.exchange.title')}
+        </h4>
+        <HttpExchangeViewer result={result} compact onCopy={onCopy} />
+      </section>
+    </div>
   );
 }
 
@@ -540,6 +777,7 @@ export function HistoryRunDetail({
   const [filter, setFilter] = useState<ResultFilter>('all');
   const [modelSearch, setModelSearch] = useState('');
   const [sortBy, setSortBy] = useState<ResultSort>('order');
+  const [resultsView, setResultsView] = useState<'list' | 'table'>('list');
   const [paramsExpanded, setParamsExpanded] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1351,8 +1589,37 @@ export function HistoryRunDetail({
             </div>
           )}
 
-          {/* Sort selector */}
+          {/* Sort selector + list/table view toggle */}
           <div className="ml-auto flex items-center gap-2">
+            <div
+              role="tablist"
+              aria-label={t('history.detail.resultsViewAria')}
+              className="seg-track"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resultsView === 'list'}
+                data-active={resultsView === 'list'}
+                onClick={() => setResultsView('list')}
+                className="seg-item gap-1 px-2 text-[11px]"
+              >
+                <List className="h-3 w-3" aria-hidden />
+                <span>{t('history.detail.resultsViewList')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resultsView === 'table'}
+                data-active={resultsView === 'table'}
+                onClick={() => setResultsView('table')}
+                className="seg-item gap-1 px-2 text-[11px]"
+              >
+                <Table2 className="h-3 w-3" aria-hidden />
+                <span>{t('history.detail.resultsViewTable')}</span>
+              </button>
+            </div>
+
             {results.length > 1 && (
               <Select
                 value={sortBy}
@@ -1398,7 +1665,14 @@ export function HistoryRunDetail({
             {t('history.detail.noResults')}
           </div>
         ) : (
-          <ul className="space-y-1.5">
+          <ul
+            className={cn(
+              resultsView === 'table'
+                ? 'overflow-hidden rounded-xl border border-border/55 bg-card/40 [&>li+li]:border-t [&>li+li]:border-border/50'
+                : 'space-y-1.5',
+            )}
+          >
+            {resultsView === 'table' && <ResultTableHeader />}
             {visible.map((r) => {
               const key = rowKey(r);
               return (
@@ -1408,6 +1682,7 @@ export function HistoryRunDetail({
                   index={results.indexOf(r)}
                   maxTtftMs={maxTtftMs}
                   expanded={expanded.has(key)}
+                  tableMode={resultsView === 'table'}
                   onToggle={() =>
                     setExpanded((prev) => {
                       const next = new Set(prev);

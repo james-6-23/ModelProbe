@@ -9,13 +9,15 @@ use std::sync::{Arc, Mutex};
 
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
 use modelprobe_core::tester::{
-    chat_stream, detect_endpoint, extract_host, parse_endpoint_input, run_probe_batch,
-    BalanceSnapshot, BatchProbeOptions, CapabilityKey, CatalogModel, ChatMessage, ChatStreamEvent,
-    ChatStreamRequest, DetectEndpointRequest, DetectedEndpoint, EndpointAuth,
-    EndpointPresetSummary, ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput,
-    ProbeErrorCategory, ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus,
-    ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
-    TesterClipboardPeek, TesterProbeModelsResult,
+    chat_stream, detect_endpoint, extract_host, generate_image, generate_speech,
+    parse_endpoint_input, run_probe_batch, BalanceSnapshot, BatchProbeOptions, CapabilityKey,
+    CatalogModel, ChatMessage, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest,
+    DetectedEndpoint, EndpointAuth, EndpointPresetSummary, GenerateImageRequest,
+    GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult, ModelRecordPage,
+    ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput, ProbeErrorCategory,
+    ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus, ProbeProfile,
+    ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
+    TesterClipboardPeek, TesterProbeModelsResult, TtsOutputFormat,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -34,6 +36,12 @@ fn default_probe_concurrency() -> usize {
 
 fn default_probe_language() -> String {
     "en".to_string()
+}
+
+/// Trim a wire-client identity override; blank means "no override" so the
+/// transparent `ModelProbe/<version>` default applies.
+fn normalize_client_identity(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 fn ui(shared: &Shared, e: modelprobe_core::Error) -> String {
@@ -176,6 +184,10 @@ pub struct TesterDetectEndpointInput {
     pub vendor_hint: Option<String>,
     #[serde(default)]
     pub candidate_models: Vec<String>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +222,10 @@ pub struct TesterProbeModelsInput {
     /// most 64 chars, and only `[A-Za-z0-9-]`; a server id is minted instead.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,12 +258,56 @@ pub struct TesterChatStreamInput {
     pub enable_reasoning: bool,
     #[serde(default)]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Wire-client identity override (User-Agent); `None` keeps the
+    /// transparent `ModelProbe/<version>` default.
+    #[serde(default)]
+    pub client_identity: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TesterChatStreamResult {
     pub run_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterGenerateImageInput {
+    pub base_url: String,
+    #[serde(default)]
+    pub raw_url_mode: bool,
+    pub auth: EndpointAuth,
+    pub protocol: ProtocolKind,
+    pub model: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub size: Option<String>,
+    #[serde(default)]
+    pub client_identity: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterGenerateSpeechInput {
+    pub base_url: String,
+    #[serde(default)]
+    pub raw_url_mode: bool,
+    pub auth: EndpointAuth,
+    pub protocol: ProtocolKind,
+    pub model: String,
+    pub input: String,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub response_format: Option<TtsOutputFormat>,
+    #[serde(default)]
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub client_identity: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -413,6 +473,7 @@ pub async fn tester_detect_endpoint(
             protocol_hint: input.protocol_hint,
             vendor_hint: input.vendor_hint,
             candidate_models: input.candidate_models,
+            client_identity: normalize_client_identity(input.client_identity),
         },
     )
     .await
@@ -454,6 +515,7 @@ pub async fn tester_probe_models(
         .filter(|p| !p.is_empty())
         .map(str::to_owned);
     let concurrency = input.concurrency.clamp(1, 8);
+    let client_identity = normalize_client_identity(input.client_identity);
     let started_at = chrono::Utc::now();
     let started = std::time::Instant::now();
 
@@ -472,6 +534,7 @@ pub async fn tester_probe_models(
             concurrency,
             language: input.language.clone(),
             active_capabilities: input.active_capabilities.clone(),
+            client_identity: client_identity.clone(),
         },
         cancel_rx,
         EmitTesterProbeProgressObserver::new(app),
@@ -521,6 +584,7 @@ pub async fn tester_probe_models(
             cancelled: results
                 .iter()
                 .any(|r| r.error_category == Some(ProbeErrorCategory::Cancelled)),
+            client_identity,
             balance: input.balance,
             results: results.clone(),
         };
@@ -583,6 +647,7 @@ pub async fn tester_chat_stream(
         max_tokens: input.max_tokens,
         enable_reasoning: input.enable_reasoning,
         reasoning_effort: input.reasoning_effort,
+        client_identity: normalize_client_identity(input.client_identity),
     };
 
     tauri::async_runtime::spawn(async move {
@@ -594,6 +659,77 @@ pub async fn tester_chat_stream(
     });
 
     Ok(TesterChatStreamResult { run_id })
+}
+
+fn sanitize_client_run_id(raw: Option<&str>) -> String {
+    raw.map(str::trim)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_generate_image(
+    shared: State<'_, Arc<Shared>>,
+    input: TesterGenerateImageInput,
+) -> Result<GenerateImageResult, String> {
+    let s = shared.inner().clone();
+    let run_id = sanitize_client_run_id(input.run_id.as_deref());
+    let (_guard, cancel_rx) = RunCleanupGuard::register(s.clone(), run_id);
+    let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
+    let http = s.tester_http();
+
+    generate_image(
+        &http,
+        GenerateImageRequest {
+            base_url: input.base_url,
+            raw_url_mode: input.raw_url_mode,
+            secret,
+            protocol: input.protocol,
+            model_id: input.model,
+            prompt: input.prompt,
+            size: input.size,
+            client_identity: normalize_client_identity(input.client_identity),
+        },
+        cancel_rx,
+    )
+    .await
+    .map_err(|e| ui(&s, e))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_generate_speech(
+    shared: State<'_, Arc<Shared>>,
+    input: TesterGenerateSpeechInput,
+) -> Result<GenerateSpeechResult, String> {
+    let s = shared.inner().clone();
+    let run_id = sanitize_client_run_id(input.run_id.as_deref());
+    let (_guard, cancel_rx) = RunCleanupGuard::register(s.clone(), run_id);
+    let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
+    let http = s.tester_http();
+
+    generate_speech(
+        &http,
+        GenerateSpeechRequest {
+            base_url: input.base_url,
+            raw_url_mode: input.raw_url_mode,
+            secret,
+            protocol: input.protocol,
+            model_id: input.model,
+            input: input.input,
+            voice: input.voice,
+            response_format: input.response_format,
+            speed: input.speed,
+            client_identity: normalize_client_identity(input.client_identity),
+        },
+        cancel_rx,
+    )
+    .await
+    .map_err(|e| ui(&s, e))
 }
 
 #[tauri::command]
@@ -731,6 +867,19 @@ pub async fn tester_history_query(
     run_blocking(&s, {
         let s = s.clone();
         move || s.store.query_probe_runs(&input).map_err(|e| ui(&s, e))
+    })
+    .await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_history_model_records(
+    shared: State<'_, Arc<Shared>>,
+    input: ProbeHistoryQuery,
+) -> Result<ModelRecordPage, String> {
+    let s = shared.inner().clone();
+    run_blocking(&s, {
+        let s = s.clone();
+        move || s.store.query_model_records(&input).map_err(|e| ui(&s, e))
     })
     .await
 }

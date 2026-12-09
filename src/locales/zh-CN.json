@@ -84,6 +84,9 @@
     "labDefaults": {
       "profile": "默认验真模式",
       "concurrency": "默认并发数",
+      "clientIdentity": "默认客户端身份",
+      "clientIdentityDefault": "无伪装",
+      "clientIdentityHelp": "探测时呈现的 User-Agent。仅限主流 Coding 客户端的中转站可选对应预设；\"ModelProbe\" 保持诚实默认。",
       "reportFormat": "默认验真报告格式",
       "autoTestTop3": "粘贴后自动测前 3 个模型",
       "autoTestTop3Help": "开启后，在接口验真粘贴新站并探测完模型后自动发起测活。",
@@ -278,6 +281,7 @@
       "embedding": "Embed",
       "rerank": "Rerank",
       "imageGen": "Image",
+      "tts": "TTS",
       "source": {
         "metadata": "上游元数据声明",
         "inferred": "模型名称规则推断",
@@ -293,11 +297,15 @@
       "tools": "工具",
       "reasoning": "推理",
       "files": "文件",
+      "imageGen": "生图",
+      "tts": "语音",
       "untested": "未测"
     },
     "models": {
       "searchPlaceholder": "搜索模型 ID…",
       "concurrency": "并发",
+      "clientIdentity": "客户端身份",
+      "clientIdentityDefault": "无伪装",
       "testSelected": "开始测试 ({{count}})",
       "stop": "停止",
       "selectTop5": "选前 5 个",
@@ -365,6 +373,7 @@
     "errors": {
       "authInvalid": "Key 无效或已失效 (401)",
       "wafBlocked": "被 Cloudflare / WAF 拦截",
+      "clientRestricted": "客户端受限 (仅限指定客户端)",
       "permissionOrQuota": "额度不足或无模型权限",
       "modelNotFound": "模型不存在或未上线",
       "wrongPathOrProtocol": "路径或协议不匹配",
@@ -378,7 +387,13 @@
     },
     "drawer": {
       "tabPlayground": "流式试聊",
+      "tabPlaygroundImage": "生图试玩",
+      "tabPlaygroundTts": "语音试听",
       "tabInspect": "详情检查",
+      "modeAria": "试玩模态切换",
+      "modeChat": "对话",
+      "modeImage": "生图",
+      "modeTts": "语音",
       "copiedCurl": "已复制 cURL 命令",
       "systemPrompt": "System Prompt",
       "systemPromptPlaceholder": "可选 System Prompt…",
@@ -397,6 +412,28 @@
       "thinkingTrace": "推理过程",
       "chatPlaceholder": "输入消息并回车发送…",
       "send": "发送",
+      "imageSize": "尺寸",
+      "imageSizeAuto": "默认 (Auto)",
+      "imageEmpty": "输入画面描述或点选下方示例提示词，实测当前生图模型的图像渲染、尺寸与延迟。",
+      "imageSample1": "极简扁平风戴宇航员头盔的橘猫图标，干净白底",
+      "imageSample2": "赛博朋克霓虹雨夜东京街景，电影级体积光",
+      "imagePlaceholder": "输入生图提示词并回车生成…",
+      "imageGenerate": "生成",
+      "imageGenerating": "正在生成图像（通常需 5–45 秒）…",
+      "imageDownload": "下载图片",
+      "imageRevisedPrompt": "改写后提示词",
+      "ttsVoice": "音色",
+      "ttsVoiceCustom": "自定义…",
+      "ttsVoiceCustomPlaceholder": "输入音色 ID…",
+      "ttsFormat": "格式",
+      "ttsSpeed": "语速",
+      "ttsSampleBtn": "填入示例",
+      "ttsSampleText": "欢迎使用 ModelProbe 语音合成实测，当前正在验证首包延迟与音频合成音质。",
+      "ttsEmpty": "输入任意文本或点击「填入示例」，在线合成并试听当前 TTS 模型返回的真实音频。",
+      "ttsPlaceholder": "输入要合成语音的文本并回车…",
+      "ttsSynthesize": "合成试听",
+      "ttsSynthesizing": "正在合成语音音频…",
+      "ttsDownload": "下载音频",
       "inspectEmpty": "先对该模型执行一次探测，即可在此查看完整回复、实际返回模型与响应头。",
       "status": "状态",
       "requestedModel": "请求模型",
@@ -415,7 +452,11 @@
       "catalogSpecContext": "上下文 / 输出",
       "catalogSpecPrice": "官方参考价 (/1M)",
       "catalogSpecCacheRead": "缓存读取",
-      "catalogSpecCapabilities": "声明能力"
+      "catalogSpecCapabilities": "声明能力",
+      "cacheRead": "缓存↓ {{count}}",
+      "cacheWrite": "缓存+ {{count}}",
+      "cacheReadHint": "命中提示词缓存的输入 token",
+      "cacheWriteHint": "按缓存写入计价的输入 token（缓存创建）"
     },
     "exchange": {
       "title": "完整请求与响应",
@@ -576,7 +617,8 @@
       "prevRun": "上一条记录",
       "nextRun": "下一条记录",
       "detailDrawerAria": "验真记录详情抽屉",
-      "detailDrawerTitle": "验真详情"
+      "detailDrawerTitle": "验真详情",
+      "models": "模型视图"
     },
     "table": {
       "host": "站点",
@@ -701,7 +743,24 @@
       },
       "collapseAll": "全部收起",
       "expandAll": "全部展开",
-      "noResults": "没有符合条件的模型结果"
+      "noResults": "没有符合条件的模型结果",
+      "resultsViewAria": "结果展示方式",
+      "resultsViewList": "列表",
+      "resultsViewTable": "表格",
+      "colModel": "模型",
+      "colStatus": "状态",
+      "colTps": "tok/s",
+      "colTokens": "Tokens",
+      "colCache": "缓存",
+      "colTtft": "首字",
+      "colTotal": "耗时",
+      "cacheTokensAria": "缓存 token"
+    },
+    "models": {
+      "colProtocol": "协议",
+      "drillHint": "打开 {{host}} 的这次运行",
+      "emptyTitle": "还没有模型记录",
+      "emptyDesc": "跑一次验真，每个测过的模型都会带着 token、缓存命中和延迟出现在这里。"
     }
   },
   "errorBoundary": {
@@ -731,6 +790,7 @@
     "modeZeroCostHint": "仅请求模型列表与额度接口校验密钥有效性，不发起模型对话、零 Token 消耗",
     "benchmarkModel": "基准模型",
     "benchmarkAuto": "自动选轻量模型",
+    "benchmarkHint": "ping 探针按性价比排序：轻量文本模型（…-mini / …-luna）优先，其余文本模型次之；生图 / 语音 / 审核类工具模型不列入。",
     "runAll": "并发测全部 ({{count}})",
     "stop": "停止 ({{done}}/{{total}})",
     "addKeys": "追加 Key",
@@ -891,5 +951,16 @@
     "toastAvailable": "发现新版本 ModelProbe v{{version}}",
     "toastViewAction": "查看更新",
     "commandCheckUpdates": "检查软件更新"
+  },
+  "about": {
+    "tagline": "几秒内完成 AI 接口协议探测、真假模型验真、能力实测与密钥批量测活的原生桌面工作台与 CLI。",
+    "licenseBadge": "MIT 许可",
+    "website": "官方网站",
+    "github": "GitHub 仓库",
+    "releases": "更新日志与发版记录",
+    "issues": "反馈问题",
+    "checkUpdates": "检查更新",
+    "copyright": "© {{year}} kyx · ModelProbe",
+    "builtWith": "Tauri v2 · Rust · React 构建"
   }
 }

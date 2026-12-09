@@ -6,6 +6,7 @@ import {
   Globe,
   Image,
   Paperclip,
+  Volume2,
   Waypoints,
   Wrench,
   type LucideIcon,
@@ -30,6 +31,7 @@ export const CAPABILITY_ICON_MAP: Record<CapabilityKey, LucideIcon> = {
   embedding: Waypoints,
   rerank: ArrowUpDown,
   imageGen: Image,
+  tts: Volume2,
 };
 
 interface CapabilityTone {
@@ -92,6 +94,12 @@ export const CAPABILITY_TONE: Record<CapabilityKey, CapabilityTone> = {
     pill: 'border-rose-500/20 bg-rose-500/[0.09] text-rose-600 dark:border-rose-400/25 dark:bg-rose-400/[0.12] dark:text-rose-400',
     verifiedPill:
       'border-rose-500/45 bg-rose-500/[0.16] text-rose-700 dark:border-rose-400/50 dark:bg-rose-400/[0.2] dark:text-rose-300',
+  },
+  tts: {
+    icon: 'text-fuchsia-600 dark:text-fuchsia-400',
+    pill: 'border-fuchsia-500/20 bg-fuchsia-500/[0.09] text-fuchsia-600 dark:border-fuchsia-400/25 dark:bg-fuchsia-400/[0.12] dark:text-fuchsia-400',
+    verifiedPill:
+      'border-fuchsia-500/45 bg-fuchsia-500/[0.16] text-fuchsia-700 dark:border-fuchsia-400/50 dark:bg-fuchsia-400/[0.2] dark:text-fuchsia-300',
   },
 };
 

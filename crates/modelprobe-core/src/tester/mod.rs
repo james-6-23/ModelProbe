@@ -5,6 +5,7 @@
 
 pub mod active_probes;
 pub mod capabilities;
+pub mod media;
 pub mod models_catalog;
 pub mod parser;
 pub mod protocols;
@@ -19,7 +20,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use active_probes::run_active_probes;
-pub use capabilities::{infer_capabilities, should_skip_batch_by_default};
+pub use capabilities::{
+    infer_capabilities, is_image_gen_name, is_tts_name, should_skip_batch_by_default,
+};
+pub use media::{
+    default_tts_voice, generate_image, generate_speech, GenerateImageRequest, GenerateImageResult,
+    GenerateSpeechRequest, GenerateSpeechResult, TtsOutputFormat,
+};
 pub use models_catalog::{
     global_catalog, set_global_catalog, CatalogModel, CatalogProvider, CatalogSource,
     CompactCatalogSnapshot, ModelsCatalog, ModelsCatalogMeta, ModelsCatalogRecommendations,
@@ -315,6 +322,7 @@ pub enum CapabilityKey {
     Embedding,
     Rerank,
     ImageGen,
+    Tts,
 }
 
 impl CapabilityKey {
@@ -329,6 +337,7 @@ impl CapabilityKey {
             Self::Embedding => "📐",
             Self::Rerank => "🔀",
             Self::ImageGen => "🎨",
+            Self::Tts => "🔊",
         }
     }
 }
@@ -347,6 +356,7 @@ pub struct CapabilityBadge {
 pub enum ProbeErrorCategory {
     AuthInvalid,
     WafBlocked,
+    ClientRestricted,
     PermissionOrQuota,
     ModelNotFound,
     WrongPathOrProtocol,
@@ -448,6 +458,16 @@ pub struct ProbeModelResult {
     pub total_ms: u64,
     pub output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
+    /// Prompt tokens the provider served from its prompt cache (Anthropic
+    /// `cache_read_input_tokens`, OpenAI `*.cached_tokens`, Gemini
+    /// `cachedContentTokenCount`). Already folded into `input_tokens`; kept
+    /// separately so the history ledger can show the cache hit.
+    #[serde(default)]
+    pub cache_read_tokens: Option<u64>,
+    /// Input tokens billed at the cache-write rate (Anthropic
+    /// `cache_creation_input_tokens`); also folded into `input_tokens`.
+    #[serde(default)]
+    pub cache_creation_tokens: Option<u64>,
     pub tokens_per_sec: Option<f64>,
     pub reply_preview: Option<String>,
     pub full_reply: Option<String>,
@@ -533,6 +553,11 @@ pub struct ProbeRunSummary {
     /// Models whose upstream answered as a *different* model.
     #[serde(default)]
     pub models_mismatch: usize,
+    /// The `User-Agent` this run presented (wire-client identity override);
+    /// `None` = the transparent `ModelProbe/<version>` default. Recorded so
+    /// history re-tests reproduce the run faithfully.
+    #[serde(default)]
+    pub client_identity: Option<String>,
     /// Pinned runs are exempt from automatic retention pruning.
     #[serde(default)]
     pub pinned: bool,
@@ -606,6 +631,31 @@ pub struct ProbeHistoryPage {
     /// Distinct model IDs recorded across history (ordered by frequency desc).
     #[serde(default)]
     pub available_models: Vec<String>,
+}
+
+/// One per-model verification record across runs — the ledger behind the
+/// history "model view". `result` is slimmed: request/response bodies,
+/// headers and the exchange are dropped (the run detail still carries them),
+/// while the preview, telemetry and cache counters stay for the table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProbeRecord {
+    pub run_id: String,
+    pub host: String,
+    pub base_url: String,
+    pub vendor_hint: Option<String>,
+    pub protocol: ProtocolKind,
+    /// When the owning run was recorded.
+    pub created_at: DateTime<Utc>,
+    pub result: ProbeModelResult,
+}
+
+/// A page of model records plus the total for the whole filtered set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRecordPage {
+    pub records: Vec<ModelProbeRecord>,
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -696,6 +746,8 @@ pub enum ChatStreamEvent {
         total_ms: u64,
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
+        cache_read_tokens: Option<u64>,
+        cache_creation_tokens: Option<u64>,
         tokens_per_sec: Option<f64>,
         returned_model: Option<String>,
     },
