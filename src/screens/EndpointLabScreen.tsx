@@ -66,6 +66,8 @@ import { ProtocolStrip } from '@/features/endpoint-lab/ProtocolStrip';
 import { catalogModelToCapabilities } from '@/features/endpoint-lab/catalogUtils';
 import {
   DEEP_PROBE_CAPABILITIES,
+  isImageGenModelId,
+  isTtsModelId,
   protocolShortLabelKey,
   type DeepProbeCapability,
   type ProtocolSelection,
@@ -102,6 +104,23 @@ function inferManualCapabilities(modelId: string): CapabilityBadge[] {
   const caps: CapabilityBadge[] = [];
   const add = (capability: CapabilityBadge['capability']) =>
     caps.push({ capability, source: 'inferred', detail: null });
+
+  if (isTtsModelId(modelId)) {
+    add('tts');
+    return caps;
+  }
+  if (isImageGenModelId(modelId)) {
+    add('imageGen');
+    return caps;
+  }
+  if (lower.includes('embed')) {
+    add('embedding');
+    return caps;
+  }
+  if (lower.includes('rerank')) {
+    add('rerank');
+    return caps;
+  }
 
   if (
     lower.includes('claude-3') ||
@@ -1448,7 +1467,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         ).then((enriched) => {
           const updates = new Map<string, CapabilityBadge[]>();
           for (const { id, found } of enriched) {
-            if (found) {
+            if (found && !isImageGenModelId(id) && !isTtsModelId(id)) {
               updates.set(id, catalogModelToCapabilities(found));
             }
           }
@@ -2053,6 +2072,11 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         }
         probeResult={
           inspectedModelId ? (results[inspectedModelId] ?? null) : null
+        }
+        modelCapabilities={
+          inspectedModelId
+            ? models.find((m) => m.id === inspectedModelId)?.capabilities
+            : undefined
         }
         clientIdentity={clientIdentity}
         canStepPrev={(() => {

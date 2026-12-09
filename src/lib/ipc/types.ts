@@ -93,7 +93,8 @@ export type CapabilityKey =
   | 'webSearch'
   | 'embedding'
   | 'rerank'
-  | 'imageGen';
+  | 'imageGen'
+  | 'tts';
 
 export interface CapabilityBadge {
   capability: CapabilityKey;
@@ -411,6 +412,65 @@ export type TesterChatStreamArgs = {
   clientIdentity: string | null;
 };
 
+export type TtsOutputFormat = 'mp3' | 'wav' | 'opus' | 'aac' | 'flac';
+
+export type TesterGenerateImageArgs = {
+  baseUrl: string;
+  rawUrlMode: boolean;
+  auth: EndpointAuth;
+  protocol: ProtocolKind;
+  model: string;
+  prompt: string;
+  /** Optional size such as '1024x1024', '1024x1792', '1792x1024', '512x512'; null = upstream default. */
+  size?: string | null;
+  clientIdentity: string | null;
+  /** Optional client-generated runId so `testerCancelProbe` can cancel in flight. */
+  runId?: string;
+};
+
+export interface TesterGenerateImageResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  width: number | null;
+  height: number | null;
+  byteLength: number;
+  revisedPrompt: string | null;
+  returnedModel: string | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
+
+export type TesterGenerateSpeechArgs = {
+  baseUrl: string;
+  rawUrlMode: boolean;
+  auth: EndpointAuth;
+  protocol: ProtocolKind;
+  model: string;
+  input: string;
+  /** Voice ID (e.g. 'alloy', 'nova', 'Cherry', 'Kore'); null/empty = model default. */
+  voice?: string | null;
+  responseFormat?: TtsOutputFormat | null;
+  /** Synthesis speed (0.25..=4.0); null = upstream default (1.0). */
+  speed?: number | null;
+  clientIdentity: string | null;
+  /** Optional client-generated runId so `testerCancelProbe` can cancel in flight. */
+  runId?: string;
+};
+
+export interface TesterGenerateSpeechResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  byteLength: number;
+  voiceUsed: string;
+  ttftMs: number | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
+
 export type TesterCopyReportArgs = {
   reportMasked: string;
   reportTemplateWithKeyPlaceholder: string | null;
@@ -562,6 +622,12 @@ export interface IpcApi {
     input: TesterChatStreamArgs,
     onEvent: (event: ChatStreamEvent) => void,
   ): Promise<{ runId: string }>;
+  testerGenerateImage(
+    input: TesterGenerateImageArgs,
+  ): Promise<TesterGenerateImageResult>;
+  testerGenerateSpeech(
+    input: TesterGenerateSpeechArgs,
+  ): Promise<TesterGenerateSpeechResult>;
   testerPeekClipboard(): Promise<TesterClipboardPeek>;
   testerConsumeClipboard(): Promise<ParsedEndpointInput | null>;
   testerCopyReport(input: TesterCopyReportArgs): Promise<{ ok: true }>;

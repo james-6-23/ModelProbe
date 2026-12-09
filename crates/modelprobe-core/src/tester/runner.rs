@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex, Semaphore};
 
 use super::active_probes::run_active_probes;
+use super::capabilities::{is_image_gen_name, is_tts_name};
 use super::protocols::{probe_model, ProbeModelRequest};
 use super::{
     CapabilityKey, ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile,
@@ -269,9 +270,11 @@ pub async fn run_probe_batch(
                 }
             }
 
-            // Tier-2 active capability probes (only when primary probe passed and not cancelled)
+            // Tier-2 active capability probes (chat models only, when primary probe passed)
             if result.status == ProbeModelStatus::Passed
                 && !opts.active_capabilities.is_empty()
+                && !is_image_gen_name(&model_id)
+                && !is_tts_name(&model_id)
                 && !*cancel_rx.borrow()
             {
                 let active_outcomes = run_active_probes(

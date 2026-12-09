@@ -116,7 +116,8 @@ export type CapabilityKey =
   | 'webSearch'
   | 'embedding'
   | 'rerank'
-  | 'imageGen';
+  | 'imageGen'
+  | 'tts';
 
 export interface CapabilityBadge {
   capability: CapabilityKey;
@@ -345,6 +346,34 @@ export interface TesterProbeProgress {
   total: number;
   result: ProbeModelResult | null;
 }
+
+export type TtsOutputFormat = 'mp3' | 'wav' | 'opus' | 'aac' | 'flac';
+
+export interface TesterGenerateImageResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  width: number | null;
+  height: number | null;
+  byteLength: number;
+  revisedPrompt: string | null;
+  returnedModel: string | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
+
+export interface TesterGenerateSpeechResult {
+  dataUri: string;
+  mimeType: string;
+  format: string;
+  byteLength: number;
+  voiceUsed: string;
+  ttftMs: number | null;
+  totalMs: number;
+  httpStatus: number;
+  endpointUrl: string;
+}
 ```
 
 #### 3.4.2 Commands
@@ -360,6 +389,8 @@ export interface TesterProbeProgress {
 | `tester_probe_models` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; models: string[]; profile: ProbeProfile; customPrompt: string \| null; concurrency: number; language: 'zh-CN' \| 'en'; activeCapabilities: CapabilityKey[]; clientIdentity: string \| null; presetId: string \| null; vendorHint: string \| null; saveHistory: boolean; balance?: BalanceSnapshot \| null; runId?: string }` | `{ runId: string; results: ProbeModelResult[]; historyId: string \| null }` |
 | `tester_cancel_probe` | `input: { runId: string }` | `{ cancelled: boolean }` |
 | `tester_chat_stream` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; messages: ChatMessage[]; temperature: number \| null; maxTokens: number \| null; enableReasoning: boolean; reasoningEffort?: 'off' \| 'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| null; clientIdentity: string \| null }`, `onEvent: Channel<ChatStreamEvent>` | `{ runId: string }` |
+| `tester_generate_image` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; prompt: string; size?: string \| null; clientIdentity: string \| null; runId?: string }` | `TesterGenerateImageResult` |
+| `tester_generate_speech` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; input: string; voice?: string \| null; responseFormat?: TtsOutputFormat \| null; speed?: number \| null; clientIdentity: string \| null; runId?: string }` | `TesterGenerateSpeechResult` |
 | `tester_peek_clipboard` | —（Rust 本地 `arboard` 嗅探；**绝不**返回剪贴板原文或明文 Key） | `{ detected: boolean; host: string \| null; keyCount: number; vendorHint: string \| null; protocolHint: ProtocolKind \| null }` |
 | `tester_consume_clipboard` | —（仅在用户主动点击横幅或快捷键后调用） | `ParsedEndpointInput \| null` |
 | `tester_copy_report` | `input: { reportMasked: string; reportTemplateWithKeyPlaceholder: string \| null; includeFullKey: boolean; auth: EndpointAuth }` | `{ ok: true }` |
@@ -417,11 +448,11 @@ export interface TesterProbeProgress {
 #### 3.4.4 安全、网络与 Smart Input Parser 共享规则
 
 - **独立 `tester_http` 客户端**：与拉取 models.dev 目录的 `catalog_http` 分开，不共享重定向策略。
-  `connect_timeout = 10s`，`read_timeout = 15s`（单探针总上限 `30s`），显式声明透明 `User-Agent: ModelProbe/<version>`，
+  `connect_timeout = 10s`，`read_timeout = 90s`（对话探针总上限 `30s`、TTS 探针总上限 `45s`、生图探针总上限 `90s`），显式声明透明 `User-Agent: ModelProbe/<version>`，
   强制 `Accept-Encoding: identity`
   与 `Cache-Control: no-store`。重定向策略仅允许**同主机且不发生 `https → http` 降级**的最多 2 次跳转，
   跨主机重定向必须拦截并归类为 `redirectBlocked`（防止 API Key 随 302 泄露）。
-  响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次流缓冲 `1 MiB`。
+  响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次流缓冲 `1 MiB`、媒体（图像/音频）响应 `16 MiB`。
 - **客户端身份伪装（`clientIdentity`）**：detect / probe / active probe / chat 的全部出站请求接受可选的
   `clientIdentity: string | null`（User-Agent 覆盖，空白视为 `null`），用于仅限主流 Coding 客户端的
   中转站白名单（否则命中 `clientRestricted` 判定）。覆盖仅替换 `User-Agent` 请求头，

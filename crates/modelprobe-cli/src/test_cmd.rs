@@ -6,10 +6,11 @@ use anyhow::{bail, Result};
 use clap::{Args as ClapArgs, ValueEnum};
 use modelprobe_core::tester::{
     build_tester_http_client_with_proxy, detect_endpoint, format_u64_commas,
-    infer_provider_tier_from_results, mask_api_key, parse_endpoint_input, run_probe_batch,
-    BatchProbeOptions, CapabilityKey, DetectEndpointRequest, DetectedEndpoint, DiscoveredModel,
-    NoopProbeProgressObserver, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind,
-    ProviderTierInfo, ProxyConfig, ProxyMode, SecretString, TierProvider,
+    infer_provider_tier_from_results, is_image_gen_name, is_tts_name, mask_api_key,
+    parse_endpoint_input, run_probe_batch, BatchProbeOptions, CapabilityKey, DetectEndpointRequest,
+    DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver, ProbeModelResult,
+    ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, ProxyConfig, ProxyMode,
+    SecretString, TierProvider,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -69,6 +70,11 @@ pub struct TestCommandArgs {
     /// failure for the exit code.
     #[arg(long, default_value_t = false)]
     pub strict: bool,
+
+    /// Include discovered Image Generation and TTS models in automatic batch probing
+    /// (skipped by default unless explicitly listed in `--models`).
+    #[arg(long, default_value_t = false)]
+    pub include_media: bool,
 }
 
 /// What the probe run found, for the process exit code.
@@ -209,7 +215,10 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         None => detected
             .models
             .iter()
-            .filter(|m| !m.skip_batch_by_default)
+            .filter(|m| {
+                !m.skip_batch_by_default
+                    || (args.include_media && (is_image_gen_name(&m.id) || is_tts_name(&m.id)))
+            })
             .map(|m| m.id.clone())
             .collect(),
     };

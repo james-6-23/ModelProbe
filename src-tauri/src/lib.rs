@@ -280,6 +280,8 @@ pub fn run() {
             tester_commands::tester_probe_models,
             tester_commands::tester_cancel_probe,
             tester_commands::tester_chat_stream,
+            tester_commands::tester_generate_image,
+            tester_commands::tester_generate_speech,
             tester_commands::tester_peek_clipboard,
             tester_commands::tester_consume_clipboard,
             tester_commands::tester_copy_report,

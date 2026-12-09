@@ -35,6 +35,10 @@ import type {
   ProtocolKind,
   Settings,
   TesterClipboardPeek,
+  TesterGenerateImageArgs,
+  TesterGenerateImageResult,
+  TesterGenerateSpeechArgs,
+  TesterGenerateSpeechResult,
   UnlistenFn,
 } from './types';
 
@@ -84,6 +88,45 @@ export interface MockOptions {
    * `null` in deterministic test mode (`liveEvents: false`).
    */
   mockClipboardText?: string | null;
+}
+
+const MOCK_RED_16X16_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR42mP4z8BAEmIY1TCqYfhqAACQ+f8B8u7oVwAAAABJRU5ErkJggg==';
+// Valid 46-byte silent 8kHz 8-bit mono PCM RIFF WAV
+const MOCK_SILENT_WAV_B64 =
+  'UklGRiYAAABXQVZFZm10IBAAAAABAAEARKwAAESsAAABAAgAZGF0YQIAAACAgA==';
+
+function isMockImageModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes('dall-e') ||
+    lower.includes('gpt-image') ||
+    lower.includes('imagen') ||
+    lower.includes('flux') ||
+    lower.includes('seedream') ||
+    lower.includes('kolors') ||
+    lower.includes('stable-diffusion') ||
+    lower.includes('sdxl') ||
+    lower.includes('ideogram') ||
+    lower.includes('recraft') ||
+    lower.includes('cogview') ||
+    lower.includes('wanx') ||
+    lower.includes('-image') ||
+    lower.includes('image-gen')
+  );
+}
+
+function isMockTtsModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.startsWith('tts-') ||
+    lower.endsWith('-tts') ||
+    lower.includes('-tts-') ||
+    lower.includes('cosyvoice') ||
+    lower.includes('kokoro') ||
+    lower.includes('fish-speech') ||
+    lower.startsWith('speech-0')
+  );
 }
 
 const DEFAULT_MOCK_CLIPBOARD =
@@ -854,7 +897,101 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             modelId === 'codex-auto-review' && input.protocol === 'openaiChat';
 
           let result: ProbeModelResult;
-          if (shouldFailResponsesMismatch) {
+          if (isMockTtsModelId(modelId)) {
+            const cleanBase = input.baseUrl.replace(/\/+$/, '');
+            const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/audio/speech`;
+            result = {
+              modelId,
+              protocol: input.protocol,
+              status: 'passed',
+              ttftMs: 280,
+              totalMs: 410,
+              inputTokens: null,
+              outputTokens: null,
+              tokensPerSec: null,
+              replyPreview: '🔊 MP3 · 8.4 KB (voice: alloy)',
+              fullReply:
+                'Audio synthesis verified: format=MP3 (audio/mpeg), size=8,612 bytes, voice=alloy',
+              returnedModel: null,
+              modelMismatch: false,
+              repetitionWarning: false,
+              httpStatus: 200,
+              errorCategory: null,
+              errorDetail: null,
+              suggestedProtocol: null,
+              activeProbes: [],
+              responseHeaders: { 'content-type': 'audio/mpeg' },
+              requestUrl: `POST ${endpointUrl}`,
+              requestHeaders: {
+                'content-type': 'application/json',
+                authorization: 'Bearer sk-mock...1234',
+              },
+              requestBody: JSON.stringify(
+                {
+                  model: modelId,
+                  input: isZh ? '你好。' : 'Hi.',
+                  voice: 'alloy',
+                  response_format: 'mp3',
+                },
+                null,
+                2,
+              ),
+              responseBody:
+                '[binary audio/mpeg payload: 8,612 bytes, format: MP3]',
+            };
+          } else if (isMockImageModelId(modelId)) {
+            const cleanBase = input.baseUrl.replace(/\/+$/, '');
+            const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/images/generations`;
+            result = {
+              modelId,
+              protocol: input.protocol,
+              status: 'passed',
+              ttftMs: 1120,
+              totalMs: 1450,
+              inputTokens: null,
+              outputTokens: null,
+              tokensPerSec: null,
+              replyPreview: '🎨 PNG 1024×1024 · 384.2 KB',
+              fullReply:
+                'Image generation verified: format=PNG (1024×1024), size=393,420 bytes',
+              returnedModel: null,
+              modelMismatch: false,
+              repetitionWarning: false,
+              httpStatus: 200,
+              errorCategory: null,
+              errorDetail: null,
+              suggestedProtocol: null,
+              activeProbes: [],
+              responseHeaders: { 'content-type': 'application/json' },
+              requestUrl: `POST ${endpointUrl}`,
+              requestHeaders: {
+                'content-type': 'application/json',
+                authorization: 'Bearer sk-mock...1234',
+              },
+              requestBody: JSON.stringify(
+                {
+                  model: modelId,
+                  prompt:
+                    'A minimal flat red circle icon on a clean white background',
+                  n: 1,
+                },
+                null,
+                2,
+              ),
+              responseBody: JSON.stringify(
+                {
+                  created: Math.floor(Date.now() / 1000),
+                  data: [
+                    {
+                      b64_json: '<base64 image/png: 393,420 bytes>',
+                    },
+                  ],
+                },
+                null,
+                2,
+              ),
+            };
+          } else if (shouldFailResponsesMismatch) {
             result = {
               modelId,
               protocol: input.protocol,
@@ -1234,6 +1371,78 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       })();
 
       return { runId };
+    },
+
+    async testerGenerateImage(
+      input: TesterGenerateImageArgs,
+    ): Promise<TesterGenerateImageResult> {
+      const requestedRunId = input.runId?.trim() ?? '';
+      const runId =
+        requestedRunId.length > 0
+          ? requestedRunId
+          : `mock-img-${nextTesterRunSeq++}`;
+      const runState = { cancelled: false };
+      activeTesterRuns.set(runId, runState);
+      try {
+        if (latency > 0) await delay(latency * 180);
+        if (runState.cancelled) {
+          throw new Error('Cancelled');
+        }
+        const cleanBase = input.baseUrl.replace(/\/+$/, '');
+        const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/images/generations`;
+        const [w, h] = (input.size ?? '1024x1024')
+          .split('x')
+          .map((n) => Number(n) || 1024);
+        return {
+          dataUri: `data:image/png;base64,${MOCK_RED_16X16_PNG_B64}`,
+          mimeType: 'image/png',
+          format: 'PNG',
+          width: w ?? 1024,
+          height: h ?? 1024,
+          byteLength: 79,
+          revisedPrompt: input.prompt.trim(),
+          returnedModel: input.model,
+          totalMs: 640,
+          httpStatus: 200,
+          endpointUrl,
+        };
+      } finally {
+        activeTesterRuns.delete(runId);
+      }
+    },
+
+    async testerGenerateSpeech(
+      input: TesterGenerateSpeechArgs,
+    ): Promise<TesterGenerateSpeechResult> {
+      const requestedRunId = input.runId?.trim() ?? '';
+      const runId =
+        requestedRunId.length > 0
+          ? requestedRunId
+          : `mock-tts-${nextTesterRunSeq++}`;
+      const runState = { cancelled: false };
+      activeTesterRuns.set(runId, runState);
+      try {
+        if (latency > 0) await delay(latency * 120);
+        if (runState.cancelled) {
+          throw new Error('Cancelled');
+        }
+        const cleanBase = input.baseUrl.replace(/\/+$/, '');
+        const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/audio/speech`;
+        const fmt = (input.responseFormat ?? 'wav').toUpperCase();
+        return {
+          dataUri: `data:audio/wav;base64,${MOCK_SILENT_WAV_B64}`,
+          mimeType: 'audio/wav',
+          format: fmt,
+          byteLength: 46,
+          voiceUsed: input.voice?.trim() || 'alloy',
+          ttftMs: 185,
+          totalMs: 310,
+          httpStatus: 200,
+          endpointUrl,
+        };
+      } finally {
+        activeTesterRuns.delete(runId);
+      }
     },
 
     async testerPeekClipboard(): Promise<TesterClipboardPeek> {

@@ -15,7 +15,11 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use super::capabilities::{
-    extract_supported_protocols_from_metadata, infer_capabilities, should_skip_batch_by_default,
+    extract_supported_protocols_from_metadata, infer_capabilities, is_image_gen_name, is_tts_name,
+    should_skip_batch_by_default,
+};
+use super::media::{
+    probe_image_model, probe_tts_model, IMAGE_PROBE_TOTAL_TIMEOUT, TTS_PROBE_TOTAL_TIMEOUT,
 };
 use super::parser::extract_host;
 use super::{
@@ -144,8 +148,8 @@ pub fn build_tester_http_client() -> Result<reqwest::Client> {
 /// Build the dedicated `tester_http` client (`CONTRACT.md` §3.4.4) with an
 /// explicit [`ProxyConfig`].
 ///
-/// - `connect_timeout = 10s`, `read_timeout = 15s`, no global total timeout
-///   (per-probe 30s timeout is enforced via `tokio::time::timeout`).
+/// - `connect_timeout = 10s`, `read_timeout = 90s`, no global total timeout
+///   (per-probe 30s chat / 45s TTS / 90s image timeouts are enforced via `tokio::time::timeout`).
 /// - Always sends `Accept-Encoding: identity` and `Cache-Control: no-store`.
 /// - Allows at most 2 redirects strictly on the identical host without
 ///   `https -> http` downgrade; blocks cross-host redirects to prevent API key
@@ -200,7 +204,7 @@ pub fn build_tester_http_client_with_proxy(proxy: &ProxyConfig) -> Result<reqwes
     let builder = reqwest::Client::builder()
         .user_agent(TESTER_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(90))
         .default_headers(default_headers)
         .redirect(redirect_policy);
     apply_proxy_config(builder, proxy)?
@@ -455,7 +459,7 @@ fn has_version_suffix(base: &str) -> bool {
     false
 }
 
-fn strip_version_suffix(base: &str) -> &str {
+pub(crate) fn strip_version_suffix(base: &str) -> &str {
     let lower = base.to_ascii_lowercase();
     for v in ["/v1beta", "/v1", "/v2", "/v3", "/v4"] {
         if lower.ends_with(v) {
@@ -465,7 +469,7 @@ fn strip_version_suffix(base: &str) -> &str {
     base
 }
 
-fn openai_v1_base(base: &str, raw_url_mode: bool) -> String {
+pub(crate) fn openai_v1_base(base: &str, raw_url_mode: bool) -> String {
     let b = base.trim_end_matches('/');
     if raw_url_mode || has_version_suffix(b) {
         b.to_string()
@@ -2038,6 +2042,47 @@ pub async fn probe_model(
     }
 
     let base = normalize_base_url(&req.base_url, req.raw_url_mode);
+
+    if is_tts_name(&req.model_id) {
+        let fut = probe_tts_model(http, &base, req, &mut cancel, started);
+        return match tokio::time::timeout(TTS_PROBE_TOTAL_TIMEOUT, fut).await {
+            Ok(res) => res,
+            Err(_) => failed_probe_result(
+                &req.model_id,
+                req.protocol,
+                started,
+                None,
+                ProbeErrorCategory::NetworkOrTls,
+                format!(
+                    "TTS probe timed out after {}s",
+                    TTS_PROBE_TOTAL_TIMEOUT.as_secs()
+                ),
+                None,
+                BTreeMap::new(),
+            ),
+        };
+    }
+
+    if is_image_gen_name(&req.model_id) {
+        let fut = probe_image_model(http, &base, req, &mut cancel, started);
+        return match tokio::time::timeout(IMAGE_PROBE_TOTAL_TIMEOUT, fut).await {
+            Ok(res) => res,
+            Err(_) => failed_probe_result(
+                &req.model_id,
+                req.protocol,
+                started,
+                None,
+                ProbeErrorCategory::NetworkOrTls,
+                format!(
+                    "image probe timed out after {}s",
+                    IMAGE_PROBE_TOTAL_TIMEOUT.as_secs()
+                ),
+                None,
+                BTreeMap::new(),
+            ),
+        };
+    }
+
     let (prompt, max_tokens) =
         probe_prompt_and_max_tokens(req.profile, req.custom_prompt.as_deref(), &req.language);
 
@@ -2760,7 +2805,7 @@ async fn execute_single_probe(
     }
 }
 
-fn collect_sanitized_request_headers(
+pub(crate) fn collect_sanitized_request_headers(
     protocol: ProtocolKind,
     secret: Option<&SecretString>,
     client_identity: Option<&str>,
@@ -2804,7 +2849,7 @@ fn collect_sanitized_request_headers(
     out
 }
 
-fn attach_exchange(
+pub(crate) fn attach_exchange(
     mut res: ProbeModelResult,
     request_url: String,
     request_headers: BTreeMap<String, String>,
@@ -2819,7 +2864,7 @@ fn attach_exchange(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn failed_probe_result(
+pub(crate) fn failed_probe_result(
     model_id: &str,
     protocol: ProtocolKind,
     started: Instant,

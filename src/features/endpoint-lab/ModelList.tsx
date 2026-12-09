@@ -139,6 +139,8 @@ const FILTER_CHIPS: readonly ModelFilterChip[] = [
   'tools',
   'reasoning',
   'files',
+  'imageGen',
+  'tts',
   'untested',
 ];
 
@@ -623,7 +625,9 @@ export function ModelList({
         case 'vision':
         case 'tools':
         case 'reasoning':
-        case 'files': {
+        case 'files':
+        case 'imageGen':
+        case 'tts': {
           const merged = mergeCapabilityBadges(model, res);
           return merged.some(
             (b) => b.capability === chip && b.source !== 'failed',

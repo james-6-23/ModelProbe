@@ -12,13 +12,17 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Eraser,
   FileSearch,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
   Play,
   Send,
+  Sparkles,
   Square,
+  Volume2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -35,6 +39,7 @@ import {
 } from '@/components/ui/select';
 import { getIpc } from '@/lib/ipc';
 import type {
+  CapabilityBadge,
   CatalogModel,
   ChatMessage,
   ChatStreamEvent,
@@ -42,8 +47,14 @@ import type {
   ProbeModelResult,
   ProtocolKind,
   ReasoningEffort,
+  TesterGenerateImageResult,
+  TesterGenerateSpeechResult,
+  TtsOutputFormat,
 } from '@/lib/ipc/types';
-import { copyClientSnippetViaBackend } from '@/lib/tester/clientSnippets';
+import {
+  copyClientSnippetViaBackend,
+  type PlaygroundModality,
+} from '@/lib/tester/clientSnippets';
 import { extractProbePromptFromRequestBody } from '@/lib/tester/exchangeFormat';
 import {
   formatProviderTierMetrics,
@@ -63,6 +74,8 @@ import {
   capabilityLabelKey,
   errorCategoryLabelKey,
   formatLatencyMs,
+  isImageGenModelId,
+  isTtsModelId,
   protocolShortLabelKey,
 } from './types';
 
@@ -95,6 +108,100 @@ interface StreamTelemetry {
   inputTokens: number | null;
   outputTokens: number | null;
   returnedModel: string | null;
+}
+
+interface ImagePlaygroundItem {
+  id: string;
+  prompt: string;
+  size: string | null;
+  loading: boolean;
+  result?: TesterGenerateImageResult;
+  error?: string;
+}
+
+interface TtsPlaygroundItem {
+  id: string;
+  input: string;
+  loading: boolean;
+  result?: TesterGenerateSpeechResult;
+  error?: string;
+}
+
+const IMAGE_SIZE_OPTIONS = [
+  'auto',
+  '1024x1024',
+  '1024x1792',
+  '1792x1024',
+  '512x512',
+] as const;
+
+const TTS_VOICE_PRESETS = [
+  'alloy',
+  'nova',
+  'shimmer',
+  'echo',
+  'onyx',
+  'fable',
+  'ash',
+  'coral',
+  'sage',
+  'Cherry',
+  'Kore',
+  'af_heart',
+] as const;
+
+const TTS_FORMATS: readonly TtsOutputFormat[] = [
+  'mp3',
+  'wav',
+  'opus',
+  'aac',
+  'flac',
+];
+
+const TTS_SPEED_OPTIONS = ['0.75', '1.0', '1.25', '1.5', '2.0'] as const;
+
+function inferDefaultTtsVoice(
+  modelId: string | null,
+  protocol: ProtocolKind,
+): string {
+  if (protocol === 'geminiNative') return 'Kore';
+  const lower = (modelId ?? '').toLowerCase();
+  if (lower.includes('qwen') && lower.includes('tts')) return 'Cherry';
+  if (lower.includes('kokoro')) return 'af_heart';
+  return 'alloy';
+}
+
+function detectInitialPlaygroundMode(
+  modelId: string | null,
+  capabilities?: CapabilityBadge[],
+): PlaygroundModality {
+  if (
+    capabilities?.some((b) => b.capability === 'tts' && b.source !== 'failed')
+  ) {
+    return 'tts';
+  }
+  if (
+    capabilities?.some(
+      (b) => b.capability === 'imageGen' && b.source !== 'failed',
+    )
+  ) {
+    return 'image';
+  }
+  if (modelId && isTtsModelId(modelId)) return 'tts';
+  if (modelId && isImageGenModelId(modelId)) return 'image';
+  return 'chat';
+}
+
+function formatMediaBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function makeMediaRunId(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  return `media-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 type ReasoningEffortOption = 'default' | ReasoningEffort;
@@ -139,6 +246,7 @@ export interface ModelInspectorDrawerProps {
   ephemeralApiKey: string | null;
   keyMasked: string | null;
   probeResult: ProbeModelResult | null;
+  modelCapabilities?: CapabilityBadge[];
   /**
    * Wire-client identity override (User-Agent) for playground chat;
    * `null` = the honest ModelProbe default.
@@ -164,6 +272,7 @@ export function ModelInspectorDrawer({
   ephemeralApiKey,
   keyMasked,
   probeResult,
+  modelCapabilities,
   clientIdentity = null,
   onStepModel,
   canStepPrev = false,
@@ -187,6 +296,24 @@ export function ModelInspectorDrawer({
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
   const [catalogSpec, setCatalogSpec] = useState<CatalogModel | null>(null);
+  const [playgroundMode, setPlaygroundMode] = useState<PlaygroundModality>(() =>
+    detectInitialPlaygroundMode(modelId, modelCapabilities),
+  );
+  // Image Generation playground state
+  const [imageDraft, setImageDraft] = useState('');
+  const [imageSize, setImageSize] = useState<string>('auto');
+  const [imageItems, setImageItems] = useState<ImagePlaygroundItem[]>([]);
+  // TTS Speech playground state
+  const [ttsDraft, setTtsDraft] = useState('');
+  const [ttsVoiceSelect, setTtsVoiceSelect] = useState<string>(() =>
+    inferDefaultTtsVoice(modelId, protocol),
+  );
+  const [ttsCustomVoice, setTtsCustomVoice] = useState('');
+  const [ttsFormat, setTtsFormat] = useState<TtsOutputFormat>('mp3');
+  const [ttsSpeed, setTtsSpeed] = useState<string>('1.0');
+  const [ttsItems, setTtsItems] = useState<TtsPlaygroundItem[]>([]);
+  const [mediaRunning, setMediaRunning] = useState(false);
+  const mediaRunIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // The current stream. Events from any other (stale) session are ignored.
   const sessionRef = useRef<StreamSession | null>(null);
@@ -266,18 +393,42 @@ export function ModelInspectorDrawer({
     [flushSession],
   );
 
+  const cancelActiveMedia = useCallback(() => {
+    const rid = mediaRunIdRef.current;
+    if (!rid) return;
+    mediaRunIdRef.current = null;
+    void getIpc()
+      .testerCancelProbe({ runId: rid })
+      .catch(() => {
+        /* already finished */
+      });
+    setMediaRunning(false);
+  }, []);
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, modelId, open]);
 
+  const modelCapabilitiesRef = useRef(modelCapabilities);
+  modelCapabilitiesRef.current = modelCapabilities;
+
   useEffect(() => {
-    // Switching to a different model (or closing): stop the old stream so its
-    // deltas cannot land in the new model's conversation, then reset chat.
+    // Switching to a different model (or closing): stop old streams/media runs
+    // and reset playground state to match the new model's primary modality.
     cancelActiveStream({ keepPartial: false });
+    cancelActiveMedia();
     setEntries([]);
     setTelemetry(null);
     setDraft('');
-  }, [modelId, cancelActiveStream]);
+    setImageItems([]);
+    setImageDraft('');
+    setTtsItems([]);
+    setTtsDraft('');
+    setPlaygroundMode(
+      detectInitialPlaygroundMode(modelId, modelCapabilitiesRef.current),
+    );
+    setTtsVoiceSelect(inferDefaultTtsVoice(modelId, protocol));
+  }, [modelId, protocol, cancelActiveStream, cancelActiveMedia]);
 
   useEffect(() => {
     if (!open || !modelId) {
@@ -303,8 +454,11 @@ export function ModelInspectorDrawer({
   }, [open, modelId, baseUrl, vendorHint]);
 
   useEffect(
-    () => () => cancelActiveStream({ keepPartial: false }),
-    [cancelActiveStream],
+    () => () => {
+      cancelActiveStream({ keepPartial: false });
+      cancelActiveMedia();
+    },
+    [cancelActiveStream, cancelActiveMedia],
   );
 
   useEffect(() => {
@@ -312,7 +466,7 @@ export function ModelInspectorDrawer({
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [entries]);
+  }, [entries, imageItems, ttsItems]);
 
   const stopStream = () => {
     cancelActiveStream({ keepPartial: true });
@@ -469,6 +623,121 @@ export function ModelInspectorDrawer({
     }
   };
 
+  const runImageGeneration = async (promptOverride?: string) => {
+    if (!modelId || mediaRunning) return;
+    const prompt = (promptOverride ?? imageDraft).trim();
+    if (!prompt) return;
+
+    const itemId = `img-${Date.now()}`;
+    const runId = makeMediaRunId();
+    mediaRunIdRef.current = runId;
+    setMediaRunning(true);
+    if (!promptOverride) setImageDraft('');
+    const chosenSize = imageSize === 'auto' ? null : imageSize;
+    setImageItems((prev) => [
+      ...prev,
+      { id: itemId, prompt, size: chosenSize, loading: true },
+    ]);
+
+    try {
+      const res = await getIpc().testerGenerateImage({
+        baseUrl,
+        rawUrlMode,
+        auth,
+        protocol,
+        model: modelId,
+        prompt,
+        size: chosenSize,
+        clientIdentity,
+        runId,
+      });
+      if (mediaRunIdRef.current !== runId) return;
+      mediaRunIdRef.current = null;
+      setMediaRunning(false);
+      setImageItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId ? { ...it, loading: false, result: res } : it,
+        ),
+      );
+    } catch (err) {
+      const wasActive = mediaRunIdRef.current === runId;
+      if (wasActive) {
+        mediaRunIdRef.current = null;
+        setMediaRunning(false);
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      setImageItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId
+            ? { ...it, loading: false, error: wasActive ? msg : 'Cancelled' }
+            : it,
+        ),
+      );
+    }
+  };
+
+  const runTtsSynthesis = async (textOverride?: string) => {
+    if (!modelId || mediaRunning) return;
+    const text = (textOverride ?? ttsDraft).trim();
+    if (!text) return;
+
+    const itemId = `tts-${Date.now()}`;
+    const runId = makeMediaRunId();
+    mediaRunIdRef.current = runId;
+    setMediaRunning(true);
+    if (!textOverride) setTtsDraft('');
+    const effectiveVoice =
+      ttsVoiceSelect === '__custom__'
+        ? ttsCustomVoice.trim() || null
+        : ttsVoiceSelect;
+    const parsedSpeed = Number(ttsSpeed);
+    const speedVal =
+      Number.isFinite(parsedSpeed) && parsedSpeed !== 1.0 ? parsedSpeed : null;
+
+    setTtsItems((prev) => [
+      ...prev,
+      { id: itemId, input: text, loading: true },
+    ]);
+
+    try {
+      const res = await getIpc().testerGenerateSpeech({
+        baseUrl,
+        rawUrlMode,
+        auth,
+        protocol,
+        model: modelId,
+        input: text,
+        voice: effectiveVoice,
+        responseFormat: ttsFormat,
+        speed: speedVal,
+        clientIdentity,
+        runId,
+      });
+      if (mediaRunIdRef.current !== runId) return;
+      mediaRunIdRef.current = null;
+      setMediaRunning(false);
+      setTtsItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId ? { ...it, loading: false, result: res } : it,
+        ),
+      );
+    } catch (err) {
+      const wasActive = mediaRunIdRef.current === runId;
+      if (wasActive) {
+        mediaRunIdRef.current = null;
+        setMediaRunning(false);
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      setTtsItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId
+            ? { ...it, loading: false, error: wasActive ? msg : 'Cancelled' }
+            : it,
+        ),
+      );
+    }
+  };
+
   const copyCurl = () => {
     if (!modelId) return;
     void copyClientSnippetViaBackend(
@@ -480,6 +749,7 @@ export function ModelInspectorDrawer({
         apiKey: ephemeralApiKey,
         keyMasked,
         modelId,
+        modality: playgroundMode,
       },
       auth,
     )
@@ -666,8 +936,18 @@ export function ModelInspectorDrawer({
               onClick={() => setTab('playground')}
               className="seg-item px-2.5 text-[11.5px]"
             >
-              <MessageSquare className="h-3 w-3" />
-              {t('lab.drawer.tabPlayground')}
+              {playgroundMode === 'image' ? (
+                <ImageIcon className="h-3 w-3" />
+              ) : playgroundMode === 'tts' ? (
+                <Volume2 className="h-3 w-3" />
+              ) : (
+                <MessageSquare className="h-3 w-3" />
+              )}
+              {playgroundMode === 'image'
+                ? t('lab.drawer.tabPlaygroundImage')
+                : playgroundMode === 'tts'
+                  ? t('lab.drawer.tabPlaygroundTts')
+                  : t('lab.drawer.tabPlayground')}
             </button>
             <button
               type="button"
@@ -716,195 +996,628 @@ export function ModelInspectorDrawer({
 
       {tab === 'playground' ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Compact controls */}
-          <div className="space-y-2 border-b border-border/50 px-4 py-2.5 text-[11.5px]">
-            <Input
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              placeholder={t('lab.drawer.systemPromptPlaceholder')}
-              aria-label={t('lab.drawer.systemPrompt')}
-              className="h-7 bg-background/60 text-[11.5px]"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <span>{t('lab.drawer.temperature')}</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={2}
-                  step={0.1}
-                  value={temperature}
-                  onChange={(e) => setTemperature(e.target.value)}
-                  className="h-6 w-14 rounded-md border border-border/70 bg-background/60 px-1.5 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </label>
+          {/* Modality switcher bar (Chat / Image / TTS) */}
+          <div className="flex items-center justify-between gap-2 border-b border-border/45 bg-foreground/[0.015] px-4 py-1.5">
+            <div
+              role="group"
+              aria-label={t('lab.drawer.modeAria')}
+              className="seg-track"
+            >
+              <button
+                type="button"
+                data-active={playgroundMode === 'chat'}
+                aria-pressed={playgroundMode === 'chat'}
+                onClick={() => setPlaygroundMode('chat')}
+                className="seg-item px-2 py-0.5 text-[11px]"
+              >
+                <MessageSquare className="h-3 w-3" />
+                {t('lab.drawer.modeChat')}
+              </button>
+              <button
+                type="button"
+                data-active={playgroundMode === 'image'}
+                aria-pressed={playgroundMode === 'image'}
+                onClick={() => setPlaygroundMode('image')}
+                className="seg-item px-2 py-0.5 text-[11px]"
+              >
+                <ImageIcon className="h-3 w-3" />
+                {t('lab.drawer.modeImage')}
+              </button>
+              <button
+                type="button"
+                data-active={playgroundMode === 'tts'}
+                aria-pressed={playgroundMode === 'tts'}
+                onClick={() => setPlaygroundMode('tts')}
+                className="seg-item px-2 py-0.5 text-[11px]"
+              >
+                <Volume2 className="h-3 w-3" />
+                {t('lab.drawer.modeTts')}
+              </button>
+            </div>
 
-              <div className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <Brain
-                  className={cn(
-                    'h-3.5 w-3.5 transition-colors',
-                    reasoningEffort !== 'default' &&
-                      reasoningEffort !== 'off' &&
-                      reasoningEffort !== 'none' &&
-                      'text-primary',
-                  )}
-                />
-                <span>{t('lab.drawer.reasoning')}</span>
-                <Select
-                  value={reasoningEffort}
-                  onValueChange={(v) =>
-                    setReasoningEffort(v as ReasoningEffortOption)
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={t('lab.drawer.reasoningEffort')}
-                    className="h-6 w-auto min-w-[96px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 text-[11px] text-foreground"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="end">
-                    {REASONING_EFFORT_OPTIONS.map((opt) => (
-                      <SelectItem
-                        key={opt.value}
-                        value={opt.value}
-                        className="text-[12px]"
-                      >
-                        {t(opt.labelKey)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {entries.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
+            {((playgroundMode === 'chat' && entries.length > 0) ||
+              (playgroundMode === 'image' && imageItems.length > 0) ||
+              (playgroundMode === 'tts' && ttsItems.length > 0)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (playgroundMode === 'chat') {
                     stopStream();
                     setEntries([]);
                     setTelemetry(null);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-                >
-                  <Eraser className="h-3 w-3" />
-                  {t('common.clear')}
-                </button>
-              )}
-            </div>
+                  } else if (playgroundMode === 'image') {
+                    cancelActiveMedia();
+                    setImageItems([]);
+                  } else {
+                    cancelActiveMedia();
+                    setTtsItems([]);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+              >
+                <Eraser className="h-3 w-3" />
+                {t('common.clear')}
+              </button>
+            )}
           </div>
 
-          {/* Message transcript */}
-          <div
-            ref={scrollRef}
-            className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
-          >
-            {entries.length === 0 ? (
-              <div className="py-10 text-center text-[12px] text-muted-foreground">
-                {t('lab.drawer.playgroundEmpty')}
-              </div>
-            ) : (
-              entries.map((entry) => (
-                <div
-                  key={entry.id}
-                  className={cn(
-                    'rounded-lg px-3 py-2 text-[12px] leading-relaxed',
-                    entry.role === 'user'
-                      ? 'ml-8 bg-primary text-primary-foreground'
-                      : 'mr-3 border border-border bg-background text-foreground',
-                  )}
-                >
-                  {entry.reasoning && (
-                    <details className="mb-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                      <summary className="cursor-pointer font-medium select-none">
-                        {t('lab.drawer.thinkingTrace')}
-                      </summary>
-                      <MarkdownContent
-                        content={entry.reasoning}
-                        className="mt-1.5 space-y-1.5 text-[11px] text-muted-foreground"
-                      />
-                    </details>
-                  )}
-                  {entry.error ? (
-                    <div className="flex items-start gap-1.5 text-status-dead">
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span className="break-words">{entry.error}</span>
-                    </div>
-                  ) : entry.content ? (
-                    entry.role === 'assistant' ? (
-                      <MarkdownContent content={entry.content} />
-                    ) : (
-                      <div className="whitespace-pre-wrap break-words">
-                        {entry.content}
-                      </div>
-                    )
-                  ) : streaming ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                  ) : (
-                    ''
-                  )}
+          {playgroundMode === 'image' ? (
+            <>
+              {/* Image Generation Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-4 py-2 text-[11.5px]">
+                <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>{t('lab.drawer.imageSize')}</span>
+                  <Select value={imageSize} onValueChange={setImageSize}>
+                    <SelectTrigger
+                      aria-label={t('lab.drawer.imageSize')}
+                      className="h-6 w-auto min-w-[112px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 font-mono text-[11px] text-foreground"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {IMAGE_SIZE_OPTIONS.map((sz) => (
+                        <SelectItem
+                          key={sz}
+                          value={sz}
+                          className="font-mono text-[12px]"
+                        >
+                          {sz === 'auto' ? t('lab.drawer.imageSizeAuto') : sz}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-              ))
-            )}
-          </div>
-
-          {/* Telemetry footer + composer */}
-          <div className="border-t border-border/60 px-4 py-3 space-y-2">
-            {telemetry && (
-              <div className="tabular flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-muted-foreground">
-                <span>TTFT {formatLatencyMs(telemetry.ttftMs)}</span>
-                {telemetry.totalMs !== null && (
-                  <span>Total {formatLatencyMs(telemetry.totalMs)}</span>
-                )}
-                {telemetry.tokensPerSec !== null && (
-                  <span>{telemetry.tokensPerSec.toFixed(1)} tok/s</span>
-                )}
-                {telemetry.returnedModel &&
-                  telemetry.returnedModel !== modelId && (
-                    <span className="text-status-cooling">
-                      → {telemetry.returnedModel}
-                    </span>
-                  )}
               </div>
-            )}
 
-            <form
-              className="flex items-center gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendMessage();
-              }}
-            >
-              <Input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={t('lab.drawer.chatPlaceholder')}
-                aria-label={t('lab.drawer.chatPlaceholder')}
-                className="h-8 flex-1 px-2.5 text-[12px]"
-              />
-              {streaming || activeRunId ? (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="icon"
-                  className="h-8 w-8 shrink-0"
-                  onClick={stopStream}
-                  aria-label={t('lab.models.stop')}
+              {/* Image Gallery Canvas */}
+              <div
+                ref={scrollRef}
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3"
+              >
+                {imageItems.length === 0 ? (
+                  <div className="space-y-3 py-8 text-center">
+                    <p className="px-2 text-[12px] text-muted-foreground">
+                      {t('lab.drawer.imageEmpty')}
+                    </p>
+                    <div className="flex flex-col gap-1.5 px-2">
+                      {[
+                        t('lab.drawer.imageSample1'),
+                        t('lab.drawer.imageSample2'),
+                      ].map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          disabled={mediaRunning}
+                          onClick={() => void runImageGeneration(sample)}
+                          className="rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-left text-[11.5px] text-foreground/90 transition-colors hover:border-primary/40 hover:bg-primary/[0.05] disabled:opacity-50"
+                        >
+                          <Sparkles className="mr-1.5 inline h-3 w-3 text-rose-500" />
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  imageItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="overflow-hidden rounded-xl border border-border/75 bg-background/85 shadow-sm"
+                    >
+                      <div className="border-b border-border/50 bg-foreground/[0.02] px-3 py-2 text-[11.5px] text-foreground/90">
+                        {item.prompt}
+                      </div>
+                      <div className="p-3">
+                        {item.loading ? (
+                          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-12 text-[11.5px] text-muted-foreground">
+                            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                            <span>{t('lab.drawer.imageGenerating')}</span>
+                          </div>
+                        ) : item.error ? (
+                          <div className="flex items-start gap-1.5 text-[12px] text-status-dead">
+                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="break-words">{item.error}</span>
+                          </div>
+                        ) : item.result ? (
+                          <div className="space-y-2.5">
+                            <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+                              <img
+                                src={item.result.dataUri}
+                                alt={item.prompt}
+                                className="mx-auto max-h-[340px] w-auto object-contain"
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-muted-foreground">
+                              <span>
+                                {item.result.format}
+                                {item.result.width && item.result.height
+                                  ? ` · ${item.result.width}×${item.result.height}`
+                                  : ''}
+                                {' · '}
+                                {formatMediaBytes(item.result.byteLength)}
+                                {' · '}
+                                {formatLatencyMs(item.result.totalMs)}
+                              </span>
+                              <a
+                                href={item.result.dataUri}
+                                download={`${modelId.replace(/[^a-zA-Z0-9._-]/g, '_')}-${item.id}.${item.result.format.toLowerCase() === 'jpeg' ? 'jpg' : item.result.format.toLowerCase()}`}
+                                className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 font-sans text-[11px] text-foreground hover:border-primary/40 hover:text-primary"
+                              >
+                                <Download className="h-3 w-3" />
+                                {t('lab.drawer.imageDownload')}
+                              </a>
+                            </div>
+                            {item.result.revisedPrompt &&
+                              item.result.revisedPrompt !== item.prompt && (
+                                <details className="rounded-lg bg-foreground/[0.04] px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                                  <summary className="cursor-pointer font-medium select-none">
+                                    {t('lab.drawer.imageRevisedPrompt')}
+                                  </summary>
+                                  <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed">
+                                    {item.result.revisedPrompt}
+                                  </p>
+                                </details>
+                              )}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Image Prompt Composer */}
+              <div className="border-t border-border/60 px-4 py-3">
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runImageGeneration();
+                  }}
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="icon"
-                  disabled={!draft.trim()}
-                  className="h-8 w-8 shrink-0"
-                  aria-label={t('lab.drawer.send')}
+                  <Input
+                    value={imageDraft}
+                    onChange={(e) => setImageDraft(e.target.value)}
+                    placeholder={t('lab.drawer.imagePlaceholder')}
+                    aria-label={t('lab.drawer.imagePlaceholder')}
+                    className="h-8 flex-1 px-2.5 text-[12px]"
+                  />
+                  {mediaRunning ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon"
+                      className="h-8 w-8 shrink-0"
+                      onClick={cancelActiveMedia}
+                      aria-label={t('lab.models.stop')}
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!imageDraft.trim()}
+                      className="h-8 shrink-0 gap-1 px-2.5 text-[11.5px]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {t('lab.drawer.imageGenerate')}
+                    </Button>
+                  )}
+                </form>
+              </div>
+            </>
+          ) : playgroundMode === 'tts' ? (
+            <>
+              {/* TTS Voice / Format / Speed Controls */}
+              <div className="space-y-2 border-b border-border/50 px-4 py-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span>{t('lab.drawer.ttsVoice')}</span>
+                    <Select
+                      value={ttsVoiceSelect}
+                      onValueChange={setTtsVoiceSelect}
+                    >
+                      <SelectTrigger
+                        aria-label={t('lab.drawer.ttsVoice')}
+                        className="h-6 w-auto min-w-[94px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 font-mono text-[11px] text-foreground"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TTS_VOICE_PRESETS.map((v) => (
+                          <SelectItem
+                            key={v}
+                            value={v}
+                            className="font-mono text-[12px]"
+                          >
+                            {v}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="__custom__" className="text-[12px]">
+                          {t('lab.drawer.ttsVoiceCustom')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span>{t('lab.drawer.ttsFormat')}</span>
+                    <Select
+                      value={ttsFormat}
+                      onValueChange={(v) => setTtsFormat(v as TtsOutputFormat)}
+                    >
+                      <SelectTrigger
+                        aria-label={t('lab.drawer.ttsFormat')}
+                        className="h-6 w-auto min-w-[72px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 font-mono text-[11px] uppercase text-foreground"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TTS_FORMATS.map((fmt) => (
+                          <SelectItem
+                            key={fmt}
+                            value={fmt}
+                            className="font-mono text-[12px] uppercase"
+                          >
+                            {fmt.toUpperCase()}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span>{t('lab.drawer.ttsSpeed')}</span>
+                    <Select value={ttsSpeed} onValueChange={setTtsSpeed}>
+                      <SelectTrigger
+                        aria-label={t('lab.drawer.ttsSpeed')}
+                        className="h-6 w-auto min-w-[66px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 font-mono text-[11px] text-foreground"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TTS_SPEED_OPTIONS.map((spd) => (
+                          <SelectItem
+                            key={spd}
+                            value={spd}
+                            className="font-mono text-[12px]"
+                          >
+                            {spd}x
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {ttsVoiceSelect === '__custom__' && (
+                  <Input
+                    value={ttsCustomVoice}
+                    onChange={(e) => setTtsCustomVoice(e.target.value)}
+                    placeholder={t('lab.drawer.ttsVoiceCustomPlaceholder')}
+                    aria-label={t('lab.drawer.ttsVoiceCustomPlaceholder')}
+                    className="h-7 bg-background/60 font-mono text-[11.5px]"
+                  />
+                )}
+              </div>
+
+              {/* TTS Synthesized Audio Stream */}
+              <div
+                ref={scrollRef}
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3"
+              >
+                {ttsItems.length === 0 ? (
+                  <div className="space-y-3 py-8 text-center">
+                    <p className="px-2 text-[12px] text-muted-foreground">
+                      {t('lab.drawer.ttsEmpty')}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={mediaRunning}
+                      onClick={() =>
+                        void runTtsSynthesis(t('lab.drawer.ttsSampleText'))
+                      }
+                      className="h-7 gap-1.5 px-3 text-[11.5px]"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-fuchsia-500" />
+                      {t('lab.drawer.ttsSampleBtn')}
+                    </Button>
+                  </div>
+                ) : (
+                  ttsItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="overflow-hidden rounded-xl border border-border/75 bg-background/85 shadow-sm"
+                    >
+                      <div className="border-b border-border/50 bg-foreground/[0.02] px-3 py-2 text-[11.5px] text-foreground/90">
+                        {item.input}
+                      </div>
+                      <div className="p-3">
+                        {item.loading ? (
+                          <div className="flex items-center gap-2 py-3 text-[11.5px] text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                            <span>{t('lab.drawer.ttsSynthesizing')}</span>
+                          </div>
+                        ) : item.error ? (
+                          <div className="flex items-start gap-1.5 text-[12px] text-status-dead">
+                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="break-words">{item.error}</span>
+                          </div>
+                        ) : item.result ? (
+                          <div className="space-y-2">
+                            <audio
+                              controls
+                              autoPlay
+                              src={item.result.dataUri}
+                              aria-label={item.input}
+                              className="h-9 w-full"
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-muted-foreground">
+                              <span>
+                                {item.result.format} ·{' '}
+                                {formatMediaBytes(item.result.byteLength)} ·{' '}
+                                {item.result.voiceUsed} · TTFT{' '}
+                                {formatLatencyMs(item.result.ttftMs)} /{' '}
+                                {formatLatencyMs(item.result.totalMs)}
+                              </span>
+                              <a
+                                href={item.result.dataUri}
+                                download={`${modelId.replace(/[^a-zA-Z0-9._-]/g, '_')}-${item.id}.${item.result.format.toLowerCase()}`}
+                                className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 font-sans text-[11px] text-foreground hover:border-primary/40 hover:text-primary"
+                              >
+                                <Download className="h-3 w-3" />
+                                {t('lab.drawer.ttsDownload')}
+                              </a>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* TTS Composer */}
+              <div className="border-t border-border/60 px-4 py-3">
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runTtsSynthesis();
+                  }}
                 >
-                  <Send className="h-3.5 w-3.5" />
-                </Button>
-              )}
-            </form>
-          </div>
+                  <Input
+                    value={ttsDraft}
+                    onChange={(e) => setTtsDraft(e.target.value)}
+                    placeholder={t('lab.drawer.ttsPlaceholder')}
+                    aria-label={t('lab.drawer.ttsPlaceholder')}
+                    className="h-8 flex-1 px-2.5 text-[12px]"
+                  />
+                  {mediaRunning ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon"
+                      className="h-8 w-8 shrink-0"
+                      onClick={cancelActiveMedia}
+                      aria-label={t('lab.models.stop')}
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!ttsDraft.trim()}
+                      className="h-8 shrink-0 gap-1 px-2.5 text-[11.5px]"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      {t('lab.drawer.ttsSynthesize')}
+                    </Button>
+                  )}
+                </form>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Compact chat controls */}
+              <div className="space-y-2 border-b border-border/50 px-4 py-2.5 text-[11.5px]">
+                <Input
+                  value={systemPrompt}
+                  onChange={(e) => setSystemPrompt(e.target.value)}
+                  placeholder={t('lab.drawer.systemPromptPlaceholder')}
+                  aria-label={t('lab.drawer.systemPrompt')}
+                  className="h-7 bg-background/60 text-[11.5px]"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span>{t('lab.drawer.temperature')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      value={temperature}
+                      onChange={(e) => setTemperature(e.target.value)}
+                      className="h-6 w-14 rounded-md border border-border/70 bg-background/60 px-1.5 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </label>
+
+                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <Brain
+                      className={cn(
+                        'h-3.5 w-3.5 transition-colors',
+                        reasoningEffort !== 'default' &&
+                          reasoningEffort !== 'off' &&
+                          reasoningEffort !== 'none' &&
+                          'text-primary',
+                      )}
+                    />
+                    <span>{t('lab.drawer.reasoning')}</span>
+                    <Select
+                      value={reasoningEffort}
+                      onValueChange={(v) =>
+                        setReasoningEffort(v as ReasoningEffortOption)
+                      }
+                    >
+                      <SelectTrigger
+                        aria-label={t('lab.drawer.reasoningEffort')}
+                        className="h-6 w-auto min-w-[96px] gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-0 text-[11px] text-foreground"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {REASONING_EFFORT_OPTIONS.map((opt) => (
+                          <SelectItem
+                            key={opt.value}
+                            value={opt.value}
+                            className="text-[12px]"
+                          >
+                            {t(opt.labelKey)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Message transcript */}
+              <div
+                ref={scrollRef}
+                className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
+              >
+                {entries.length === 0 ? (
+                  <div className="py-10 text-center text-[12px] text-muted-foreground">
+                    {t('lab.drawer.playgroundEmpty')}
+                  </div>
+                ) : (
+                  entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        'rounded-lg px-3 py-2 text-[12px] leading-relaxed',
+                        entry.role === 'user'
+                          ? 'ml-8 bg-primary text-primary-foreground'
+                          : 'mr-3 border border-border bg-background text-foreground',
+                      )}
+                    >
+                      {entry.reasoning && (
+                        <details className="mb-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          <summary className="cursor-pointer font-medium select-none">
+                            {t('lab.drawer.thinkingTrace')}
+                          </summary>
+                          <MarkdownContent
+                            content={entry.reasoning}
+                            className="mt-1.5 space-y-1.5 text-[11px] text-muted-foreground"
+                          />
+                        </details>
+                      )}
+                      {entry.error ? (
+                        <div className="flex items-start gap-1.5 text-status-dead">
+                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span className="break-words">{entry.error}</span>
+                        </div>
+                      ) : entry.content ? (
+                        entry.role === 'assistant' ? (
+                          <MarkdownContent content={entry.content} />
+                        ) : (
+                          <div className="whitespace-pre-wrap break-words">
+                            {entry.content}
+                          </div>
+                        )
+                      ) : streaming ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                      ) : (
+                        ''
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Telemetry footer + composer */}
+              <div className="border-t border-border/60 px-4 py-3 space-y-2">
+                {telemetry && (
+                  <div className="tabular flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-muted-foreground">
+                    <span>TTFT {formatLatencyMs(telemetry.ttftMs)}</span>
+                    {telemetry.totalMs !== null && (
+                      <span>Total {formatLatencyMs(telemetry.totalMs)}</span>
+                    )}
+                    {telemetry.tokensPerSec !== null && (
+                      <span>{telemetry.tokensPerSec.toFixed(1)} tok/s</span>
+                    )}
+                    {telemetry.returnedModel &&
+                      telemetry.returnedModel !== modelId && (
+                        <span className="text-status-cooling">
+                          → {telemetry.returnedModel}
+                        </span>
+                      )}
+                  </div>
+                )}
+
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendMessage();
+                  }}
+                >
+                  <Input
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={t('lab.drawer.chatPlaceholder')}
+                    aria-label={t('lab.drawer.chatPlaceholder')}
+                    className="h-8 flex-1 px-2.5 text-[12px]"
+                  />
+                  {streaming || activeRunId ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon"
+                      className="h-8 w-8 shrink-0"
+                      onClick={stopStream}
+                      aria-label={t('lab.models.stop')}
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      size="icon"
+                      disabled={!draft.trim()}
+                      className="h-8 w-8 shrink-0"
+                      aria-label={t('lab.drawer.send')}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </form>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         /* Inspect Tab */

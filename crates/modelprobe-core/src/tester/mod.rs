@@ -5,6 +5,7 @@
 
 pub mod active_probes;
 pub mod capabilities;
+pub mod media;
 pub mod models_catalog;
 pub mod parser;
 pub mod protocols;
@@ -19,7 +20,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub use active_probes::run_active_probes;
-pub use capabilities::{infer_capabilities, should_skip_batch_by_default};
+pub use capabilities::{
+    infer_capabilities, is_image_gen_name, is_tts_name, should_skip_batch_by_default,
+};
+pub use media::{
+    default_tts_voice, generate_image, generate_speech, GenerateImageRequest, GenerateImageResult,
+    GenerateSpeechRequest, GenerateSpeechResult, TtsOutputFormat,
+};
 pub use models_catalog::{
     global_catalog, set_global_catalog, CatalogModel, CatalogProvider, CatalogSource,
     CompactCatalogSnapshot, ModelsCatalog, ModelsCatalogMeta, ModelsCatalogRecommendations,
@@ -315,6 +322,7 @@ pub enum CapabilityKey {
     Embedding,
     Rerank,
     ImageGen,
+    Tts,
 }
 
 impl CapabilityKey {
@@ -329,6 +337,7 @@ impl CapabilityKey {
             Self::Embedding => "📐",
             Self::Rerank => "🔀",
             Self::ImageGen => "🎨",
+            Self::Tts => "🔊",
         }
     }
 }

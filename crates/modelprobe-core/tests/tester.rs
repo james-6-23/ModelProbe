@@ -17,13 +17,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
+use modelprobe_core::tester::active_probes::RED_16X16_PNG_BASE64;
 use modelprobe_core::tester::{
-    build_tester_http_client, chat_stream, detect_endpoint, mask_api_key, parse_endpoint_input,
-    probe_model, run_active_probes, run_probe_batch, BatchProbeOptions, CapabilityKey, ChatMessage,
-    ChatRole, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest, EndpointAuth,
+    build_tester_http_client, chat_stream, detect_endpoint, generate_image, generate_speech,
+    mask_api_key, parse_endpoint_input, probe_model, run_active_probes, run_probe_batch,
+    BatchProbeOptions, CapabilityKey, ChatMessage, ChatRole, ChatStreamEvent, ChatStreamRequest,
+    DetectEndpointRequest, EndpointAuth, GenerateImageRequest, GenerateSpeechRequest,
     ParsedEndpointInput, ProbeErrorCategory, ProbeModelRequest, ProbeModelStatus, ProbeProfile,
     ProbeProgressObserver, ProtocolDetectionStatus, ProtocolKind, SecretString, TesterProbePhase,
-    TesterProbeProgress,
+    TesterProbeProgress, TtsOutputFormat,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -1815,4 +1817,251 @@ async fn client_identity_override_replaces_the_user_agent_on_the_wire() {
             .is_some_and(|ua| ua == "claude-cli/2.1.337"),
         "inspector request_headers must display the spoofed UA"
     );
+}
+
+#[tokio::test]
+async fn probes_and_generates_images_and_tts_across_openai_and_gemini() {
+    // Valid ID3v2 + MP3 audio bytes
+    let mp3_bytes: Vec<u8> =
+        [b"ID3\x04\x00\x00\x00\x00\x00\x00".as_slice(), &[0x55u8; 64]].concat();
+    let mp3_for_route = mp3_bytes.clone();
+
+    let base = spawn_mock(
+        Router::new()
+            .route(
+                "/v1/images/generations",
+                post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if auth != "Bearer sk-media-secret-key123456" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({ "error": { "message": "invalid key" } })),
+                        )
+                            .into_response();
+                    }
+                    let model = body["model"].as_str().unwrap_or("");
+                    if model == "dall-e-3-html-fake" {
+                        return (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "text/html")],
+                            "<!DOCTYPE html><html><body>Fake 200 Login Page</body></html>",
+                        )
+                            .into_response();
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "created": 1700000000,
+                            "data": [{
+                                "b64_json": RED_16X16_PNG_BASE64,
+                                "revised_prompt": "A crisp red 16x16 icon"
+                            }]
+                        })),
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/v1/audio/speech",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                    let audio = mp3_for_route.clone();
+                    async move {
+                        let auth = headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        if auth != "Bearer sk-media-secret-key123456" {
+                            return (
+                                StatusCode::UNAUTHORIZED,
+                                Json(json!({ "error": { "message": "invalid key" } })),
+                            )
+                                .into_response();
+                        }
+                        if body["model"].as_str() == Some("tts-1-fake-html") {
+                            return (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, "text/html")],
+                                "<html><body>Gateway Error</body></html>",
+                            )
+                                .into_response();
+                        }
+                        (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "audio/mpeg")],
+                            Bytes::from(audio),
+                        )
+                            .into_response()
+                    }
+                }),
+            )
+            .route(
+                "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+                post(|Json(_body): Json<Value>| async move {
+                    // 320 bytes of raw 16-bit PCM encoded in base64 ("AAAA...")
+                    let pcm_b64 = "A".repeat(428);
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "candidates": [{
+                                "content": {
+                                    "parts": [{
+                                        "inlineData": {
+                                            "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                            "data": pcm_b64
+                                        }
+                                    }]
+                                }
+                            }]
+                        })),
+                    )
+                }),
+            ),
+    )
+    .await;
+
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+    let secret = Some(SecretString::new("sk-media-secret-key123456"));
+
+    // 1. Image Generation Probe (`gpt-image-1`) — even when endpoint protocol is AnthropicMessages,
+    //    `/v1/images/generations` authenticates via Bearer and verifies PNG 16x16 dimensions.
+    let img_probe = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::AnthropicMessages,
+            model_id: "gpt-image-1".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "en".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(img_probe.status, ProbeModelStatus::Passed);
+    assert!(
+        img_probe
+            .reply_preview
+            .as_deref()
+            .unwrap_or("")
+            .contains("PNG 16×16"),
+        "expected PNG 16x16 preview, got {:?}",
+        img_probe.reply_preview
+    );
+    assert!(
+        !img_probe
+            .response_body
+            .as_deref()
+            .unwrap_or("")
+            .contains("sk-media-secret"),
+        "response_body must never leak secret"
+    );
+
+    // 2. Interactive Image Generation (`generate_image`) returns verified data URI
+    let gen_img = generate_image(
+        &http,
+        GenerateImageRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "gpt-image-1".into(),
+            prompt: "Red icon".into(),
+            size: Some("1024x1024".into()),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await
+    .expect("generate_image succeeds");
+    assert_eq!(gen_img.format, "PNG");
+    assert_eq!(gen_img.width, Some(16));
+    assert_eq!(gen_img.height, Some(16));
+    assert!(gen_img.data_uri.starts_with("data:image/png;base64,"));
+    assert_eq!(
+        gen_img.revised_prompt.as_deref(),
+        Some("A crisp red 16x16 icon")
+    );
+
+    // 3. Fake HTTP 200 HTML on image endpoint is caught as NonJsonHtml
+    let fake_img = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "dall-e-3-html-fake".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "en".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(fake_img.status, ProbeModelStatus::Failed);
+    assert_eq!(
+        fake_img.error_category,
+        Some(ProbeErrorCategory::NonJsonHtml)
+    );
+
+    // 4. OpenAI TTS Probe (`tts-1`) verifies MP3 magic header & measures TTFT
+    let tts_probe = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: secret.clone(),
+            protocol: ProtocolKind::OpenAiChat,
+            model_id: "tts-1".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(tts_probe.status, ProbeModelStatus::Passed);
+    assert!(tts_probe.ttft_ms.is_some());
+    assert!(
+        tts_probe
+            .reply_preview
+            .as_deref()
+            .unwrap_or("")
+            .contains("MP3"),
+        "expected MP3 preview, got {:?}",
+        tts_probe.reply_preview
+    );
+
+    // 5. Gemini Native TTS (`generate_speech`) wraps raw `audio/L16` PCM into playable WAV
+    let gem_speech = generate_speech(
+        &http,
+        GenerateSpeechRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: Some(SecretString::new("AIzaSyDummyGeminiTestKey123456")),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-2.5-flash-preview-tts".into(),
+            input: "Hello Gemini voice".into(),
+            voice: None,
+            response_format: Some(TtsOutputFormat::Wav),
+            speed: None,
+            client_identity: None,
+        },
+        cancel,
+    )
+    .await
+    .expect("Gemini TTS speech synthesis succeeds");
+    assert_eq!(gem_speech.format, "WAV");
+    assert_eq!(gem_speech.mime_type, "audio/wav");
+    assert_eq!(gem_speech.voice_used, "Kore");
+    assert!(gem_speech.data_uri.starts_with("data:audio/wav;base64,"));
 }

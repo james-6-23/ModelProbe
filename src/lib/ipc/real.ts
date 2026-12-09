@@ -29,6 +29,10 @@ import type {
   TesterClipboardPeek,
   TesterCopyReportArgs,
   TesterDetectEndpointArgs,
+  TesterGenerateImageArgs,
+  TesterGenerateImageResult,
+  TesterGenerateSpeechArgs,
+  TesterGenerateSpeechResult,
   ProbeHistoryPage,
   ProbeHistoryQuery,
   ProbeRunDetail,
@@ -84,6 +88,10 @@ export function createRealIpc(): IpcApi {
         onEvent: channel,
       });
     },
+    testerGenerateImage: (input: TesterGenerateImageArgs) =>
+      invoke<TesterGenerateImageResult>('tester_generate_image', { input }),
+    testerGenerateSpeech: (input: TesterGenerateSpeechArgs) =>
+      invoke<TesterGenerateSpeechResult>('tester_generate_speech', { input }),
     testerPeekClipboard: () =>
       invoke<TesterClipboardPeek>('tester_peek_clipboard'),
     testerConsumeClipboard: () =>

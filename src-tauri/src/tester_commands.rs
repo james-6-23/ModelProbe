@@ -9,13 +9,15 @@ use std::sync::{Arc, Mutex};
 
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
 use modelprobe_core::tester::{
-    chat_stream, detect_endpoint, extract_host, parse_endpoint_input, run_probe_batch,
-    BalanceSnapshot, BatchProbeOptions, CapabilityKey, CatalogModel, ChatMessage, ChatStreamEvent,
-    ChatStreamRequest, DetectEndpointRequest, DetectedEndpoint, EndpointAuth,
-    EndpointPresetSummary, ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput,
-    ProbeErrorCategory, ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus,
-    ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
-    TesterClipboardPeek, TesterProbeModelsResult,
+    chat_stream, detect_endpoint, extract_host, generate_image, generate_speech,
+    parse_endpoint_input, run_probe_batch, BalanceSnapshot, BatchProbeOptions, CapabilityKey,
+    CatalogModel, ChatMessage, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest,
+    DetectedEndpoint, EndpointAuth, EndpointPresetSummary, GenerateImageRequest,
+    GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult, ModelsCatalogMeta,
+    ModelsCatalogRecommendations, ParsedEndpointInput, ProbeErrorCategory, ProbeHistoryPage,
+    ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProbeRunDetail,
+    ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString, TesterClipboardPeek,
+    TesterProbeModelsResult, TtsOutputFormat,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -266,6 +268,46 @@ pub struct TesterChatStreamInput {
 #[serde(rename_all = "camelCase")]
 pub struct TesterChatStreamResult {
     pub run_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterGenerateImageInput {
+    pub base_url: String,
+    #[serde(default)]
+    pub raw_url_mode: bool,
+    pub auth: EndpointAuth,
+    pub protocol: ProtocolKind,
+    pub model: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub size: Option<String>,
+    #[serde(default)]
+    pub client_identity: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterGenerateSpeechInput {
+    pub base_url: String,
+    #[serde(default)]
+    pub raw_url_mode: bool,
+    pub auth: EndpointAuth,
+    pub protocol: ProtocolKind,
+    pub model: String,
+    pub input: String,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub response_format: Option<TtsOutputFormat>,
+    #[serde(default)]
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub client_identity: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -617,6 +659,77 @@ pub async fn tester_chat_stream(
     });
 
     Ok(TesterChatStreamResult { run_id })
+}
+
+fn sanitize_client_run_id(raw: Option<&str>) -> String {
+    raw.map(str::trim)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_generate_image(
+    shared: State<'_, Arc<Shared>>,
+    input: TesterGenerateImageInput,
+) -> Result<GenerateImageResult, String> {
+    let s = shared.inner().clone();
+    let run_id = sanitize_client_run_id(input.run_id.as_deref());
+    let (_guard, cancel_rx) = RunCleanupGuard::register(s.clone(), run_id);
+    let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
+    let http = s.tester_http();
+
+    generate_image(
+        &http,
+        GenerateImageRequest {
+            base_url: input.base_url,
+            raw_url_mode: input.raw_url_mode,
+            secret,
+            protocol: input.protocol,
+            model_id: input.model,
+            prompt: input.prompt,
+            size: input.size,
+            client_identity: normalize_client_identity(input.client_identity),
+        },
+        cancel_rx,
+    )
+    .await
+    .map_err(|e| ui(&s, e))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_generate_speech(
+    shared: State<'_, Arc<Shared>>,
+    input: TesterGenerateSpeechInput,
+) -> Result<GenerateSpeechResult, String> {
+    let s = shared.inner().clone();
+    let run_id = sanitize_client_run_id(input.run_id.as_deref());
+    let (_guard, cancel_rx) = RunCleanupGuard::register(s.clone(), run_id);
+    let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
+    let http = s.tester_http();
+
+    generate_speech(
+        &http,
+        GenerateSpeechRequest {
+            base_url: input.base_url,
+            raw_url_mode: input.raw_url_mode,
+            secret,
+            protocol: input.protocol,
+            model_id: input.model,
+            input: input.input,
+            voice: input.voice,
+            response_format: input.response_format,
+            speed: input.speed,
+            client_identity: normalize_client_identity(input.client_identity),
+        },
+        cancel_rx,
+    )
+    .await
+    .map_err(|e| ui(&s, e))
 }
 
 #[tauri::command]

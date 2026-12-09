@@ -23,6 +23,7 @@ export const CAPABILITY_EMOJI: Record<CapabilityKey, string> = {
   embedding: '📐',
   rerank: '🔀',
   imageGen: '🎨',
+  tts: '🔊',
 };
 
 const CAPABILITY_ORDER: readonly CapabilityKey[] = [
@@ -35,6 +36,7 @@ const CAPABILITY_ORDER: readonly CapabilityKey[] = [
   'embedding',
   'rerank',
   'imageGen',
+  'tts',
 ];
 
 export const API_KEY_PLACEHOLDER = '{{API_KEY}}';
