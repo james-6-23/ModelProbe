@@ -16,9 +16,16 @@ export default defineConfig({
   },
   plugins: [react()],
   resolve: {
-    alias: {
-      '@': path.resolve(import.meta.dirname, './src'),
-    },
+    alias: [
+      { find: '@', replacement: path.resolve(import.meta.dirname, './src') },
+      {
+        find: /^@lobehub\/ui(\/icons)?$/,
+        replacement: path.resolve(
+          import.meta.dirname,
+          './src/lib/lobeUiShim.tsx',
+        ),
+      },
+    ],
   },
   // Tauri prints its own output; don't let Vite wipe it.
   clearScreen: false,
@@ -36,5 +43,10 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    server: {
+      deps: {
+        inline: ['@lobehub/icons'],
+      },
+    },
   },
 });

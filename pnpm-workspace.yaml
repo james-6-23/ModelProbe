@@ -1,2 +1,10 @@
 allowBuilds:
   esbuild: true
+autoInstallPeers: false
+peerDependencyRules:
+  ignoreMissing:
+    - '@lobehub/ui'
+  allowedVersions:
+    '@lobehub/icons>react': '18'
+    '@lobehub/icons>react-dom': '18'
+    '@lobehub/icons>lucide-react': '0.542.0'

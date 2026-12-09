@@ -1,5 +1,6 @@
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { matchVendorIconId } from './BrandIcon';
+import { BrandIcon, matchVendorIconId, type BrandIconId } from './BrandIcon';
 
 describe('matchVendorIconId', () => {
   it('matches all supported channel presets and major AI vendors', () => {
@@ -32,6 +33,13 @@ describe('matchVendorIconId', () => {
     expect(matchVendorIconId('zai-2')).toBe('zai');
     expect(matchVendorIconId('https://opencode.ai/zen/go')).toBe('opencode');
     expect(matchVendorIconId('https://open.bigmodel.cn')).toBe('zhipu');
+    expect(matchVendorIconId('glm')).toBe('zhipu');
+    expect(matchVendorIconId('ChatGLM')).toBe('zhipu');
+    expect(matchVendorIconId('https://longcat.chat')).toBe('longcat');
+    expect(matchVendorIconId('antigravity')).toBe('antigravity');
+    expect(matchVendorIconId('https://ark.cn-beijing.volces.com')).toBe(
+      'volcengine',
+    );
     // `zai` must not match inside unrelated words.
     expect(matchVendorIconId('mosaic-relay')).toBeNull();
     expect(matchVendorIconId('https://integrate.api.nvidia.com')).toBe(
@@ -65,5 +73,32 @@ describe('matchVendorIconId', () => {
     expect(matchVendorIconId('my-company-relay')).toBeNull();
     expect(matchVendorIconId('https://maxai.example.com')).toBeNull();
     expect(matchVendorIconId('', null, undefined)).toBeNull();
+  });
+});
+
+describe('BrandIcon', () => {
+  it('renders @lobehub/icons SVG marks for previously monogrammed/fallback providers', () => {
+    const ids: BrandIconId[] = [
+      'zhipu',
+      'zai',
+      'cerebras',
+      'opencode',
+      'siliconflow',
+      'newapi',
+      'qwen',
+      'minimax',
+      'longcat',
+      'antigravity',
+    ];
+
+    for (const id of ids) {
+      const { container } = render(<BrandIcon icon={id} size={15} />);
+      const wrapper = container.querySelector(`[data-brand-icon="${id}"]`);
+      expect(wrapper, `expected wrapper for ${id}`).not.toBeNull();
+      expect(
+        wrapper?.querySelector('svg'),
+        `expected SVG mark for ${id}`,
+      ).not.toBeNull();
+    }
   });
 });

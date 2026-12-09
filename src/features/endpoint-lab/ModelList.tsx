@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Claude, DeepSeek, Gemini, Ollama, OpenAI } from '@lobehub/icons';
 import {
   AlertTriangle,
   ArrowDown,
@@ -12,7 +11,6 @@ import {
   ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
-  Cpu,
   FolderTree,
   KeyRound,
   Loader2,
@@ -30,6 +28,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { stripMarkdownPreview } from '@/components/MarkdownContent';
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -176,30 +175,6 @@ function parseManualModelIds(raw: string): string[] {
   return out;
 }
 
-function ModelFamilyIcon({ modelId }: { modelId: string }) {
-  const lower = modelId.toLowerCase();
-  if (lower.includes('claude') || lower.includes('anthropic')) {
-    return <Claude.Color size={14} />;
-  }
-  if (lower.includes('gemini') || lower.includes('gemma')) {
-    return <Gemini.Color size={14} />;
-  }
-  if (lower.includes('deepseek')) {
-    return <DeepSeek.Color size={14} />;
-  }
-  if (
-    lower.includes('gpt') ||
-    lower.includes('codex') ||
-    /^o[134]/.test(lower)
-  ) {
-    return <OpenAI size={14} />;
-  }
-  if (lower.includes('qwen') || lower.includes('llama')) {
-    return <Ollama size={14} />;
-  }
-  return <Cpu className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />;
-}
-
 function mergeCapabilityBadges(
   model: DiscoveredModel,
   result?: ProbeModelResult,
@@ -315,7 +290,7 @@ const ModelRow = memo(function ModelRow({
           })}
         />
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-[hsl(var(--surface-subtle))]">
-          <ModelFamilyIcon modelId={model.id} />
+          <ModelBrandIcon modelId={model.id} size={14} />
         </span>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <button
@@ -1872,8 +1847,9 @@ export function ModelList({
                             )}
                           />
                           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border border-border/70 bg-[hsl(var(--surface-subtle))]">
-                            <ModelFamilyIcon
+                            <ModelBrandIcon
                               modelId={group.models[0]?.id ?? group.rootFamily}
+                              size={14}
                             />
                           </span>
                           <span className="truncate font-mono text-[12px] font-semibold tracking-tight text-foreground">
