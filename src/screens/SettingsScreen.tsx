@@ -63,6 +63,7 @@ import {
   type VisualStylePref,
 } from '@/lib/preferences';
 import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
+import { ClientIdentityIcon } from '@/components/ClientIdentityIcon';
 import {
   getIpc,
   type Language,
@@ -1611,11 +1612,14 @@ export function SettingsScreen() {
                         <SelectContent>
                           {CLIENT_IDENTITY_PRESETS.map((p) => (
                             <SelectItem key={p.id} value={p.id}>
-                              {p.id === 'default'
-                                ? t(
-                                    'settings.labDefaults.clientIdentityDefault',
-                                  )
-                                : p.label}
+                              <span className="inline-flex items-center gap-1.5">
+                                <ClientIdentityIcon presetId={p.id} />
+                                {p.id === 'default'
+                                  ? t(
+                                      'settings.labDefaults.clientIdentityDefault',
+                                    )
+                                  : p.label}
+                              </span>
                             </SelectItem>
                           ))}
                         </SelectContent>

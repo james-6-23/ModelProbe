@@ -38,6 +38,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { ClientIdentityIcon } from '@/components/ClientIdentityIcon';
 import { getIpc } from '@/lib/ipc';
 import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
 import type {
@@ -1132,45 +1140,58 @@ export function ModelList({
         </div>
 
         <div className="flex items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          <div className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
             <Terminal className="h-3 w-3" aria-hidden />
             <span className="hidden sm:inline">
               {t('lab.models.clientIdentity')}
             </span>
-            <select
+            <Select
               value={clientPicker.value}
-              onChange={(e) => {
-                const preset = CLIENT_IDENTITY_PRESETS.find(
-                  (p) => p.id === e.target.value,
-                );
+              onValueChange={(v) => {
+                const preset = CLIENT_IDENTITY_PRESETS.find((p) => p.id === v);
                 onClientIdentityChange(
                   preset && preset.userAgent !== '' ? preset.userAgent : null,
                 );
               }}
-              aria-label={t('lab.models.clientIdentity')}
-              title={
-                clientPicker.isCustom
-                  ? clientPicker.rawUa
-                  : CLIENT_IDENTITY_PRESETS.find(
-                      (p) => p.id === clientPicker.value,
-                    )?.userAgent || undefined
-              }
-              className="h-7 max-w-40 rounded-md border border-border bg-background px-2 text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {CLIENT_IDENTITY_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id === 'default'
-                    ? t('lab.models.clientIdentityDefault')
-                    : p.label}
-                </option>
-              ))}
-              {clientPicker.isCustom && (
-                <option value="custom" title={clientPicker.rawUa}>
-                  {clientPicker.rawUa.slice(0, 24)}…
-                </option>
-              )}
-            </select>
-          </label>
+              <SelectTrigger
+                aria-label={t('lab.models.clientIdentity')}
+                title={
+                  clientPicker.isCustom
+                    ? clientPicker.rawUa
+                    : CLIENT_IDENTITY_PRESETS.find(
+                        (p) => p.id === clientPicker.value,
+                      )?.userAgent || undefined
+                }
+                className="h-7 w-auto min-w-32 max-w-44 gap-1.5 px-2 text-[11.5px]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CLIENT_IDENTITY_PRESETS.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <ClientIdentityIcon presetId={p.id} />
+                      {p.id === 'default'
+                        ? t('lab.models.clientIdentityDefault')
+                        : p.label}
+                    </span>
+                  </SelectItem>
+                ))}
+                {clientPicker.isCustom && (
+                  <SelectItem value="custom">
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      title={clientPicker.rawUa}
+                    >
+                      <ClientIdentityIcon presetId="custom" />
+                      {clientPicker.rawUa.slice(0, 24)}…
+                    </span>
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
 
           <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
             <SlidersHorizontal className="h-3 w-3" aria-hidden />
