@@ -1611,7 +1611,11 @@ export function SettingsScreen() {
                         <SelectContent>
                           {CLIENT_IDENTITY_PRESETS.map((p) => (
                             <SelectItem key={p.id} value={p.id}>
-                              {p.label}
+                              {p.id === 'default'
+                                ? t(
+                                    'settings.labDefaults.clientIdentityDefault',
+                                  )
+                                : p.label}
                             </SelectItem>
                           ))}
                         </SelectContent>

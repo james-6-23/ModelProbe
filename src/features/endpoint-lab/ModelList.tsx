@@ -1159,7 +1159,9 @@ export function ModelList({
             >
               {CLIENT_IDENTITY_PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}
+                  {p.id === 'default'
+                    ? t('lab.models.clientIdentityDefault')
+                    : p.label}
                 </option>
               ))}
               {clientPicker.isCustom && (
