@@ -9,6 +9,8 @@
  * chat). Versions were each client's current release as of 2026-12 — they only
  * need to be plausible, the whitelist matches the product token.
  */
+import type { ProtocolKind } from '@/lib/ipc/types';
+
 export interface ClientIdentityPreset {
   /** Stable id; `default` = the honest ModelProbe UA (no override). */
   id: string;
@@ -16,12 +18,29 @@ export interface ClientIdentityPreset {
   label: string;
   /** The `User-Agent` value sent on the wire; `''` = ModelProbe default. */
   userAgent: string;
+  /**
+   * The wire path the client natively speaks (Codex CLI → Responses,
+   * Claude Code → Messages). Picking the preset nudges the lab's protocol
+   * switch so a run starts on the right endpoint family; `undefined`
+   * leaves whatever protocol is currently selected untouched.
+   */
+  preferredProtocol?: ProtocolKind;
 }
 
 export const CLIENT_IDENTITY_PRESETS: readonly ClientIdentityPreset[] = [
   { id: 'default', label: 'ModelProbe', userAgent: '' },
-  { id: 'claudeCode', label: 'Claude Code', userAgent: 'claude-cli/2.1.337' },
-  { id: 'codex', label: 'Codex CLI', userAgent: 'codex_cli_rs/0.175.0' },
+  {
+    id: 'claudeCode',
+    label: 'Claude Code',
+    userAgent: 'claude-cli/2.1.337',
+    preferredProtocol: 'anthropicMessages',
+  },
+  {
+    id: 'codex',
+    label: 'Codex CLI',
+    userAgent: 'codex_cli_rs/0.175.0',
+    preferredProtocol: 'openaiResponses',
+  },
   { id: 'opencode', label: 'OpenCode', userAgent: 'opencode/2.5.0' },
   { id: 'magpie', label: 'Magpie', userAgent: 'magpie/0.1.6032' },
   {

@@ -1179,6 +1179,40 @@ describe('EndpointLabScreen', () => {
     ).toBeDisabled();
   });
 
+  it('nudges the protocol switch to the path a wire-client preset natively speaks', async () => {
+    const user = userEvent.setup();
+    renderLab();
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Clipboard endpoint detected · jojocode\.com/i,
+      }),
+    );
+    await screen.findByText('gpt-6-astra');
+
+    const identityPicker = screen.getByRole('combobox', {
+      name: /Client identity/i,
+    });
+
+    // Codex CLI speaks the OpenAI Responses API…
+    await user.click(identityPicker);
+    await user.click(await screen.findByRole('option', { name: /Codex CLI/i }));
+    expect(screen.getByRole('tab', { name: /Responses/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // …and Claude Code the Anthropic Messages API.
+    await user.click(identityPicker);
+    await user.click(
+      await screen.findByRole('option', { name: /Claude Code/i }),
+    );
+    expect(screen.getByRole('tab', { name: /Messages/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
   it('infers and labels OpenAI Tier from response headers for sk-proj- keys via Check Tier and includes it in reports', async () => {
     const user = userEvent.setup();
     const probeSpy = vi.spyOn(ipc, 'testerProbeModels');

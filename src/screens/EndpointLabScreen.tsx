@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useInvalidateProbeHistory, useSettings } from '@/hooks/useIpc';
 import { useTauriEvent } from '@/hooks/useTauriEvent';
 import { getIpc, isTauri } from '@/lib/ipc';
+import { CLIENT_IDENTITY_PRESETS } from '@/lib/clientIdentities';
 import { getUiPreferences, useUiPreferences } from '@/lib/preferences';
 import type {
   BalanceSnapshot,
@@ -287,6 +288,18 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
   const [clientIdentity, setClientIdentity] = useState<string | null>(
     () => getUiPreferences().defaultLabClientIdentity,
   );
+  // Selecting a wire-client preset also nudges the protocol switch to the
+  // path that client natively speaks (Codex CLI → Responses, Claude Code →
+  // Messages); presets without a preference leave the selection untouched.
+  const handleClientIdentityChange = useCallback((ua: string | null) => {
+    setClientIdentity(ua);
+    if (ua === null) return;
+    const preset = CLIENT_IDENTITY_PRESETS.find((p) => p.userAgent === ua);
+    if (preset?.preferredProtocol) {
+      setProtocolSelection(preset.preferredProtocol);
+    }
+  }, []);
+
   const [autoTestTop3, setAutoTestTop3] = useState(
     () => getUiPreferences().defaultLabAutoTestTop3,
   );
@@ -1913,7 +1926,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
                   concurrency={concurrency}
                   onConcurrencyChange={setConcurrency}
                   clientIdentity={clientIdentity}
-                  onClientIdentityChange={setClientIdentity}
+                  onClientIdentityChange={handleClientIdentityChange}
                   isProbing={isProbing}
                   progress={probeProgress}
                   onRunSelected={() =>
