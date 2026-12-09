@@ -6,9 +6,7 @@
 //! the copyright line. Opened from the app menu on macOS and the Help menu
 //! elsewhere; closing it just destroys the window, like a panel.
 
-use tauri::{
-    AppHandle, LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindowBuilder};
 
 pub const ABOUT_LABEL: &str = "about";
 

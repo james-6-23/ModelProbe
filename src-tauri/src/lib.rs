@@ -328,13 +328,7 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
         // Custom item instead of `PredefinedMenuItem::about`: the native
         // standard panel is a bare icon plus a duplicated version string,
         // while the custom window below carries links and copyright.
-        let about = MenuItem::with_id(
-            app,
-            "app_about",
-            t(lang, M::MenuAbout),
-            true,
-            None::<&str>,
-        )?;
+        let about = MenuItem::with_id(app, "app_about", t(lang, M::MenuAbout), true, None::<&str>)?;
         let check_updates = MenuItem::with_id(
             app,
             "check_updates",
@@ -562,13 +556,7 @@ fn build_app_menu(app: &tauri::AppHandle, lang: Language) -> tauri::Result<Menu<
         // On macOS the app menu already carries "About ModelProbe"; on
         // Windows/Linux Help is the only place it can live.
         #[cfg(not(target_os = "macos"))]
-        let about = MenuItem::with_id(
-            app,
-            "app_about",
-            t(lang, M::MenuAbout),
-            true,
-            None::<&str>,
-        )?;
+        let about = MenuItem::with_id(app, "app_about", t(lang, M::MenuAbout), true, None::<&str>)?;
 
         #[cfg(target_os = "macos")]
         {

@@ -227,6 +227,7 @@ async fn send_active_probe_json(
     Ok(first)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn do_post_json(
     http: &reqwest::Client,
     base_url: &str,
