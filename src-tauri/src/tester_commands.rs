@@ -13,11 +13,11 @@ use modelprobe_core::tester::{
     parse_endpoint_input, run_probe_batch, BalanceSnapshot, BatchProbeOptions, CapabilityKey,
     CatalogModel, ChatMessage, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest,
     DetectedEndpoint, EndpointAuth, EndpointPresetSummary, GenerateImageRequest,
-    GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult, ModelsCatalogMeta,
-    ModelsCatalogRecommendations, ParsedEndpointInput, ProbeErrorCategory, ProbeHistoryPage,
-    ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProbeRunDetail,
-    ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString, TesterClipboardPeek,
-    TesterProbeModelsResult, TtsOutputFormat,
+    GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult, ModelRecordPage,
+    ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput, ProbeErrorCategory,
+    ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus, ProbeProfile,
+    ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
+    TesterClipboardPeek, TesterProbeModelsResult, TtsOutputFormat,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -867,6 +867,19 @@ pub async fn tester_history_query(
     run_blocking(&s, {
         let s = s.clone();
         move || s.store.query_probe_runs(&input).map_err(|e| ui(&s, e))
+    })
+    .await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_history_model_records(
+    shared: State<'_, Arc<Shared>>,
+    input: ProbeHistoryQuery,
+) -> Result<ModelRecordPage, String> {
+    let s = shared.inner().clone();
+    run_blocking(&s, {
+        let s = s.clone();
+        move || s.store.query_model_records(&input).map_err(|e| ui(&s, e))
     })
     .await
 }

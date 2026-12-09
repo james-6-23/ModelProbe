@@ -305,6 +305,28 @@ export interface ProbeHistoryPage {
   availableModels?: string[];
 }
 
+/**
+ * One per-model verification record across runs — the ledger behind the
+ * history "model view". `result` is slimmed: no request/response bodies,
+ * headers or exchange (the run detail still carries them).
+ */
+export interface ModelProbeRecord {
+  runId: string;
+  host: string;
+  baseUrl: string;
+  vendorHint: string | null;
+  protocol: ProtocolKind;
+  /** When the owning run was recorded. */
+  createdAt: string;
+  result: ProbeModelResult;
+}
+
+export interface ModelRecordPage {
+  records: ModelProbeRecord[];
+  /** Records matching the filter (all pages). */
+  total: number;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -650,6 +672,8 @@ export interface IpcApi {
   testerHistoryList(input: TesterHistoryListArgs): Promise<ProbeRunSummary[]>;
   testerHistoryDelete(input: TesterHistoryDeleteArgs): Promise<{ ok: true }>;
   testerHistoryQuery(input: ProbeHistoryQuery): Promise<ProbeHistoryPage>;
+
+  testerHistoryModelRecords(input: ProbeHistoryQuery): Promise<ModelRecordPage>;
   testerHistoryGet(input: TesterHistoryGetArgs): Promise<ProbeRunDetail | null>;
   testerHistorySetPinned(
     input: TesterHistorySetPinnedArgs,

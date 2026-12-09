@@ -35,6 +35,7 @@ import type {
   TesterGenerateSpeechResult,
   ProbeHistoryPage,
   ProbeHistoryQuery,
+  ModelRecordPage,
   ProbeRunDetail,
   TesterHistoryClearArgs,
   TesterHistoryDeleteArgs,
@@ -110,6 +111,8 @@ export function createRealIpc(): IpcApi {
       invoke<{ ok: true }>('tester_history_delete', { input }),
     testerHistoryQuery: (input: ProbeHistoryQuery) =>
       invoke<ProbeHistoryPage>('tester_history_query', { input }),
+    testerHistoryModelRecords: (input: ProbeHistoryQuery) =>
+      invoke<ModelRecordPage>('tester_history_model_records', { input }),
     testerHistoryGet: (input: TesterHistoryGetArgs) =>
       invoke<ProbeRunDetail | null>('tester_history_get', { input }),
     testerHistorySetPinned: (input: TesterHistorySetPinnedArgs) =>

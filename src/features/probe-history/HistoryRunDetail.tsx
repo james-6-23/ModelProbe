@@ -125,7 +125,7 @@ function fmtTokens(value: number | null | undefined): string {
  * `in 21 / out 28` with the words muted so the numbers carry the weight;
  * shared by the card row and the table ledger so both read identically.
  */
-function ResultTokensLabel({ result }: { result: ProbeModelResult }) {
+export function ResultTokensLabel({ result }: { result: ProbeModelResult }) {
   if (result.inputTokens === null && result.outputTokens === null) {
     return <>—</>;
   }
@@ -140,14 +140,14 @@ function ResultTokensLabel({ result }: { result: ProbeModelResult }) {
 }
 
 /** Cache sub-line under a token count: `↓4,605` reads, `↑512` creations. */
-function fmtCacheSubLine(read: number, write: number): string {
+export function fmtCacheSubLine(read: number, write: number): string {
   const parts: string[] = [];
   if (read > 0) parts.push(`↓${formatNumber(read)}`);
   if (write > 0) parts.push(`${read > 0 ? ' ' : ''}↑${formatNumber(write)}`);
   return parts.join('');
 }
 
-function cacheHint(
+export function cacheHint(
   read: number,
   write: number,
   t: (key: string) => string,

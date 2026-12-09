@@ -633,6 +633,31 @@ pub struct ProbeHistoryPage {
     pub available_models: Vec<String>,
 }
 
+/// One per-model verification record across runs — the ledger behind the
+/// history "model view". `result` is slimmed: request/response bodies,
+/// headers and the exchange are dropped (the run detail still carries them),
+/// while the preview, telemetry and cache counters stay for the table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProbeRecord {
+    pub run_id: String,
+    pub host: String,
+    pub base_url: String,
+    pub vendor_hint: Option<String>,
+    pub protocol: ProtocolKind,
+    /// When the owning run was recorded.
+    pub created_at: DateTime<Utc>,
+    pub result: ProbeModelResult,
+}
+
+/// A page of model records plus the total for the whole filtered set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRecordPage {
+    pub records: Vec<ModelProbeRecord>,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChatRole {

@@ -29,6 +29,9 @@ import type {
   ParsedEndpointInput,
   ProbeModelResult,
   ProbeHistoryPage,
+  ProbeHistoryQuery,
+  ModelProbeRecord,
+  ModelRecordPage,
   ProbeRunDetail,
   ProbeRunSummary,
   ProtocolDetection,
@@ -602,6 +605,97 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
     if (latency <= 0) return Promise.resolve();
     return delay(latency * randomInt(rng, 80, 320));
   }
+
+  /** Model IDs a run recorded, from its detail rows or legacy summary. */
+  const runModelIds = (run: ProbeRunSummary): string[] => {
+    const detailed = testerHistoryDetails
+      .get(run.id)
+      ?.results.map((r) => r.modelId);
+    if (detailed && detailed.length > 0) return detailed;
+    try {
+      const parsed = JSON.parse(run.summaryJson) as {
+        models?: unknown;
+        results?: Array<{ modelId?: unknown }>;
+      };
+      if (Array.isArray(parsed.models)) {
+        return parsed.models.filter((m): m is string => typeof m === 'string');
+      }
+      if (Array.isArray(parsed.results)) {
+        return parsed.results
+          .map((r) => r.modelId)
+          .filter((m): m is string => typeof m === 'string');
+      }
+    } catch {
+      /* ignore */
+    }
+    return [];
+  };
+
+  /** Run-level filter predicate shared by the page and ledger queries. */
+  const runMatches = (
+    run: ProbeRunSummary,
+    input: ProbeHistoryQuery,
+  ): boolean => {
+    const term = input.search?.trim().toLowerCase() ?? '';
+    const exactModel = input.model?.trim() ?? '';
+    const since = input.since ? Date.parse(input.since) : null;
+    const runModels = runModelIds(run);
+    if (exactModel && !runModels.includes(exactModel)) return false;
+    if (term) {
+      const haystack = [
+        run.host,
+        run.baseUrl,
+        run.vendorHint ?? '',
+        run.keyMasked ?? '',
+        ...runModels,
+      ];
+      if (!haystack.some((v) => v.toLowerCase().includes(term))) {
+        return false;
+      }
+    }
+    switch (input.outcome ?? 'all') {
+      case 'allPassed':
+        if (run.modelsFailed > 0 || run.modelsPassed === 0) return false;
+        break;
+      case 'hasFailed':
+        if (run.modelsFailed === 0) return false;
+        break;
+      case 'hasMismatch':
+        if (run.modelsMismatch === 0) return false;
+        break;
+      default:
+        break;
+    }
+    if (input.protocol && run.protocol !== input.protocol) return false;
+    if (since !== null && Date.parse(run.createdAt) < since) return false;
+    if (input.pinnedOnly && !run.pinned) return false;
+    return true;
+  };
+
+  /** Per-model results of a run: stored details, else legacy summary. */
+  const resultsForRun = (run: ProbeRunSummary): ProbeModelResult[] => {
+    const stored = testerHistoryDetails.get(run.id);
+    if (stored) return stored.results;
+    try {
+      const doc = JSON.parse(run.summaryJson) as {
+        results?: Array<Partial<ProbeModelResult> & { modelId: string }>;
+      };
+      return (doc.results ?? []).map((r) => ({
+        ...seedResult(r.modelId),
+        replyPreview: null,
+        fullReply: null,
+        returnedModel: null,
+        outputTokens: null,
+        inputTokens: null,
+        cacheReadTokens: null,
+        cacheCreationTokens: null,
+        responseHeaders: {},
+        ...r,
+      }));
+    } catch {
+      return [];
+    }
+  };
 
   // --- IpcApi implementation ------------------------------------------------
 
@@ -1629,35 +1723,10 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
 
     async testerHistoryQuery(input): Promise<ProbeHistoryPage> {
       await lag();
-      const getRunModelIds = (run: ProbeRunSummary): string[] => {
-        const detailed = testerHistoryDetails
-          .get(run.id)
-          ?.results.map((r) => r.modelId);
-        if (detailed && detailed.length > 0) return detailed;
-        try {
-          const parsed = JSON.parse(run.summaryJson) as {
-            models?: unknown;
-            results?: Array<{ modelId?: unknown }>;
-          };
-          if (Array.isArray(parsed.models)) {
-            return parsed.models.filter(
-              (m): m is string => typeof m === 'string',
-            );
-          }
-          if (Array.isArray(parsed.results)) {
-            return parsed.results
-              .map((r) => r.modelId)
-              .filter((m): m is string => typeof m === 'string');
-          }
-        } catch {
-          /* ignore */
-        }
-        return [];
-      };
 
       const modelCounts = new Map<string, number>();
       for (const r of testerHistory) {
-        for (const id of getRunModelIds(r)) {
+        for (const id of runModelIds(r)) {
           const trimmed = id.trim();
           if (trimmed) {
             modelCounts.set(trimmed, (modelCounts.get(trimmed) ?? 0) + 1);
@@ -1668,44 +1737,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([id]) => id);
 
-      const term = input.search?.trim().toLowerCase() ?? '';
-      const exactModel = input.model?.trim() ?? '';
-      const since = input.since ? Date.parse(input.since) : null;
-      const matches = testerHistory.filter((run) => {
-        const runModels = getRunModelIds(run);
-        if (exactModel && !runModels.includes(exactModel)) {
-          return false;
-        }
-        if (term) {
-          const haystack = [
-            run.host,
-            run.baseUrl,
-            run.vendorHint ?? '',
-            run.keyMasked ?? '',
-            ...runModels,
-          ];
-          if (!haystack.some((v) => v.toLowerCase().includes(term))) {
-            return false;
-          }
-        }
-        switch (input.outcome ?? 'all') {
-          case 'allPassed':
-            if (run.modelsFailed > 0 || run.modelsPassed === 0) return false;
-            break;
-          case 'hasFailed':
-            if (run.modelsFailed === 0) return false;
-            break;
-          case 'hasMismatch':
-            if (run.modelsMismatch === 0) return false;
-            break;
-          default:
-            break;
-        }
-        if (input.protocol && run.protocol !== input.protocol) return false;
-        if (since !== null && Date.parse(run.createdAt) < since) return false;
-        if (input.pinnedOnly && !run.pinned) return false;
-        return true;
-      });
+      const matches = testerHistory.filter((run) => runMatches(run, input));
       const offset = input.offset ?? 0;
       const limit = Math.min(500, Math.max(1, input.limit ?? 50));
       return {
@@ -1722,40 +1754,56 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       };
     },
 
+    async testerHistoryModelRecords(input): Promise<ModelRecordPage> {
+      await lag();
+      const matching = testerHistory.filter((run) => runMatches(run, input));
+      const exactModel = input.model?.trim() ?? '';
+      const records: ModelProbeRecord[] = [];
+      for (const run of matching) {
+        for (const result of resultsForRun(run)) {
+          if (exactModel && result.modelId !== exactModel) continue;
+          records.push({
+            runId: run.id,
+            host: run.host,
+            baseUrl: run.baseUrl,
+            vendorHint: run.vendorHint,
+            protocol: run.protocol,
+            createdAt: run.createdAt,
+            result: {
+              ...result,
+              fullReply: null,
+              responseHeaders: {},
+              requestUrl: null,
+              requestHeaders: {},
+              requestBody: null,
+              responseBody: null,
+            },
+          });
+        }
+      }
+      records.sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) ||
+          b.runId.localeCompare(a.runId),
+      );
+      const offset = input.offset ?? 0;
+      const limit = Math.min(500, Math.max(1, input.limit ?? 50));
+      return {
+        records: records.slice(offset, offset + limit),
+        total: records.length,
+      };
+    },
+
     async testerHistoryGet(input): Promise<ProbeRunDetail | null> {
       await lag();
       const run = testerHistory.find((h) => h.id === input.id);
       if (!run) return null;
       const stored = testerHistoryDetails.get(run.id);
-      if (stored) {
-        return {
-          run: { ...run },
-          results: stored.results.map((r) => ({ ...r })),
-          balance: stored.balance,
-        };
-      }
-      // Pre-v11 rows: only the compact summary survives.
-      let legacy: ProbeModelResult[] = [];
-      try {
-        const doc = JSON.parse(run.summaryJson) as {
-          results?: Array<Partial<ProbeModelResult> & { modelId: string }>;
-        };
-        legacy = (doc.results ?? []).map((r) => ({
-          ...seedResult(r.modelId),
-          replyPreview: null,
-          fullReply: null,
-          returnedModel: null,
-          outputTokens: null,
-          inputTokens: null,
-          cacheReadTokens: null,
-          cacheCreationTokens: null,
-          responseHeaders: {},
-          ...r,
-        }));
-      } catch {
-        legacy = [];
-      }
-      return { run: { ...run }, results: legacy, balance: null };
+      return {
+        run: { ...run },
+        results: resultsForRun(run).map((r) => ({ ...r })),
+        balance: stored?.balance ?? null,
+      };
     },
 
     async testerHistorySetPinned(input): Promise<{ ok: boolean }> {

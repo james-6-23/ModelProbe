@@ -617,7 +617,8 @@
       "prevRun": "上一条记录",
       "nextRun": "下一条记录",
       "detailDrawerAria": "验真记录详情抽屉",
-      "detailDrawerTitle": "验真详情"
+      "detailDrawerTitle": "验真详情",
+      "models": "模型视图"
     },
     "table": {
       "host": "站点",
@@ -754,6 +755,12 @@
       "colTtft": "首字",
       "colTotal": "耗时",
       "cacheTokensAria": "缓存 token"
+    },
+    "models": {
+      "colProtocol": "协议",
+      "drillHint": "打开 {{host}} 的这次运行",
+      "emptyTitle": "还没有模型记录",
+      "emptyDesc": "跑一次验真，每个测过的模型都会带着 token、缓存命中和延迟出现在这里。"
     }
   },
   "errorBoundary": {

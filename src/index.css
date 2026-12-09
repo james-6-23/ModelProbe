@@ -1708,6 +1708,61 @@
     container-type: inline-size;
   }
 
+  /* Model-view ledger (HistoryModelRecordsView): one shared grid template
+     for the header and every row. Narrow panes keep model / status / latency;
+     site+tokens appear at 560px, protocol / time / tok·s at 760px. */
+  .history-models-container {
+    container-type: inline-size;
+  }
+
+  .history-models-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 4.25rem 4.5rem;
+    align-items: center;
+    column-gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+
+  .history-models-col-site,
+  .history-models-col-protocol,
+  .history-models-col-time,
+  .history-models-col-tps,
+  .history-models-col-tokens {
+    display: none;
+  }
+
+  @container (min-width: 560px) {
+    .history-models-grid {
+      grid-template-columns: minmax(0, 1fr) 7rem 4.5rem 8.5rem 4.25rem 4.5rem;
+    }
+
+    .history-models-col-site,
+    .history-models-col-tokens {
+      display: block;
+    }
+  }
+
+  @container (min-width: 760px) {
+    .history-models-grid {
+      grid-template-columns:
+        minmax(0, 1fr)
+        7rem
+        6.5rem
+        6rem
+        4.5rem
+        4rem
+        8.5rem
+        4.25rem
+        4.5rem;
+    }
+
+    .history-models-col-protocol,
+    .history-models-col-time,
+    .history-models-col-tps {
+      display: block;
+    }
+  }
+
   /* Per-model record table (HistoryRunDetail table view): one shared grid
      template for the header and every row. Below 480px of container width
      the tokens column collapses (still readable in the expanded detail);

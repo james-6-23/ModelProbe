@@ -18,6 +18,7 @@ import {
   History,
   LayoutGrid,
   ListChecks,
+  ListTree,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -55,6 +56,7 @@ import {
   useClearProbeHistory,
   useDeleteProbeRun,
   useInvalidateProbeHistory,
+  useModelProbeRecords,
   useProbeHistory,
   useProbeRunDetail,
   useSetProbeRunPinned,
@@ -89,6 +91,7 @@ import {
 } from '@/lib/preferences';
 import { HistoryCardsView } from '@/features/probe-history/HistoryCardsView';
 import { HistoryCompareView } from '@/features/probe-history/HistoryCompareView';
+import { HistoryModelRecordsView } from '@/features/probe-history/HistoryModelRecordsView';
 import { HistoryModelFilterPicker } from '@/features/probe-history/HistoryModelFilterPicker';
 import {
   HistoryRunDetail,
@@ -215,6 +218,8 @@ export function ProbeHistoryScreen() {
   const historyQuery = useProbeHistory(query);
   const page = historyQuery.data;
   const items = useMemo(() => page?.items ?? [], [page]);
+  // Model-view ledger: same filters, but one row per recorded model result.
+  const recordsQuery = useModelProbeRecords(query);
 
   // Keep a valid selection: the focused run, else the first visible one.
   useEffect(() => {
@@ -256,6 +261,17 @@ export function ProbeHistoryScreen() {
       }
     },
     [compareBaseId, exitCompare, layout],
+  );
+
+  /** Model-ledger row click: jump into the owning run's split view. */
+  const handleDrillToRun = useCallback(
+    (runId: string) => {
+      setCompareBaseId(null);
+      setCompareTargetId(null);
+      setSelectedId(runId);
+      setLayout('split');
+    },
+    [setLayout],
   );
 
   const handleQuickCompare = useCallback(
@@ -545,6 +561,7 @@ export function ProbeHistoryScreen() {
     { id: 'cards', label: t('history.layout.cards'), icon: LayoutGrid },
     { id: 'table', label: t('history.layout.table'), icon: Table2 },
     { id: 'stacked', label: t('history.layout.stacked'), icon: Rows2 },
+    { id: 'models', label: t('history.layout.models'), icon: ListTree },
   ];
 
   const selectedIndex = useMemo(
@@ -1244,6 +1261,46 @@ export function ProbeHistoryScreen() {
               </Button>
             }
           />
+        ) : layout === 'models' ? (
+          /* ── LAYOUT 5: PER-MODEL RECORD LEDGER (model-centric view) ── */
+          <div className="history-models-container flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              {recordsQuery.isLoading ? (
+                <LoadingState label={t('history.loading')} />
+              ) : (recordsQuery.data?.records.length ?? 0) === 0 ? (
+                <EmptyState
+                  icon={<ListTree className="h-5 w-5" />}
+                  title={t('history.models.emptyTitle')}
+                  description={t('history.models.emptyDesc')}
+                />
+              ) : (
+                <>
+                  <HistoryModelRecordsView
+                    records={recordsQuery.data!.records}
+                    onSelectRun={handleDrillToRun}
+                  />
+                  {recordsQuery.data!.records.length <
+                    recordsQuery.data!.total && (
+                    <div className="p-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full rounded-full"
+                        disabled={recordsQuery.isFetching}
+                        onClick={() => setPages((p) => p + 1)}
+                      >
+                        {t('history.loadMore', {
+                          shown: recordsQuery.data!.records.length,
+                          total: recordsQuery.data!.total,
+                        })}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
         ) : layout === 'split' ? (
           /* ── LAYOUT 1: RESIZABLE / COLLAPSIBLE SPLIT VIEW ── */
           <div className="flex min-h-0 flex-1">

@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-query';
 import { getIpc } from '@/lib/ipc';
 import type {
+  ModelRecordPage,
   ProbeHistoryPage,
   ProbeHistoryQuery,
   ProbeRunDetail,
@@ -25,6 +26,9 @@ export const queryKeys = {
   probeHistoryAll: ['probeHistory'] as const,
   probeHistory: (query: ProbeHistoryQuery) =>
     ['probeHistory', 'page', query] as const,
+  /** Per-model ledger for the history "model view". */
+  modelRecords: (query: ProbeHistoryQuery) =>
+    ['probeHistory', 'modelRecords', query] as const,
   probeRunDetail: (id: string | null) =>
     ['probeHistory', 'detail', id] as const,
 };
@@ -63,6 +67,17 @@ export function useProbeHistory(
   return useQuery({
     queryKey: queryKeys.probeHistory(query),
     queryFn: () => getIpc().testerHistoryQuery(query),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** The per-model verification ledger (history "model view"). */
+export function useModelProbeRecords(
+  query: ProbeHistoryQuery,
+): UseQueryResult<ModelRecordPage> {
+  return useQuery({
+    queryKey: queryKeys.modelRecords(query),
+    queryFn: () => getIpc().testerHistoryModelRecords(query),
     placeholderData: (prev) => prev,
   });
 }

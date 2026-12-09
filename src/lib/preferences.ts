@@ -4,7 +4,8 @@ import type { ReportFormat } from '@/lib/tester/report';
 
 export type DefaultScreenPref = 'lab' | 'history';
 export type DefaultLabProfilePref = ProbeProfile;
-export type HistoryLayoutMode = 'split' | 'cards' | 'table' | 'stacked';
+export type HistoryLayoutMode =
+  'split' | 'cards' | 'table' | 'stacked' | 'models';
 
 export type VisualStylePref = 'liquidGlass' | 'frostedCrystal' | 'crispStudio';
 export type ColorThemePref =
@@ -141,6 +142,7 @@ const VALID_HISTORY_LAYOUTS = new Set<HistoryLayoutMode>([
   'cards',
   'table',
   'stacked',
+  'models',
 ]);
 const VALID_VISUAL_STYLES = new Set<VisualStylePref>([
   'liquidGlass',

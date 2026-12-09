@@ -617,7 +617,8 @@
       "prevRun": "Previous run",
       "nextRun": "Next run",
       "detailDrawerAria": "Verification run detail drawer",
-      "detailDrawerTitle": "Run details"
+      "detailDrawerTitle": "Run details",
+      "models": "Model view"
     },
     "table": {
       "host": "Host",
@@ -754,6 +755,12 @@
       "colTtft": "TTFT",
       "colTotal": "Total",
       "cacheTokensAria": "Cache tokens"
+    },
+    "models": {
+      "colProtocol": "Protocol",
+      "drillHint": "Open {{host}} — this run",
+      "emptyTitle": "No model records yet",
+      "emptyDesc": "Run a verification and every tested model shows up here with its tokens, cache hits and latency."
     }
   },
   "errorBoundary": {
