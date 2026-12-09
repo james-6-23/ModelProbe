@@ -2747,6 +2747,8 @@ async fn execute_single_probe(
             total_ms,
             output_tokens: None,
             input_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             tokens_per_sec: None,
             reply_preview: None,
             full_reply: scrubbed_full,
@@ -2786,6 +2788,8 @@ async fn execute_single_probe(
         total_ms,
         output_tokens: acc.output_tokens,
         input_tokens: acc.input_tokens,
+        cache_read_tokens: acc.cache_read_tokens,
+        cache_creation_tokens: acc.cache_creation_tokens,
         tokens_per_sec,
         reply_preview,
         full_reply,
@@ -2882,6 +2886,8 @@ pub(crate) fn failed_probe_result(
         total_ms: started.elapsed().as_millis() as u64,
         output_tokens: None,
         input_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
         tokens_per_sec: None,
         reply_preview: None,
         full_reply: None,
@@ -3307,6 +3313,8 @@ struct StreamAccumulator {
     returned_id: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_creation_tokens: Option<u64>,
     saw_sse_data: bool,
     stream_error: Option<String>,
 }
@@ -3323,6 +3331,8 @@ impl StreamAccumulator {
             returned_id: None,
             input_tokens: None,
             output_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             saw_sse_data: false,
             stream_error: None,
         }
@@ -3437,6 +3447,14 @@ impl StreamAccumulator {
                     {
                         self.input_tokens = Some(p);
                     }
+                    // OpenAI reports prompt-cache hits under
+                    // `prompt_tokens_details.cached_tokens`.
+                    if let Some(cr) = usage
+                        .pointer("/prompt_tokens_details/cached_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.cache_read_tokens = Some(cr);
+                    }
                     if let Some(c) = usage
                         .get("completion_tokens")
                         .or_else(|| usage.get("output_tokens"))
@@ -3516,6 +3534,14 @@ impl StreamAccumulator {
                     {
                         self.input_tokens = Some(p);
                     }
+                    // Responses API nests the cache hit count under
+                    // `input_tokens_details.cached_tokens`.
+                    if let Some(cr) = usage
+                        .pointer("/input_tokens_details/cached_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.cache_read_tokens = Some(cr);
+                    }
                     if let Some(c) = usage
                         .get("output_tokens")
                         .or_else(|| usage.get("completion_tokens"))
@@ -3586,6 +3612,8 @@ impl StreamAccumulator {
                                 + cache_create.unwrap_or(0),
                         );
                     }
+                    self.cache_read_tokens = cache_read;
+                    self.cache_creation_tokens = cache_create;
                     if let Some(out) = usage.get("output_tokens").and_then(Value::as_u64) {
                         self.output_tokens = Some(out);
                     }
@@ -3622,6 +3650,13 @@ impl StreamAccumulator {
                         }
                         if let Some(c) = usage.get("candidatesTokenCount").and_then(Value::as_u64) {
                             self.output_tokens = Some(c);
+                        }
+                        // Gemini surfaces implicit-cache hits as
+                        // `cachedContentTokenCount` (already inside promptTokenCount).
+                        if let Some(cr) =
+                            usage.get("cachedContentTokenCount").and_then(Value::as_u64)
+                        {
+                            self.cache_read_tokens = Some(cr);
                         }
                     }
                 }
@@ -3938,6 +3973,8 @@ pub async fn chat_stream<F>(
         total_ms,
         input_tokens: acc.input_tokens,
         output_tokens: acc.output_tokens,
+        cache_read_tokens: acc.cache_read_tokens,
+        cache_creation_tokens: acc.cache_creation_tokens,
         tokens_per_sec,
         returned_model: acc.returned_model,
     });
@@ -4195,6 +4232,48 @@ mod tests {
 
         let looping = "Hello world from this broken model. Hello world from this broken model. Hello world from this broken model.";
         assert!(detect_repetition(looping));
+    }
+
+    #[test]
+    fn accumulator_captures_cache_tokens_per_protocol() {
+        let now = Instant::now();
+
+        // OpenAI Chat: prompt-cache hits under `prompt_tokens_details.cached_tokens`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::OpenAiChat, now);
+        acc.feed_sse_line(
+            r#"data: {"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":64}}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(100));
+        assert_eq!(acc.output_tokens, Some(5));
+        assert_eq!(acc.cache_read_tokens, Some(64));
+        assert_eq!(acc.cache_creation_tokens, None);
+
+        // Anthropic: dedicated cache read / cache creation counters, all folded
+        // into input_tokens but kept separately for the ledger.
+        let mut acc = StreamAccumulator::new(ProtocolKind::AnthropicMessages, now);
+        acc.feed_sse_line(
+            r#"data: {"type":"message_delta","usage":{"input_tokens":10,"cache_read_input_tokens":4096,"cache_creation_input_tokens":512,"output_tokens":7}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(10 + 4096 + 512));
+        assert_eq!(acc.cache_read_tokens, Some(4096));
+        assert_eq!(acc.cache_creation_tokens, Some(512));
+
+        // OpenAI Responses: `input_tokens_details.cached_tokens`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::OpenAiResponses, now);
+        acc.feed_sse_line(
+            r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":50,"output_tokens":3,"input_tokens_details":{"cached_tokens":32}}}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(50));
+        assert_eq!(acc.cache_read_tokens, Some(32));
+
+        // Gemini: implicit-cache hits under `cachedContentTokenCount`.
+        let mut acc = StreamAccumulator::new(ProtocolKind::GeminiNative, now);
+        acc.feed_sse_line(
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":4,"cachedContentTokenCount":48}}"#,
+        );
+        assert_eq!(acc.input_tokens, Some(80));
+        assert_eq!(acc.cache_read_tokens, Some(48));
+        assert_eq!(acc.cache_creation_tokens, None);
     }
 
     #[test]

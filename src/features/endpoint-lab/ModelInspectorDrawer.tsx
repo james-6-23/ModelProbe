@@ -107,6 +107,8 @@ interface StreamTelemetry {
   tokensPerSec: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
   returnedModel: string | null;
 }
 
@@ -520,6 +522,8 @@ export function ModelInspectorDrawer({
       tokensPerSec: null,
       inputTokens: null,
       outputTokens: null,
+      cacheReadTokens: null,
+      cacheCreationTokens: null,
       returnedModel: null,
     });
 
@@ -552,6 +556,8 @@ export function ModelInspectorDrawer({
           tokensPerSec: ev.tokensPerSec,
           inputTokens: ev.inputTokens,
           outputTokens: ev.outputTokens,
+          cacheReadTokens: ev.cacheReadTokens,
+          cacheCreationTokens: ev.cacheCreationTokens,
           returnedModel: ev.returnedModel,
         }));
         setActiveRunId(null);
@@ -1566,6 +1572,20 @@ export function ModelInspectorDrawer({
                     {telemetry.tokensPerSec !== null && (
                       <span>{telemetry.tokensPerSec.toFixed(1)} tok/s</span>
                     )}
+                    {(telemetry.cacheReadTokens ?? 0) > 0 && (
+                      <span title={t('lab.drawer.cacheReadHint')}>
+                        {t('lab.drawer.cacheRead', {
+                          count: telemetry.cacheReadTokens ?? 0,
+                        })}
+                      </span>
+                    )}
+                    {(telemetry.cacheCreationTokens ?? 0) > 0 && (
+                      <span title={t('lab.drawer.cacheWriteHint')}>
+                        {t('lab.drawer.cacheWrite', {
+                          count: telemetry.cacheCreationTokens ?? 0,
+                        })}
+                      </span>
+                    )}
                     {telemetry.returnedModel &&
                       telemetry.returnedModel !== modelId && (
                         <span className="text-status-cooling">
@@ -1789,6 +1809,27 @@ export function ModelInspectorDrawer({
                     {probeResult.tokensPerSec !== null
                       ? ` (${probeResult.tokensPerSec.toFixed(1)} tok/s)`
                       : ''}
+                    {(probeResult.cacheReadTokens ?? 0) > 0 && (
+                      <span
+                        className="text-status-active"
+                        title={t('lab.drawer.cacheReadHint')}
+                      >
+                        {' '}
+                        ·{' '}
+                        {t('lab.drawer.cacheRead', {
+                          count: probeResult.cacheReadTokens ?? 0,
+                        })}
+                      </span>
+                    )}
+                    {(probeResult.cacheCreationTokens ?? 0) > 0 && (
+                      <span title={t('lab.drawer.cacheWriteHint')}>
+                        {' '}
+                        ·{' '}
+                        {t('lab.drawer.cacheWrite', {
+                          count: probeResult.cacheCreationTokens ?? 0,
+                        })}
+                      </span>
+                    )}
                   </span>
                 </div>
                 {(() => {

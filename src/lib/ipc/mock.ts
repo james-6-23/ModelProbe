@@ -398,6 +398,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       totalMs: 1_380,
       outputTokens: 28,
       inputTokens: 21,
+      cacheReadTokens: 12,
+      cacheCreationTokens: null,
       tokensPerSec: 29.8,
       replyPreview: `I am ${modelId}.`,
       fullReply: reply,
@@ -1361,6 +1363,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             totalMs: Math.max(420, Date.now() - start),
             inputTokens: 24,
             outputTokens: 36,
+            cacheReadTokens: 16,
+            cacheCreationTokens: null,
             tokensPerSec: 46.5,
             returnedModel:
               input.model === 'gpt-6-astra' ? 'codex-gpt-5' : input.model,

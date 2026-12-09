@@ -331,6 +331,8 @@ fn cancelled_result(model_id: &str, protocol: ProtocolKind) -> ProbeModelResult 
         total_ms: 0,
         output_tokens: None,
         input_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
         tokens_per_sec: None,
         reply_preview: None,
         full_reply: None,

@@ -458,6 +458,16 @@ pub struct ProbeModelResult {
     pub total_ms: u64,
     pub output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
+    /// Prompt tokens the provider served from its prompt cache (Anthropic
+    /// `cache_read_input_tokens`, OpenAI `*.cached_tokens`, Gemini
+    /// `cachedContentTokenCount`). Already folded into `input_tokens`; kept
+    /// separately so the history ledger can show the cache hit.
+    #[serde(default)]
+    pub cache_read_tokens: Option<u64>,
+    /// Input tokens billed at the cache-write rate (Anthropic
+    /// `cache_creation_input_tokens`); also folded into `input_tokens`.
+    #[serde(default)]
+    pub cache_creation_tokens: Option<u64>,
     pub tokens_per_sec: Option<f64>,
     pub reply_preview: Option<String>,
     pub full_reply: Option<String>,
@@ -711,6 +721,8 @@ pub enum ChatStreamEvent {
         total_ms: u64,
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
+        cache_read_tokens: Option<u64>,
+        cache_creation_tokens: Option<u64>,
         tokens_per_sec: Option<f64>,
         returned_model: Option<String>,
     },

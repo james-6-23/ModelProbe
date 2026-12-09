@@ -179,6 +179,15 @@ export interface ProbeModelResult {
   totalMs: number;
   outputTokens: number | null;
   inputTokens: number | null;
+  /**
+   * Prompt tokens served from the provider's prompt cache (Anthropic
+   * `cache_read_input_tokens`, OpenAI `*.cached_tokens`, Gemini
+   * `cachedContentTokenCount`). Already included in `inputTokens`; absent on
+   * runs recorded before cache tracking.
+   */
+  cacheReadTokens?: number | null;
+  /** Tokens billed at the cache-write rate (Anthropic cache creation). */
+  cacheCreationTokens?: number | null;
   tokensPerSec: number | null;
   replyPreview: string | null;
   fullReply: string | null;
@@ -313,6 +322,8 @@ export type ChatStreamEvent =
       totalMs: number;
       inputTokens: number | null;
       outputTokens: number | null;
+      cacheReadTokens: number | null;
+      cacheCreationTokens: number | null;
       tokensPerSec: number | null;
       returnedModel: string | null;
     }

@@ -768,6 +768,8 @@ mod tests {
             total_ms: 400,
             output_tokens: Some(1),
             input_tokens: Some(4),
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
             tokens_per_sec: Some(10.0),
             reply_preview: Some("OK".into()),
             full_reply: Some("OK".into()),

@@ -452,7 +452,11 @@
       "catalogSpecContext": "Context / Output",
       "catalogSpecPrice": "Ref. price (/1M)",
       "catalogSpecCacheRead": "Cache read",
-      "catalogSpecCapabilities": "Declared capabilities"
+      "catalogSpecCapabilities": "Declared capabilities",
+      "cacheRead": "cache↓ {{count}}",
+      "cacheWrite": "cache+ {{count}}",
+      "cacheReadHint": "Prompt tokens served from the provider’s prompt cache",
+      "cacheWriteHint": "Tokens billed at the cache-write rate (cache creation)"
     },
     "exchange": {
       "title": "Full Request & Response",
@@ -738,7 +742,18 @@
       },
       "collapseAll": "Collapse all",
       "expandAll": "Expand all",
-      "noResults": "No model results match"
+      "noResults": "No model results match",
+      "resultsViewAria": "Result view",
+      "resultsViewList": "List",
+      "resultsViewTable": "Table",
+      "colModel": "Model",
+      "colStatus": "Status",
+      "colTps": "tok/s",
+      "colTokens": "Tokens",
+      "colCache": "Cache",
+      "colTtft": "TTFT",
+      "colTotal": "Total",
+      "cacheTokensAria": "Cache tokens"
     }
   },
   "errorBoundary": {

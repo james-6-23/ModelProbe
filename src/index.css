@@ -1708,6 +1708,53 @@
     container-type: inline-size;
   }
 
+  /* Per-model record table (HistoryRunDetail table view): one shared grid
+     template for the header and every row. Below 480px of container width
+     the tokens column collapses (still readable in the expanded detail);
+     below 620px the tok/s column collapses too. */
+  .history-result-grid {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) 3.75rem 4.25rem 4.5rem;
+    align-items: center;
+    column-gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+
+  .history-result-col-tps,
+  .history-result-col-tokens {
+    display: none;
+  }
+
+  @container (min-width: 480px) {
+    .history-result-grid {
+      grid-template-columns: 1.25rem minmax(
+          0,
+          1fr
+        ) 3.75rem 7.5rem 4.25rem 4.5rem;
+    }
+
+    .history-result-col-tokens {
+      display: block;
+    }
+  }
+
+  @container (min-width: 620px) {
+    .history-result-grid {
+      grid-template-columns:
+        1.25rem
+        minmax(0, 1fr)
+        3.75rem
+        4.25rem
+        7.5rem
+        4.25rem
+        4.5rem;
+    }
+
+    .history-result-col-tps {
+      display: block;
+    }
+  }
+
   .history-detail-latency {
     display: none;
   }
