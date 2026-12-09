@@ -1727,10 +1727,9 @@
 
   @container (min-width: 480px) {
     .history-result-grid {
-      grid-template-columns: 1.25rem minmax(
-          0,
-          1fr
-        ) 3.75rem 7.5rem 4.25rem 4.5rem;
+      grid-template-columns:
+        1.25rem minmax(0, 1fr)
+        3.75rem 9.25rem 4.25rem 4.5rem;
     }
 
     .history-result-col-tokens {
@@ -1745,7 +1744,7 @@
         minmax(0, 1fr)
         3.75rem
         4.25rem
-        7.5rem
+        9.25rem
         4.25rem
         4.5rem;
     }
@@ -1756,6 +1755,10 @@
   }
 
   .history-detail-latency {
+    display: none;
+  }
+
+  .history-detail-tokens {
     display: none;
   }
 
@@ -1783,6 +1786,10 @@
 
   @container (min-width: 520px) {
     .history-detail-latency {
+      display: block;
+    }
+
+    .history-detail-tokens {
       display: block;
     }
 

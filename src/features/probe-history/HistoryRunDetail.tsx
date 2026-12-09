@@ -121,6 +121,45 @@ function fmtTokens(value: number | null | undefined): string {
   return value == null ? '—' : formatNumber(value);
 }
 
+/**
+ * `in 21 / out 28` with the words muted so the numbers carry the weight;
+ * shared by the card row and the table ledger so both read identically.
+ */
+function ResultTokensLabel({ result }: { result: ProbeModelResult }) {
+  if (result.inputTokens === null && result.outputTokens === null) {
+    return <>—</>;
+  }
+  return (
+    <>
+      <span className="text-muted-foreground/75">in </span>
+      {fmtTokens(result.inputTokens)}
+      <span className="text-muted-foreground/75"> / out </span>
+      {fmtTokens(result.outputTokens)}
+    </>
+  );
+}
+
+/** Cache sub-line under a token count: `↓4,605` reads, `↑512` creations. */
+function fmtCacheSubLine(read: number, write: number): string {
+  const parts: string[] = [];
+  if (read > 0) parts.push(`↓${formatNumber(read)}`);
+  if (write > 0) parts.push(`${read > 0 ? ' ' : ''}↑${formatNumber(write)}`);
+  return parts.join('');
+}
+
+function cacheHint(
+  read: number,
+  write: number,
+  t: (key: string) => string,
+): string {
+  if (read > 0 && write > 0) {
+    return `${t('lab.drawer.cacheReadHint')} · ${t('lab.drawer.cacheWriteHint')}`;
+  }
+  return read > 0
+    ? t('lab.drawer.cacheReadHint')
+    : t('lab.drawer.cacheWriteHint');
+}
+
 function MetaItem({
   label,
   children,
@@ -189,10 +228,6 @@ function ResultRow({
       : 0;
   const cacheRead = result.cacheReadTokens ?? 0;
   const cacheWrite = result.cacheCreationTokens ?? 0;
-  const tokensLabel =
-    result.inputTokens === null && result.outputTokens === null
-      ? '—'
-      : `${fmtTokens(result.inputTokens)} / ${fmtTokens(result.outputTokens)}`;
 
   if (tableMode) {
     return (
@@ -201,7 +236,6 @@ function ResultRow({
         passed={passed}
         expanded={expanded}
         onToggle={onToggle}
-        tokensLabel={tokensLabel}
         cacheRead={cacheRead}
         cacheWrite={cacheWrite}
       >
@@ -305,6 +339,21 @@ function ResultRow({
             </span>
           )}
 
+          {/* Input / output tokens + cache-hit sub-line (container-query responsive) */}
+          <div className="history-detail-tokens tabular min-w-[6.5rem] max-w-[10.5rem] shrink-0 text-right font-mono text-[10.5px] text-foreground/85">
+            <div className="truncate">
+              <ResultTokensLabel result={result} />
+            </div>
+            {(cacheRead > 0 || cacheWrite > 0) && (
+              <div
+                className="whitespace-nowrap text-[10px] leading-tight text-status-active"
+                title={cacheHint(cacheRead, cacheWrite, t)}
+              >
+                {fmtCacheSubLine(cacheRead, cacheWrite)}
+              </div>
+            )}
+          </div>
+
           {/* Latency + Relative TTFT Speed Bar (container-query responsive) */}
           <div className="history-detail-latency tabular w-[11.5rem] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground">
             <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
@@ -400,7 +449,6 @@ function ResultTableRow({
   passed,
   expanded,
   onToggle,
-  tokensLabel,
   cacheRead,
   cacheWrite,
   children,
@@ -409,18 +457,11 @@ function ResultTableRow({
   passed: boolean;
   expanded: boolean;
   onToggle: () => void;
-  tokensLabel: string;
   cacheRead: number;
   cacheWrite: number;
   children?: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const cacheTitle =
-    cacheRead > 0 && cacheWrite > 0
-      ? `${t('lab.drawer.cacheReadHint')} · ${t('lab.drawer.cacheWriteHint')}`
-      : cacheRead > 0
-        ? t('lab.drawer.cacheReadHint')
-        : t('lab.drawer.cacheWriteHint');
   return (
     <li
       className={cn('transition-colors', expanded && 'bg-foreground/[0.025]')}
@@ -483,15 +524,15 @@ function ResultTableRow({
           {result.tokensPerSec !== null ? result.tokensPerSec.toFixed(1) : '—'}
         </span>
         <span className="history-result-col-tokens tabular text-right font-mono text-[11px] text-foreground/90">
-          <span className="block leading-tight">{tokensLabel}</span>
+          <span className="block leading-tight">
+            <ResultTokensLabel result={result} />
+          </span>
           {(cacheRead > 0 || cacheWrite > 0) && (
             <span
               className="block text-[10px] leading-tight text-status-active"
-              title={cacheTitle}
+              title={cacheHint(cacheRead, cacheWrite, t)}
             >
-              {cacheRead > 0 && `↓${formatNumber(cacheRead)}`}
-              {cacheWrite > 0 &&
-                ` ${cacheRead > 0 ? '+' : ''}↑${formatNumber(cacheWrite)}`}
+              {fmtCacheSubLine(cacheRead, cacheWrite)}
             </span>
           )}
         </span>
