@@ -555,7 +555,7 @@
       "filterByMismatch": "Click to filter runs with model mismatches",
       "filterByAllPassed": "Click to filter runs where all models passed"
     },
-    "searchPlaceholder": "Search URL, vendor, key or model ID…",
+    "searchPlaceholder": "Search host, model, key, error…",
     "rangeAria": "Time range",
     "range": {
       "all": "All",
@@ -599,7 +599,7 @@
       "desc": "Try another keyword or loosen the filters."
     },
     "loadMore": "Load more ({{shown}}/{{total}})",
-    "keyboardHint": "↑ ↓ navigate · / search · p pin · e expand · c copy",
+    "keyboardHint": "↑↓ move · / search · p pin · e expand all · c copy report",
     "layout": {
       "switcherAria": "Switch history layout",
       "split": "Split",
@@ -761,7 +761,31 @@
       "drillHint": "Open {{host}} — this run",
       "emptyTitle": "No model records yet",
       "emptyDesc": "Run a verification and every tested model shows up here with its tokens, cache hits and latency."
-    }
+    },
+    "searchSyntaxHint": "Space-separated words must all match; use | for either. Searches host, vendor, key, preset name, tested and returned models, error messages and status codes (e.g. 429)",
+    "matchHidden": "Matched in details (error message / returned model / preset)",
+    "runStatus": {
+      "passed": "All passed",
+      "partial": "Partially failed",
+      "failed": "All failed"
+    },
+    "filters": {
+      "button": "Filters",
+      "outcome": "Result",
+      "errorType": "Error type",
+      "anyError": "Any",
+      "noErrors": "No failures recorded",
+      "protocol": "Protocol",
+      "resetPanel": "Reset",
+      "removeChip": "Remove filter: {{label}}",
+      "chip": {
+        "search": "Search: {{value}}",
+        "model": "Model: {{value}}"
+      }
+    },
+    "loadingMore": "Loading…",
+    "selectionHidden": "The open run is not in the current results",
+    "selectionHiddenAction": "Show first"
   },
   "errorBoundary": {
     "title": "Something went wrong",

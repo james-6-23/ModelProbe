@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -772,6 +772,7 @@ export function HistoryRunDetail({
   onSaveAsPreset,
   onTogglePinned,
   onDelete,
+  expandAllSignal = 0,
   pinPending,
   savingPreset = false,
 }: {
@@ -784,6 +785,8 @@ export function HistoryRunDetail({
   onSaveAsPreset: () => void;
   onTogglePinned: () => void;
   onDelete: () => void;
+  /** Bumped by the screen's `e` shortcut to toggle expand / collapse all. */
+  expandAllSignal?: number;
   pinPending: boolean;
   savingPreset?: boolean;
 }) {
@@ -850,6 +853,14 @@ export function HistoryRunDetail({
 
   const allExpanded =
     visible.length > 0 && visible.every((r) => expanded.has(rowKey(r)));
+
+  const lastExpandSignal = useRef(expandAllSignal);
+  useEffect(() => {
+    if (lastExpandSignal.current === expandAllSignal) return;
+    lastExpandSignal.current = expandAllSignal;
+    setExpanded(allExpanded ? new Set() : new Set(visible.map(rowKey)));
+    // Only the signal triggers this; the rest is read at that moment.
+  }, [expandAllSignal]);
 
   const copy = async (text: string, message: string) => {
     try {

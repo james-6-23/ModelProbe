@@ -25,9 +25,10 @@ use uuid::Uuid;
 
 use super::{decode_ts, encode_ts, Store};
 use crate::tester::{
-    BalanceSnapshot, CapabilityKey, ModelProbeRecord, ModelRecordPage, ProbeErrorCategory,
-    ProbeHistoryOutcome, ProbeHistoryPage, ProbeHistoryQuery, ProbeHistoryStats, ProbeModelResult,
-    ProbeModelStatus, ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, SecretString,
+    BalanceSnapshot, CapabilityKey, ErrorCategoryCount, ModelProbeRecord, ModelRecordPage,
+    ProbeErrorCategory, ProbeHistoryOutcome, ProbeHistoryPage, ProbeHistoryQuery,
+    ProbeHistoryStats, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProbeRunDetail,
+    ProbeRunSummary, ProtocolKind, SecretString,
 };
 use crate::{Error, Result};
 
@@ -121,31 +122,72 @@ fn from_wire_str<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(raw.to_owned())).ok()
 }
 
+/// Free-text search: whitespace-separated terms must all match (AND); a term
+/// may list `|`-separated alternatives (OR). Each alternative is looked up in
+/// the run's host, URL, vendor, masked key, client identity and preset label,
+/// and in every recorded model's ID, returned model, error detail, error
+/// category and exact HTTP status.
+fn search_clause(search: &str) -> (Option<String>, Vec<SqlValue>) {
+    let mut term_sqls: Vec<String> = Vec::new();
+    let mut args: Vec<SqlValue> = Vec::new();
+
+    for term in search.split_whitespace() {
+        let alternatives: Vec<&str> = term
+            .split('|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if alternatives.is_empty() {
+            continue;
+        }
+        let mut alt_sqls: Vec<&'static str> = Vec::new();
+        for alt in alternatives {
+            let pattern = format!("%{}%", escape_like(alt));
+            alt_sqls.push(
+                "(host LIKE ? ESCAPE '\\' OR base_url LIKE ? ESCAPE '\\'
+                  OR IFNULL(vendor_hint, '') LIKE ? ESCAPE '\\'
+                  OR IFNULL(key_masked, '') LIKE ? ESCAPE '\\'
+                  OR IFNULL(client_identity, '') LIKE ? ESCAPE '\\'
+                  OR EXISTS (SELECT 1 FROM endpoint_presets p
+                             WHERE p.id = probe_runs.preset_id AND p.label LIKE ? ESCAPE '\\')
+                  OR EXISTS (SELECT 1 FROM probe_run_models m
+                             WHERE m.run_id = probe_runs.id
+                               AND (m.model_id LIKE ? ESCAPE '\\'
+                                    OR IFNULL(json_extract(m.result_json, '$.returnedModel'), '') LIKE ? ESCAPE '\\'
+                                    OR IFNULL(json_extract(m.result_json, '$.errorDetail'), '') LIKE ? ESCAPE '\\'
+                                    OR IFNULL(json_extract(m.result_json, '$.errorCategory'), '') LIKE ? ESCAPE '\\'
+                                    OR CAST(json_extract(m.result_json, '$.httpStatus') AS TEXT) = ?))
+                  OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                      AND summary_json LIKE ? ESCAPE '\\'))",
+            );
+            for _ in 0..10 {
+                args.push(SqlValue::Text(pattern.clone()));
+            }
+            args.push(SqlValue::Text(alt.to_owned()));
+            args.push(SqlValue::Text(pattern));
+        }
+        term_sqls.push(format!("({})", alt_sqls.join(" OR ")));
+    }
+
+    if term_sqls.is_empty() {
+        (None, args)
+    } else {
+        (Some(term_sqls.join(" AND ")), args)
+    }
+}
+
 /// Run-level WHERE clauses plus bind args, shared by the run page query and
 /// the model-ledger query (both filter on unqualified `probe_runs` columns,
 /// so the ledger joins `probe_runs` without an alias).
 fn history_filter_clauses(query: &ProbeHistoryQuery) -> (String, Vec<SqlValue>) {
-    let mut clauses: Vec<&'static str> = Vec::new();
+    let mut clauses: Vec<String> = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
 
-    if let Some(term) = query
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let pattern = format!("%{}%", escape_like(term));
-        clauses.push(
-            "(host LIKE ? ESCAPE '\\' OR base_url LIKE ? ESCAPE '\\'
-              OR IFNULL(vendor_hint, '') LIKE ? ESCAPE '\\'
-              OR IFNULL(key_masked, '') LIKE ? ESCAPE '\\'
-              OR EXISTS (SELECT 1 FROM probe_run_models m
-                         WHERE m.run_id = probe_runs.id AND m.model_id LIKE ? ESCAPE '\\')
-              OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
-                  AND summary_json LIKE ? ESCAPE '\\'))",
-        );
-        for _ in 0..6 {
-            args.push(SqlValue::Text(pattern.clone()));
+    if let Some(search) = query.search.as_deref() {
+        let (sql, term_args) = search_clause(search);
+        if let Some(sql) = sql {
+            clauses.push(sql);
+            args.extend(term_args);
         }
     }
     if let Some(model_id) = query
@@ -159,27 +201,45 @@ fn history_filter_clauses(query: &ProbeHistoryQuery) -> (String, Vec<SqlValue>) 
             "(EXISTS (SELECT 1 FROM probe_run_models m
                       WHERE m.run_id = probe_runs.id AND m.model_id = ?)
               OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
-                  AND summary_json LIKE ? ESCAPE '\\'))",
+                  AND summary_json LIKE ? ESCAPE '\\'))"
+                .into(),
         );
         args.push(SqlValue::Text(model_id.to_owned()));
         args.push(SqlValue::Text(json_token_pattern));
     }
+    if let Some(category) = query.error_category.as_ref().and_then(wire_str) {
+        clauses.push(
+            "(EXISTS (SELECT 1 FROM probe_run_models m
+                      WHERE m.run_id = probe_runs.id
+                        AND json_extract(m.result_json, '$.errorCategory') = ?)
+              OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
+                  AND summary_json LIKE ? ESCAPE '\\'))"
+                .into(),
+        );
+        args.push(SqlValue::Text(category.clone()));
+        args.push(SqlValue::Text(format!(
+            "%\"errorCategory\":\"{}\"%",
+            escape_like(&category)
+        )));
+    }
     match query.outcome {
         ProbeHistoryOutcome::All => {}
-        ProbeHistoryOutcome::AllPassed => clauses.push("(models_failed = 0 AND models_passed > 0)"),
-        ProbeHistoryOutcome::HasFailed => clauses.push("models_failed > 0"),
-        ProbeHistoryOutcome::HasMismatch => clauses.push("models_mismatch > 0"),
+        ProbeHistoryOutcome::AllPassed => {
+            clauses.push("(models_failed = 0 AND models_passed > 0)".into())
+        }
+        ProbeHistoryOutcome::HasFailed => clauses.push("models_failed > 0".into()),
+        ProbeHistoryOutcome::HasMismatch => clauses.push("models_mismatch > 0".into()),
     }
     if let Some(protocol) = query.protocol {
-        clauses.push("protocol = ?");
+        clauses.push("protocol = ?".into());
         args.push(SqlValue::Text(protocol.as_wire_str().to_owned()));
     }
     if let Some(since) = query.since {
-        clauses.push("created_at >= ?");
+        clauses.push("created_at >= ?".into());
         args.push(SqlValue::Text(encode_ts(since)));
     }
     if query.pinned_only {
-        clauses.push("pinned = 1");
+        clauses.push("pinned = 1".into());
     }
 
     let where_sql = if clauses.is_empty() {
@@ -255,12 +315,14 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
         let available_models = collect_available_history_models(&conn)?;
+        let available_error_categories = collect_error_category_counts(&conn)?;
 
         Ok(ProbeHistoryPage {
             items,
             total: stats.runs,
             stats,
             available_models,
+            available_error_categories,
         })
     }
 
@@ -287,12 +349,15 @@ impl Store {
 
         // Runs that carry per-model rows: filter the model at row level.
         let mut ledger_args = args.clone();
-        let model_clause = if let Some(model) = model_filter {
+        let mut model_clause = String::new();
+        if let Some(model) = model_filter {
             ledger_args.push(SqlValue::Text(model.to_owned()));
-            " AND m.model_id = ?"
-        } else {
-            ""
-        };
+            model_clause.push_str(" AND m.model_id = ?");
+        }
+        if let Some(category) = query.error_category.as_ref().and_then(wire_str) {
+            ledger_args.push(SqlValue::Text(category));
+            model_clause.push_str(" AND json_extract(m.result_json, '$.errorCategory') = ?");
+        }
         let mut stmt = conn.prepare(&format!(
             "SELECT probe_runs.id, probe_runs.host, probe_runs.base_url, probe_runs.vendor_hint,
                     probe_runs.protocol, probe_runs.created_at, m.result_json
@@ -361,6 +426,13 @@ impl Store {
             let protocol = ProtocolKind::from_str(&protocol_raw).map_err(Error::Config)?;
             let created = decode_ts(&created_at)?;
             for result in legacy_results_from_summary(&summary_json) {
+                if model_filter.is_some_and(|m| result.model_id != m)
+                    || query
+                        .error_category
+                        .is_some_and(|c| result.error_category != Some(c))
+                {
+                    continue;
+                }
                 records.push(ModelProbeRecord {
                     run_id: run_id.clone(),
                     host: host.clone(),
@@ -687,6 +759,28 @@ struct LegacySummaryDoc {
     models: Vec<String>,
     #[serde(default)]
     results: Vec<LegacyModelSummary>,
+}
+
+/// Runs per error category across all history, most frequent first.
+fn collect_error_category_counts(conn: &rusqlite::Connection) -> Result<Vec<ErrorCategoryCount>> {
+    let mut stmt = conn.prepare(
+        "SELECT json_extract(result_json, '$.errorCategory') AS c, COUNT(DISTINCT run_id)
+         FROM probe_run_models
+         WHERE c IS NOT NULL
+         GROUP BY c
+         ORDER BY 2 DESC, 1 ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (raw, runs) = row?;
+        if let Some(category) = from_wire_str::<ProbeErrorCategory>(&raw) {
+            out.push(ErrorCategoryCount { category, runs });
+        }
+    }
+    Ok(out)
 }
 
 fn collect_available_history_models(conn: &rusqlite::Connection) -> Result<Vec<String>> {
@@ -1049,6 +1143,60 @@ mod tests {
             })
             .unwrap();
         assert_eq!(literal.total, 1);
+
+        let search = |term: &str| {
+            store
+                .query_probe_runs(&ProbeHistoryQuery {
+                    search: Some(term.into()),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        // Terms are ANDed, in any order and across fields.
+        assert_eq!(search("deepseek b.example").total, 1);
+        assert_eq!(search("b.example deepseek").items[0].id, b.id);
+        assert_eq!(search("deepseek a.example").total, 0);
+        // `|` alternatives are ORed.
+        assert_eq!(search("a.example|b.example").total, 2);
+        // Returned model, error detail, error category and exact HTTP status.
+        assert_eq!(search("gpt-4o-mini").items[0].id, a.id);
+        assert_eq!(search("INVALID KEY").items[0].id, b.id);
+        assert_eq!(search("authInvalid").items[0].id, b.id);
+        assert_eq!(search("401").items[0].id, b.id);
+        assert_eq!(search("40").total, 0, "status codes match exactly");
+
+        let by_category = store
+            .query_probe_runs(&ProbeHistoryQuery {
+                error_category: Some(ProbeErrorCategory::AuthInvalid),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_category.total, 1);
+        assert_eq!(by_category.items[0].id, b.id);
+        assert_eq!(
+            by_category.available_error_categories,
+            vec![ErrorCategoryCount {
+                category: ProbeErrorCategory::AuthInvalid,
+                runs: 1
+            }]
+        );
+        let none = store
+            .query_probe_runs(&ProbeHistoryQuery {
+                error_category: Some(ProbeErrorCategory::RateLimited),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(none.total, 0);
+
+        // The ledger narrows to the failing model results themselves.
+        let ledger = store
+            .query_model_records(&ProbeHistoryQuery {
+                error_category: Some(ProbeErrorCategory::AuthInvalid),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(ledger.total, 1);
+        assert_eq!(ledger.records[0].result.model_id, "x_y");
 
         let mismatched = store
             .query_probe_runs(&ProbeHistoryQuery {

@@ -21,6 +21,15 @@ import {
   type HistoryGroupMode,
 } from './historyFormat';
 import { HistoryRunModelsHoverCard } from './HistoryRunModelsHoverCard';
+import { Highlight } from './historySearch';
+import {
+  HiddenMatchHint,
+  RunErrorChip,
+  RunModelsLine,
+  useRunErrorDigest,
+  useRunModelRows,
+  visibleRunTexts,
+} from './RunSummaryParts';
 
 /** Pass / fail proportion bar; grey when nothing was recorded. */
 export function PassBar({
@@ -86,6 +95,8 @@ const RunRow = memo(function RunRow({
   onQuickCompare?: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const modelRows = useRunModelRows(run);
+  const errorDigest = useRunErrorDigest(modelRows);
 
   return (
     <div
@@ -143,9 +154,13 @@ const RunRow = memo(function RunRow({
                 </span>
               )}
               <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-tight text-foreground">
-                {hideHostTitle
-                  ? (run.keyMasked ?? t('history.detail.noKey'))
-                  : run.host}
+                <Highlight
+                  text={
+                    hideHostTitle
+                      ? (run.keyMasked ?? t('history.detail.noKey'))
+                      : run.host
+                  }
+                />
               </span>
               {compareRole && (
                 <span
@@ -179,6 +194,13 @@ const RunRow = memo(function RunRow({
               </span>
             </div>
 
+            {/* What was tested: status glyph + model IDs, the main tell-apart */}
+            <RunModelsLine
+              run={run}
+              rows={modelRows}
+              className={cn('mt-1', !hideHostTitle && 'pl-7')}
+            />
+
             {/* Clean typographic subtitle: protocol · profile · masked key (no pill soup) */}
             <div
               className={cn(
@@ -205,19 +227,29 @@ const RunRow = memo(function RunRow({
                     ·
                   </span>
                   <span className="min-w-0 truncate font-mono text-[10.5px] opacity-75">
-                    {run.keyMasked}
+                    <Highlight text={run.keyMasked} />
                   </span>
                 </>
               )}
             </div>
 
-            {/* Metric & status footer: hairline pass bar + anomaly badge + counts */}
+            <HiddenMatchHint
+              texts={visibleRunTexts(
+                run,
+                modelRows,
+                errorDigest?.label ?? null,
+              )}
+              className={cn('mt-1', !hideHostTitle && 'pl-7')}
+            />
+
+            {/* Metric & status footer: failure reason + pass bar + counts */}
             <div
               className={cn(
-                'mt-2 flex items-center gap-2',
+                'mt-1.5 flex items-center gap-2',
                 !hideHostTitle && 'pl-7',
               )}
             >
+              <RunErrorChip digest={errorDigest} className="max-w-[62%]" />
               <PassBar
                 passed={run.modelsPassed}
                 failed={run.modelsFailed}

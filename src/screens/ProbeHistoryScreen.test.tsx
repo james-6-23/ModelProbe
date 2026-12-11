@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetHistoryViewMemory } from '@/features/probe-history/historyViewMemory';
 import {
   fireEvent,
   render,
@@ -40,6 +41,7 @@ describe('ProbeHistoryScreen', () => {
   beforeEach(async () => {
     setLanguage('en');
     resetUiPreferences();
+    resetHistoryViewMemory();
     ipc = createMockIpc({ latency: 0, liveEvents: false });
     await ipc.settingsUpdate({ language: 'en' });
     __setIpcForTests(ipc);
@@ -60,17 +62,93 @@ describe('ProbeHistoryScreen', () => {
 
     // Newest run auto-selected: parameters and per-model results.
     expect(await screen.findByText('Run parameters')).toBeInTheDocument();
-    expect(screen.getByText('gpt-6-astra')).toBeInTheDocument();
+    expect(
+      screen.getByText('gpt-6-astra', { selector: 'code' }),
+    ).toBeInTheDocument();
     expect(screen.getByText('Returned: gpt-6-astra-mini')).toBeInTheDocument();
     expect(
       screen.getByText(/37\.60 USD left · 12\.40 used/),
     ).toBeInTheDocument();
 
     // Expanding a row reveals the stored reply.
-    fireEvent.click(screen.getByText('gpt-5.6-sol'));
+    fireEvent.click(screen.getByText('gpt-5.6-sol', { selector: 'code' }));
     expect(
       await screen.findByText('I am gpt-5.6-sol, a large language model.'),
     ).toBeInTheDocument();
+  });
+
+  it('shows tested models and failure reasons right in the run list', async () => {
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+    const list = await screen.findByRole('listbox', {
+      name: 'Verification runs',
+    });
+    expect(within(list).getAllByText('gpt-6-astra').length).toBeGreaterThan(0);
+    expect(within(list).getByText('claude-sonnet-4-5')).toBeInTheDocument();
+    expect(
+      within(list).getAllByText(/\(429\)|HTTP 403|403/).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('keeps search and selection when the screen is left and reopened', async () => {
+    const store = createWorkbenchStore({ screen: 'history' });
+    const first = renderScreen(store);
+    const search = await screen.findByRole('textbox', { name: /Search host/i });
+    fireEvent.change(search, { target: { value: 'anthropic' } });
+    await waitFor(() => {
+      const list = screen.getByRole('listbox', { name: 'Verification runs' });
+      expect(within(list).getAllByRole('option')).toHaveLength(1);
+    });
+    first.unmount();
+
+    renderScreen(store);
+    expect(
+      await screen.findByRole('textbox', { name: /Search host/i }),
+    ).toHaveValue('anthropic');
+    await waitFor(() => {
+      const list = screen.getByRole('listbox', { name: 'Verification runs' });
+      expect(within(list).getAllByRole('option')).toHaveLength(1);
+    });
+  });
+
+  it('matches every search word, across fields and error codes', async () => {
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+    const search = await screen.findByRole('textbox', { name: /Search host/i });
+    fireEvent.change(search, { target: { value: 'jojocode 429' } });
+    await waitFor(() => {
+      const list = screen.getByRole('listbox', { name: 'Verification runs' });
+      expect(within(list).getAllByRole('option')).toHaveLength(1);
+    });
+    fireEvent.change(search, { target: { value: 'anthropic 429' } });
+    expect(await screen.findByText('No runs match')).toBeInTheDocument();
+  });
+
+  it('moves the selection with the arrow keys and focuses search with /', async () => {
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+    const list = await screen.findByRole('listbox', {
+      name: 'Verification runs',
+    });
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')[0]).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')[1]).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    fireEvent.keyDown(window, { key: 'k' });
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')[0]).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    fireEvent.keyDown(window, { key: '/' });
+    expect(screen.getByRole('textbox', { name: /Search host/i })).toHaveFocus();
   });
 
   it('opens legacy runs with a notice and focuses deep-linked runs', async () => {
@@ -107,9 +185,45 @@ describe('ProbeHistoryScreen', () => {
     });
     expect(within(list).getAllByRole('option')).toHaveLength(3);
 
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     fireEvent.click(screen.getByRole('button', { name: /Pinned/ }));
     await screen.findByText('1 runs');
     expect(within(list).getAllByRole('option')).toHaveLength(1);
+
+    // The active filter shows as a removable chip.
+    fireEvent.click(
+      screen.getByRole('button', { name: /Remove filter: Pinned/ }),
+    );
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')).toHaveLength(3),
+    );
+  });
+
+  it('filters by error type and keeps the open run when it is filtered out', async () => {
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+    const list = await screen.findByRole('listbox', {
+      name: 'Verification runs',
+    });
+    const firstHost = within(list).getAllByRole('option')[0]!.textContent;
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')[0]).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Rate limited/ }));
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')).toHaveLength(1),
+    );
+    const remaining = within(list).getAllByRole('option')[0]!;
+    expect(remaining.textContent).not.toBe(firstHost);
+    // The run that was open stays open; the list explains why it is missing.
+    expect(remaining).toHaveAttribute('aria-selected', 'false');
+    expect(
+      screen.getByText('The open run is not in the current results'),
+    ).toBeInTheDocument();
   });
 
   it('switches to By Host grouping, enters Compare mode, and supports batch selection', async () => {

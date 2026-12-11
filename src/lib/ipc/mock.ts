@@ -27,6 +27,7 @@ import type {
   ModelsCatalogMeta,
   ModelsCatalogRecommendations,
   ParsedEndpointInput,
+  ProbeErrorCategory,
   ProbeModelResult,
   ProbeHistoryPage,
   ProbeHistoryQuery,
@@ -643,16 +644,33 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
     const runModels = runModelIds(run);
     if (exactModel && !runModels.includes(exactModel)) return false;
     if (term) {
+      // Mirrors the store: whitespace terms AND, `|` alternatives OR.
+      const results = resultsForRun(run);
       const haystack = [
         run.host,
         run.baseUrl,
         run.vendorHint ?? '',
         run.keyMasked ?? '',
+        run.clientIdentity ?? '',
         ...runModels,
-      ];
-      if (!haystack.some((v) => v.toLowerCase().includes(term))) {
-        return false;
-      }
+        ...results.flatMap((r) => [
+          r.returnedModel ?? '',
+          r.errorDetail ?? '',
+          r.errorCategory ?? '',
+        ]),
+      ].map((v) => v.toLowerCase());
+      const statuses = results.map((r) => String(r.httpStatus ?? ''));
+      const matches = term.split(/\s+/).every((t) => {
+        const alts = t.split('|').filter(Boolean);
+        return (
+          alts.length === 0 ||
+          alts.some(
+            (alt) =>
+              haystack.some((v) => v.includes(alt)) || statuses.includes(alt),
+          )
+        );
+      });
+      if (!matches) return false;
     }
     switch (input.outcome ?? 'all') {
       case 'allPassed':
@@ -668,6 +686,12 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
         break;
     }
     if (input.protocol && run.protocol !== input.protocol) return false;
+    if (
+      input.errorCategory &&
+      !resultsForRun(run).some((r) => r.errorCategory === input.errorCategory)
+    ) {
+      return false;
+    }
     if (since !== null && Date.parse(run.createdAt) < since) return false;
     if (input.pinnedOnly && !run.pinned) return false;
     return true;
@@ -1802,6 +1826,19 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([id]) => id);
 
+      const categoryRuns = new Map<ProbeErrorCategory, number>();
+      for (const r of testerHistory) {
+        const seen = new Set<ProbeErrorCategory>();
+        for (const res of resultsForRun(r)) {
+          if (res.errorCategory) seen.add(res.errorCategory);
+        }
+        for (const c of seen)
+          categoryRuns.set(c, (categoryRuns.get(c) ?? 0) + 1);
+      }
+      const availableErrorCategories = [...categoryRuns.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([category, runs]) => ({ category, runs }));
+
       const matches = testerHistory.filter((run) => runMatches(run, input));
       const offset = input.offset ?? 0;
       const limit = Math.min(500, Math.max(1, input.limit ?? 50));
@@ -1816,6 +1853,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           modelsMismatch: matches.reduce((n, r) => n + r.modelsMismatch, 0),
         },
         availableModels,
+        availableErrorCategories,
       };
     },
 
@@ -1827,6 +1865,12 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       for (const run of matching) {
         for (const result of resultsForRun(run)) {
           if (exactModel && result.modelId !== exactModel) continue;
+          if (
+            input.errorCategory &&
+            result.errorCategory !== input.errorCategory
+          ) {
+            continue;
+          }
           records.push({
             runId: run.id,
             host: run.host,

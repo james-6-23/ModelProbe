@@ -17,6 +17,33 @@ import { protocolShortLabelKey } from '@/features/endpoint-lab/types';
 import { formatDuration, partitionPinnedRuns, passRate } from './historyFormat';
 import { PassBar } from './HistoryRunList';
 import { HistoryRunModelsHoverCard } from './HistoryRunModelsHoverCard';
+import { Highlight } from './historySearch';
+import {
+  HiddenMatchHint,
+  RunErrorChip,
+  RunModelsLine,
+  useRunErrorDigest,
+  useRunModelRows,
+  visibleRunTexts,
+} from './RunSummaryParts';
+
+/** Models + failure reason under the host, so table rows are tell-apart too. */
+function TableRunSubline({ run }: { run: ProbeRunSummary }) {
+  const rows = useRunModelRows(run);
+  const digest = useRunErrorDigest(rows);
+  return (
+    <>
+      <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+        <RunModelsLine run={run} rows={rows} className="min-w-0 shrink" />
+        <RunErrorChip digest={digest} className="max-w-[50%] shrink-0" />
+      </span>
+      <HiddenMatchHint
+        texts={visibleRunTexts(run, rows, digest?.label ?? null)}
+        className="mt-0.5"
+      />
+    </>
+  );
+}
 
 type TableSortKey = 'time' | 'host' | 'passRate' | 'duration';
 
@@ -225,8 +252,11 @@ export function HistoryTableView({
                         size={13}
                       />
                     </span>
-                    <span className="min-w-0 truncate font-semibold tracking-tight text-foreground">
-                      {run.host}
+                    <span className="flex min-w-0 flex-col">
+                      <span className="min-w-0 truncate font-semibold tracking-tight text-foreground">
+                        <Highlight text={run.host} />
+                      </span>
+                      <TableRunSubline run={run} />
                     </span>
                     {compareRole && (
                       <span
@@ -271,7 +301,9 @@ export function HistoryTableView({
                   {run.keyMasked ? (
                     <>
                       <KeyRound className="h-3 w-3 shrink-0 opacity-60" />
-                      <span className="truncate">{run.keyMasked}</span>
+                      <span className="truncate">
+                        <Highlight text={run.keyMasked} />
+                      </span>
                     </>
                   ) : (
                     <span className="opacity-45">—</span>
