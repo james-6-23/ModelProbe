@@ -100,6 +100,8 @@ export interface UiPreferences {
   uiDensity: UiDensityPref;
   autoCheckUpdates: boolean;
   modelGroupMode: ModelGroupModePref;
+  /** Play the boot splash when the main window cold-starts. */
+  launchAnimation: boolean;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -125,6 +127,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   uiDensity: 'comfortable',
   autoCheckUpdates: true,
   modelGroupMode: 'subPrefix',
+  launchAnimation: true,
 };
 
 const STORAGE_KEY = 'modelprobe:ui-preferences:v1';
@@ -282,6 +285,10 @@ function normalizePreferences(raw: unknown): UiPreferences {
     )
       ? (obj.modelGroupMode as ModelGroupModePref)
       : DEFAULT_UI_PREFERENCES.modelGroupMode,
+    launchAnimation:
+      typeof obj.launchAnimation === 'boolean'
+        ? obj.launchAnimation
+        : DEFAULT_UI_PREFERENCES.launchAnimation,
   };
 }
 

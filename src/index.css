@@ -2190,3 +2190,838 @@ html.tauri-win [class*='backdrop-blur'][class*='bg-popover'] {
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
 }
+
+/* ---------- Boot splash (components/SplashScreen.tsx) ----------
+ * Always the dark brand palette, whatever the theme: it is the app icon
+ * coming to life. Delays line up with the timeline constants in the TSX. */
+.mp-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  cursor: default;
+  user-select: none;
+  color: #e0f2fe;
+  font-family: var(--splash-mono);
+  font-feature-settings: 'zero', 'ss01';
+  -webkit-font-smoothing: antialiased;
+  --splash-sans:
+    'Geist Variable', -apple-system, 'SF Pro Display', system-ui, sans-serif;
+  --splash-mono:
+    'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.mp-splash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 90% 70% at 50% 42%,
+    #121c40 0%,
+    #080d1f 55%,
+    #03050d 100%
+  );
+}
+
+/* Exit: the backdrop dissolves first so the workbench shows through the
+ * warp streaks, which fade last. */
+.mp-splash[data-exiting] {
+  pointer-events: none;
+}
+.mp-splash[data-exiting]::before,
+.mp-splash[data-exiting] .mp-splash-grid,
+.mp-splash[data-exiting] .mp-splash-vignette,
+.mp-splash[data-exiting] .mp-splash-hud {
+  animation: mp-splash-out 520ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.mp-splash[data-exiting] .mp-splash-canvas {
+  animation: mp-splash-out 720ms ease-in forwards;
+}
+
+.mp-splash-grid {
+  position: absolute;
+  left: -50%;
+  right: -50%;
+  top: 60%;
+  height: 90%;
+  background-image:
+    linear-gradient(rgb(56 189 248 / 0.2) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(56 189 248 / 0.2) 1px, transparent 1px);
+  background-size: 46px 46px;
+  transform: perspective(380px) rotateX(72deg);
+  transform-origin: top center;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 25%,
+    #000 55%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 25%,
+    #000 55%,
+    transparent
+  );
+  animation:
+    mp-splash-fade-in 700ms ease-out both,
+    mp-splash-grid-flow 900ms linear infinite;
+}
+
+.mp-splash-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.mp-splash-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgb(255 255 255 / 0.022) 0 1px,
+      transparent 1px 3px
+    ),
+    radial-gradient(ellipse at center, transparent 45%, rgb(0 0 0 / 0.65) 100%);
+}
+
+.mp-splash-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -160px;
+  height: 160px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(56 189 248 / 0.08) 80%,
+    rgb(125 211 252 / 0.55) 99%,
+    transparent
+  );
+  animation: mp-splash-scan 1500ms cubic-bezier(0.45, 0, 0.25, 1) 120ms both;
+}
+
+/* HUD corner labels with L-brackets */
+.mp-splash-corner {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  color: rgb(148 163 184 / 0.75);
+  padding: 8px 12px;
+  animation: mp-splash-fade-in 500ms ease-out 260ms both;
+}
+.mp-splash-corner::before {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-color: rgb(56 189 248 / 0.7);
+  border-style: solid;
+  border-width: 0;
+}
+.mp-splash-corner--tl {
+  top: 52px;
+  left: 28px;
+}
+.mp-splash-corner--tl::before {
+  top: 0;
+  left: 0;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.mp-splash-corner--tr {
+  top: 52px;
+  right: 28px;
+}
+.mp-splash-corner--tr::before {
+  top: 0;
+  right: 0;
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+}
+.mp-splash-corner--bl {
+  bottom: 28px;
+  left: 28px;
+}
+.mp-splash-corner--bl::before {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.mp-splash-corner--br {
+  bottom: 28px;
+  right: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.mp-splash-corner--br::before {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+}
+
+.mp-splash-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 24px;
+}
+.mp-splash[data-exiting] .mp-splash-stage {
+  animation: mp-splash-stage-out 560ms cubic-bezier(0.6, 0, 0.4, 1) forwards;
+}
+
+/* Radar: rings, crosshair, sweep and the icon's pulse line */
+.mp-splash-radar {
+  position: relative;
+  width: 240px;
+  height: 240px;
+}
+.mp-splash-radar::before {
+  content: '';
+  position: absolute;
+  inset: -40px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(99 102 241 / 0.28),
+    rgb(56 189 248 / 0.08) 60%,
+    transparent
+  );
+  animation: mp-splash-breathe 1600ms ease-in-out 200ms both;
+}
+.mp-splash-rings,
+.mp-splash-pulse {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.mp-splash-ring {
+  fill: none;
+  stroke: rgb(125 211 252 / 0.3);
+  stroke-width: 1;
+  transform-origin: 120px 120px;
+  animation: mp-splash-ring-in 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.mp-splash-axis {
+  stroke: rgb(125 211 252 / 0.2);
+  stroke-width: 1;
+  transform-origin: 120px 120px;
+}
+.mp-splash-axis--h {
+  animation: mp-splash-axis-h 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 40ms both;
+}
+.mp-splash-axis--v {
+  animation: mp-splash-axis-v 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
+}
+.mp-splash-tick {
+  stroke: rgb(125 211 252 / 0.6);
+  stroke-width: 1.5;
+  animation: mp-splash-fade-in 300ms ease-out 420ms both;
+}
+.mp-splash-sweep {
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 270deg,
+    rgb(56 189 248 / 0.05) 290deg,
+    rgb(56 189 248 / 0.32) 356deg,
+    rgb(186 230 253 / 0.75) 360deg
+  );
+}
+.mp-splash-wave {
+  fill: none;
+  stroke: url(#mp-splash-grad);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: mp-splash-draw 760ms cubic-bezier(0.65, 0, 0.35, 1) 450ms forwards;
+}
+.mp-splash-wave--glow {
+  stroke-width: 10;
+  opacity: 0.85;
+}
+.mp-splash-comet {
+  fill: none;
+  stroke: #f0f9ff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 70 1100;
+  stroke-dashoffset: 70;
+  animation: mp-splash-comet 760ms cubic-bezier(0.65, 0, 0.35, 1) 450ms both;
+}
+.mp-splash-dot {
+  fill: #f5f3ff;
+  stroke: #e879f9;
+  stroke-width: 3;
+  transform-origin: 199px 122px;
+  animation: mp-splash-dot-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 1150ms
+    both;
+}
+.mp-splash-ping {
+  fill: none;
+  stroke: #e879f9;
+  stroke-width: 1.5;
+  transform-origin: 199px 122px;
+  opacity: 0;
+  animation: mp-splash-ping 950ms cubic-bezier(0.2, 0.7, 0.3, 1) 1200ms;
+}
+.mp-splash-ping--late {
+  stroke: #38bdf8;
+  animation-delay: 1480ms;
+}
+.mp-splash-shock {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1.5px solid rgb(186 230 253 / 0.95);
+  box-shadow:
+    0 0 18px rgb(56 189 248 / 0.75),
+    inset 0 0 14px rgb(232 121 249 / 0.45);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.mp-splash[data-exiting] .mp-splash-shock {
+  animation: mp-splash-shock 620ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+.mp-splash[data-exiting] .mp-splash-shock--late {
+  border-color: rgb(240 171 252 / 0.9);
+  animation-delay: 110ms;
+  animation-fill-mode: both;
+}
+
+/* Rotating HUD bezel around the radar */
+.mp-splash-hudring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  animation: mp-splash-fade-in 500ms ease-out 320ms both;
+}
+.mp-splash-hudring-ticks {
+  fill: none;
+  stroke: rgb(125 211 252 / 0.32);
+  stroke-width: 5;
+  stroke-dasharray: 1 5.5;
+  transform-origin: 120px 120px;
+  animation: mp-splash-spin 18s linear infinite reverse;
+}
+.mp-splash-hudring-arcs {
+  fill: none;
+  stroke: rgb(129 140 248 / 0.6);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transform-origin: 120px 120px;
+  animation: mp-splash-spin 5s linear infinite;
+}
+.mp-splash-hudring-arcs--rev {
+  stroke: rgb(232 121 249 / 0.55);
+  stroke-width: 2.5;
+  animation-duration: 3.4s;
+  animation-direction: reverse;
+}
+
+/* Endpoint blips tagged by the sweep */
+.mp-splash-blips {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 440px;
+  height: 440px;
+  margin: -220px 0 0 -220px;
+  overflow: visible;
+  pointer-events: none;
+}
+.mp-splash-blip-dot {
+  fill: #a5f3fc;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mp-splash-dot-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.mp-splash-blip-ping {
+  fill: none;
+  stroke: #67e8f9;
+  stroke-width: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mp-splash-blip-ping 1100ms ease-out infinite;
+}
+.mp-splash-blip-lead {
+  fill: none;
+  stroke: rgb(125 211 252 / 0.55);
+  stroke-width: 0.8;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: mp-splash-draw-short 320ms ease-out 80ms forwards;
+}
+.mp-splash-blip-name,
+.mp-splash-blip-ms {
+  font-family: var(--splash-mono);
+  letter-spacing: 0.12em;
+  animation: mp-splash-blip-text 360ms steps(3, end) 260ms both;
+}
+.mp-splash-blip-name {
+  font-size: 9px;
+  font-weight: 650;
+  fill: #e0f2fe;
+}
+.mp-splash-blip-ms {
+  font-size: 7.5px;
+  font-weight: 500;
+  fill: #4ade80;
+}
+
+/* Anamorphic lens flare when the probe dot ignites */
+.mp-splash-flare {
+  position: absolute;
+  left: 199px;
+  top: 122px;
+  width: 460px;
+  height: 2px;
+  margin: -1px 0 0 -230px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(103 232 249 / 0.6) 30%,
+    #fff 50%,
+    rgb(240 171 252 / 0.7) 70%,
+    transparent
+  );
+  box-shadow: 0 0 14px 2px rgb(232 121 249 / 0.55);
+  animation: mp-splash-flare 760ms cubic-bezier(0.2, 0.7, 0.2, 1) 1150ms both;
+}
+.mp-splash-flare::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 70px;
+  height: 70px;
+  margin: -35px 0 0 -35px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 255 255 / 0.9),
+    rgb(232 121 249 / 0.35) 45%,
+    transparent
+  );
+}
+
+.mp-splash-whiteout {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 42%,
+    rgb(224 242 254 / 0.85),
+    rgb(129 140 248 / 0.3) 40%,
+    transparent 72%
+  );
+}
+.mp-splash[data-exiting] .mp-splash-whiteout {
+  animation: mp-splash-whiteout 420ms ease-out forwards;
+}
+
+/* Wordmark: mono glyph noise resolves into the Geist wordmark, a light
+ * "Model" against a heavy "Probe". Every char cell is sized by its final
+ * glyph, so the word never jitters while it decodes. */
+.mp-splash-title {
+  position: relative;
+  margin-top: 26px;
+  font-family: var(--splash-sans);
+  font-size: 44px;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  white-space: pre;
+  background: linear-gradient(
+    100deg,
+    #e0f2fe 0%,
+    #c7d2fe 42%,
+    #a5b4fc 58%,
+    #f0abfc 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 18px rgb(99 102 241 / 0.4));
+  animation: mp-splash-glitch 460ms steps(1, end) 1420ms;
+}
+.mp-splash-char {
+  display: inline-grid;
+  font-weight: 280;
+}
+.mp-splash-char--heavy {
+  font-weight: 720;
+}
+.mp-splash-char > span {
+  grid-area: 1 / 1;
+}
+.mp-splash-char-final {
+  visibility: hidden;
+}
+.mp-splash-char[data-state='done'] .mp-splash-char-final {
+  visibility: visible;
+}
+.mp-splash-char-glyph {
+  justify-self: center;
+  font-family: var(--splash-mono);
+  font-size: 0.62em;
+  font-weight: 400;
+  letter-spacing: 0;
+  align-self: center;
+}
+.mp-splash-tagline {
+  margin-top: 12px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.46em;
+  padding-left: 0.46em;
+  color: rgb(165 180 252 / 0.7);
+  animation: mp-splash-tagline 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 980ms both;
+}
+.mp-splash-boot {
+  margin-top: 30px;
+  width: 316px;
+  font-size: 11px;
+  line-height: 1.95;
+  letter-spacing: 0.02em;
+}
+.mp-splash-line {
+  display: grid;
+  grid-template-columns: 38px auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  animation: mp-splash-line-in 240ms ease-out both;
+}
+.mp-splash-op {
+  color: #38bdf8;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.mp-splash-target {
+  color: rgb(203 213 225 / 0.8);
+  font-weight: 400;
+}
+.mp-splash-leader {
+  height: 0;
+  border-bottom: 1px dotted rgb(148 163 184 / 0.3);
+}
+.mp-splash-status {
+  color: #4ade80;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  animation: mp-splash-flicker 260ms steps(2, end) both;
+}
+.mp-splash-line:last-of-type .mp-splash-status {
+  color: #e879f9;
+}
+.mp-splash-progress {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  animation: mp-splash-fade-in 300ms ease-out 600ms both;
+}
+.mp-splash-bar {
+  position: relative;
+  flex: 1;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(148 163 184 / 0.16);
+}
+.mp-splash-bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #38bdf8, #818cf8, #e879f9);
+  box-shadow: 0 0 10px rgb(129 140 248 / 0.9);
+}
+.mp-splash-pct {
+  width: 4ch;
+  text-align: right;
+  color: #e0f2fe;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes mp-splash-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes mp-splash-out {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes mp-splash-grid-flow {
+  to {
+    background-position: 0 46px;
+  }
+}
+@keyframes mp-splash-scan {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(100vh + 160px));
+  }
+}
+@keyframes mp-splash-breathe {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+}
+@keyframes mp-splash-ring-in {
+  from {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes mp-splash-axis-h {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes mp-splash-axis-v {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes mp-splash-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes mp-splash-comet {
+  0% {
+    opacity: 1;
+    stroke-dashoffset: 70;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: -1000;
+  }
+}
+@keyframes mp-splash-dot-pop {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes mp-splash-ping {
+  from {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(4.5);
+  }
+}
+/* Grows by size, not scale, so the ring stays hairline-thin as it expands. */
+@keyframes mp-splash-shock {
+  from {
+    opacity: 1;
+    width: 40px;
+    height: 40px;
+  }
+  to {
+    opacity: 0;
+    width: 1600px;
+    height: 1600px;
+  }
+}
+@keyframes mp-splash-stage-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.35);
+    filter: blur(10px);
+  }
+}
+@keyframes mp-splash-tagline {
+  from {
+    opacity: 0;
+    letter-spacing: 1em;
+  }
+  to {
+    opacity: 1;
+    letter-spacing: 0.46em;
+  }
+}
+@keyframes mp-splash-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+@keyframes mp-splash-flicker {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes mp-splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mp-splash-draw-short {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes mp-splash-blip-ping {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3.2);
+  }
+}
+@keyframes mp-splash-blip-text {
+  0% {
+    opacity: 0;
+  }
+  34% {
+    opacity: 1;
+  }
+  67% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes mp-splash-flare {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.05);
+  }
+  22% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.35);
+  }
+}
+@keyframes mp-splash-whiteout {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* Chromatic split + slice jitter once the wordmark has locked. */
+@keyframes mp-splash-glitch {
+  0% {
+    transform: translate(-3px, 0) skewX(-8deg);
+    filter: drop-shadow(-4px 0 #22d3ee) drop-shadow(4px 0 #f0abfc);
+    clip-path: inset(8% 0 55% 0);
+  }
+  18% {
+    transform: translate(4px, 0);
+    filter: drop-shadow(3px 0 #22d3ee) drop-shadow(-3px 0 #f0abfc);
+    clip-path: inset(48% 0 12% 0);
+  }
+  36% {
+    transform: translate(-2px, 0) skewX(6deg);
+    filter: drop-shadow(-2px 0 #22d3ee) drop-shadow(2px 0 #f0abfc);
+    clip-path: inset(0);
+  }
+  54% {
+    transform: translate(2px, 0);
+    filter: drop-shadow(5px 0 #22d3ee) drop-shadow(-5px 0 #f0abfc);
+    clip-path: inset(62% 0 0 0);
+  }
+  72% {
+    transform: none;
+    filter: drop-shadow(-1px 0 #22d3ee) drop-shadow(1px 0 #f0abfc);
+    clip-path: inset(0);
+  }
+  100% {
+    transform: none;
+    filter: drop-shadow(0 0 18px rgb(99 102 241 / 0.4));
+    clip-path: inset(0);
+  }
+}

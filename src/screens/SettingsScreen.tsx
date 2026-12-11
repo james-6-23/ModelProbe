@@ -80,6 +80,7 @@ import {
   useAppUpdater,
 } from '@/lib/updater';
 import { cn, isMacOS } from '@/lib/utils';
+import { REPLAY_SPLASH_EVENT } from '@/components/SplashScreen';
 import { useWorkbench, type SettingsSectionId } from '@/stores/workbenchStore';
 
 type SettingsSection = SettingsSectionId;
@@ -1382,6 +1383,38 @@ export function SettingsScreen() {
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                    </div>
+                    <div className="rc-row">
+                      <div className="min-w-0 pr-3">
+                        <div className="text-[13px] font-medium text-foreground">
+                          {t('appearanceStudio.launchAnimation')}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {t('appearanceStudio.launchAnimationHelp')}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            window.dispatchEvent(
+                              new CustomEvent(REPLAY_SPLASH_EVENT),
+                            )
+                          }
+                          className="h-7 rounded-lg px-2.5 text-[11.5px]"
+                        >
+                          {t('appearanceStudio.previewLaunchAnimation')}
+                        </Button>
+                        <Switch
+                          aria-label={t('appearanceStudio.launchAnimation')}
+                          checked={uiPrefs.launchAnimation}
+                          onCheckedChange={(checked) =>
+                            updateUiPreferences({ launchAnimation: checked })
+                          }
+                        />
+                      </div>
                     </div>
                     <div className="rc-row">
                       <div className="min-w-0 pr-3">

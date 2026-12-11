@@ -902,6 +902,9 @@
     "showInMenuBar": "在顶部菜单栏显示常驻图标",
     "showInMenuBarHelp": "点击屏幕右上角状态栏图标即可呼出液态玻璃迷你验真小窗，右键打开原生菜单",
     "previewMenuBarPopover": "预览菜单栏面板",
+    "launchAnimation": "启动动画",
+    "launchAnimationHelp": "冷启动时播放雷达锁定与脉冲点亮的开屏序列，约 2 秒，点击或按任意键可跳过",
+    "previewLaunchAnimation": "预览",
     "hideDockIcon": "关闭窗口后隐藏 Dock 图标",
     "hideDockIconHelp": "关闭主窗口后不在 Dock 栏常驻，仅保留顶部菜单栏图标；再次打开主窗口时自动恢复",
     "hideDockIconNeedsMenuBar": "需先开启「在顶部菜单栏显示常驻图标」，以便关闭窗口后仍能从菜单栏唤回"

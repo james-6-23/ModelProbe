@@ -5,6 +5,7 @@ import { isTauri } from '@/lib/ipc';
 import { bootTheme } from '@/hooks/useTheme';
 import { applyAppearanceAttributes } from '@/lib/preferences';
 import { ErrorBoundary, RootErrorFallback } from '@/components/ErrorBoundary';
+import { SplashScreen } from '@/components/SplashScreen';
 // Side-effect import: initialises i18next before any component renders, so the
 // first paint is already in a language rather than flashing keys.
 import '@/lib/i18n';
@@ -78,6 +79,8 @@ ReactDOM.createRoot(root).render(
             <App />
           )}
         </Suspense>
+        {/* Outside Suspense: it paints while the lazy App chunk still loads. */}
+        {!isTrayWindow && !isAboutWindow && <SplashScreen />}
       </QueryClientProvider>
     </ErrorBoundary>
   </React.StrictMode>,
