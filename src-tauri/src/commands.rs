@@ -46,6 +46,12 @@ pub async fn settings_update(
     if next.language != current.language || next.show_in_menu_bar != current.show_in_menu_bar {
         crate::tray::sync_tray(&app, next.show_in_menu_bar, next.language);
     }
+    #[cfg(target_os = "macos")]
+    if next.show_in_menu_bar != current.show_in_menu_bar
+        || next.hide_dock_icon_when_closed != current.hide_dock_icon_when_closed
+    {
+        crate::refresh_dock_icon(&app);
+    }
 
     let _ = app.emit(EV_SETTINGS_UPDATED, &next);
     Ok(next)

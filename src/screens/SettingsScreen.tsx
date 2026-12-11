@@ -79,7 +79,7 @@ import {
   restartToApplyUpdate,
   useAppUpdater,
 } from '@/lib/updater';
-import { cn } from '@/lib/utils';
+import { cn, isMacOS } from '@/lib/utils';
 import { useWorkbench, type SettingsSectionId } from '@/stores/workbenchStore';
 
 type SettingsSection = SettingsSectionId;
@@ -413,6 +413,7 @@ export function SettingsScreen() {
   const uiPrefs = useUiPreferences();
   const settings = useSettings();
   const updateSettings = useUpdateSettings();
+  const menuBarEnabled = settings.data?.showInMenuBar ?? true;
   const historySummary = useProbeHistory({ limit: 1 });
   const clearProbeHistory = useClearProbeHistory();
   const updater = useAppUpdater();
@@ -1407,7 +1408,7 @@ export function SettingsScreen() {
                         </Button>
                         <Switch
                           aria-label={t('appearanceStudio.showInMenuBar')}
-                          checked={settings.data?.showInMenuBar ?? true}
+                          checked={menuBarEnabled}
                           onCheckedChange={(checked) =>
                             updateSettings.mutate(
                               { showInMenuBar: checked },
@@ -1417,6 +1418,34 @@ export function SettingsScreen() {
                         />
                       </div>
                     </div>
+                    {isMacOS() && (
+                      <div className="rc-row">
+                        <div className="min-w-0 pr-3">
+                          <div className="text-[13px] font-medium text-foreground">
+                            {t('appearanceStudio.hideDockIcon')}
+                          </div>
+                          <p className="mt-0.5 text-[12px] text-muted-foreground">
+                            {menuBarEnabled
+                              ? t('appearanceStudio.hideDockIconHelp')
+                              : t('appearanceStudio.hideDockIconNeedsMenuBar')}
+                          </p>
+                        </div>
+                        <Switch
+                          aria-label={t('appearanceStudio.hideDockIcon')}
+                          checked={
+                            menuBarEnabled &&
+                            (settings.data?.hideDockIconWhenClosed ?? false)
+                          }
+                          disabled={!menuBarEnabled}
+                          onCheckedChange={(checked) =>
+                            updateSettings.mutate(
+                              { hideDockIconWhenClosed: checked },
+                              { onError: (err) => toast.error(err.message) },
+                            )
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               </section>

@@ -274,6 +274,7 @@ pub fn run() {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();
+                    sync_dock_icon(window.app_handle(), false);
                 }
             }
         })
@@ -622,7 +623,38 @@ pub fn relabel_menu(app: &tauri::AppHandle, lang: Language) {
     }
 }
 
+/// Shows or hides the macOS Dock icon for the current main-window state: it is
+/// hidden only while the main window is closed, the user opted in, and the
+/// menu bar icon is there as a way back.
+#[cfg(target_os = "macos")]
+pub fn sync_dock_icon(app: &tauri::AppHandle, main_visible: bool) {
+    let settings = app.state::<Arc<Shared>>().settings();
+    let hide = !main_visible && settings.hide_dock_icon_when_closed && settings.show_in_menu_bar;
+    let policy = if hide {
+        tauri::ActivationPolicy::Accessory
+    } else {
+        tauri::ActivationPolicy::Regular
+    };
+    if let Err(error) = app.set_activation_policy(policy) {
+        tracing::warn!(error = %error, "could not update the Dock icon visibility");
+    }
+}
+
+/// Re-evaluates the Dock icon after a settings change, e.g. turning the
+/// option off while the main window is closed brings the icon back at once.
+#[cfg(target_os = "macos")]
+pub fn refresh_dock_icon(app: &tauri::AppHandle) {
+    let main_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    sync_dock_icon(app, main_visible);
+}
+
 pub fn show_main_window(app: &tauri::AppHandle) {
+    // Restore the Dock icon (and the app menu) before the window comes back.
+    #[cfg(target_os = "macos")]
+    sync_dock_icon(app, true);
     if let Some(w) = app.get_webview_window("main") {
         if let Err(error) = w.show() {
             tracing::warn!(error = %error, "could not show main window");

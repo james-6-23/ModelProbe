@@ -29,6 +29,11 @@ pub struct Settings {
     /// Show the ModelProbe status icon & quick-probe popover in the system menu bar.
     #[serde(default = "default_show_in_menu_bar")]
     pub show_in_menu_bar: bool,
+    /// macOS: drop the Dock icon while the main window is closed, leaving only
+    /// the menu bar icon. Only takes effect while `show_in_menu_bar` is on, so
+    /// the app always keeps a visible way back.
+    #[serde(default)]
+    pub hide_dock_icon_when_closed: bool,
     /// Outbound HTTP / HTTPS / SOCKS5 proxy configuration.
     #[serde(default)]
     pub proxy: ProxyConfig,
@@ -39,6 +44,7 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             show_in_menu_bar: true,
+            hide_dock_icon_when_closed: false,
             proxy: ProxyConfig::default(),
         }
     }
@@ -140,8 +146,19 @@ mod tests {
         Settings {
             language: Language::En,
             show_in_menu_bar: true,
+            hide_dock_icon_when_closed: false,
             proxy: ProxyConfig::default(),
         }
+    }
+
+    #[test]
+    fn patch_toggles_hide_dock_icon_when_closed() {
+        let got = apply_patch(
+            &en(),
+            &serde_json::json!({ "hideDockIconWhenClosed": true }),
+        )
+        .unwrap();
+        assert!(got.hide_dock_icon_when_closed);
     }
 
     #[test]

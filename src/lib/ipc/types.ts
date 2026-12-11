@@ -36,6 +36,7 @@ export interface TestProxyInput {
 export interface Settings {
   language: Language;
   showInMenuBar?: boolean;
+  hideDockIconWhenClosed?: boolean;
   proxy?: ProxyConfig;
 }
 

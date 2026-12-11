@@ -226,6 +226,34 @@ describe('SettingsScreen', () => {
     });
   });
 
+  it('toggles Hide Dock Icon on macOS and requires the menu bar icon', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    );
+    const updateSpy = vi.spyOn(ipc, 'settingsUpdate');
+    const user = userEvent.setup();
+    renderSettings();
+
+    const dockSwitch = await screen.findByRole('switch', {
+      name: /Hide Dock Icon When Closed/i,
+    });
+    await waitFor(() => expect(dockSwitch).toBeEnabled());
+    expect(dockSwitch).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(dockSwitch);
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({ hideDockIconWhenClosed: true });
+      expect(dockSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+
+    await user.click(screen.getByRole('switch', { name: /Show in Menu Bar/i }));
+    await waitFor(() => {
+      expect(dockSwitch).toBeDisabled();
+      expect(dockSwitch).toHaveAttribute('aria-checked', 'false');
+    });
+    vi.restoreAllMocks();
+  });
+
   it('configures default test prompt inside Endpoint Lab settings and supports reset', async () => {
     const user = userEvent.setup();
     renderSettings();

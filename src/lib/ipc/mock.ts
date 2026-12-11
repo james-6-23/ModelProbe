@@ -66,6 +66,7 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const DEFAULT_SETTINGS: Settings = {
   language: 'zh-CN',
   showInMenuBar: true,
+  hideDockIconWhenClosed: false,
   proxy: {
     mode: 'system',
     url: '',

@@ -901,7 +901,10 @@
     },
     "showInMenuBar": "Show in Menu Bar",
     "showInMenuBarHelp": "Left-click the top menu bar icon to open the Liquid Glass quick-probe popover; right-click for native menu",
-    "previewMenuBarPopover": "Preview Popover"
+    "previewMenuBarPopover": "Preview Popover",
+    "hideDockIcon": "Hide Dock Icon When Closed",
+    "hideDockIconHelp": "After closing the main window, ModelProbe stays only in the menu bar instead of the Dock; the Dock icon returns when the window reopens",
+    "hideDockIconNeedsMenuBar": "Requires Show in Menu Bar, so the window can still be reopened from the menu bar"
   },
   "menubar": {
     "badge": "Quick Bar",
