@@ -361,7 +361,9 @@ export function KeyPoolPanel({
     async (key: string): Promise<KeyProbeEntry> => {
       const started = performance.now();
       const ipc = getIpc();
-      const langCode: Language = i18n.language.startsWith('zh') ? 'zh-CN' : 'en';
+      const langCode: Language = i18n.language.startsWith('zh')
+        ? 'zh-CN'
+        : 'en';
       const effectiveClientIdentity =
         clientIdentity !== undefined
           ? clientIdentity
@@ -690,16 +692,13 @@ export function KeyPoolPanel({
       void invalidateHistory();
       onHistoryRecorded?.();
       const latestId = recordedIds[recordedIds.length - 1]!;
-      toast.success(
-        t('keyPool.recordedToast', { count: recordedIds.length }),
-        {
-          id: 'key-pool-recorded',
-          action: {
-            label: t('lab.toast.viewRecord'),
-            onClick: () => wbActions.openHistoryRun(latestId),
-          },
+      toast.success(t('keyPool.recordedToast', { count: recordedIds.length }), {
+        id: 'key-pool-recorded',
+        action: {
+          label: t('lab.toast.viewRecord'),
+          onClick: () => wbActions.openHistoryRun(latestId),
         },
-      );
+      });
     }
   };
 
