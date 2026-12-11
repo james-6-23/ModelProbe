@@ -1415,6 +1415,70 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       return { cancelled: true };
     },
 
+    async testerRecordProbeRun(input) {
+      const historyId = `run-${Date.now()}-${nextTesterRunSeq++}`;
+      const authPresetId =
+        input.auth.kind === 'preset' ? input.auth.presetId : null;
+      const authHistoryRunId =
+        input.auth.kind === 'historyRun' ? input.auth.runId : null;
+      const resolvedSecret =
+        input.auth.kind === 'ephemeral'
+          ? input.auth.apiKey.trim() || null
+          : authPresetId !== null
+            ? (testerPresetSecrets.get(authPresetId) ?? null)
+            : authHistoryRunId !== null
+              ? (testerHistorySecrets.get(authHistoryRunId) ?? null)
+              : null;
+      if (resolvedSecret) {
+        testerHistorySecrets.set(historyId, resolvedSecret);
+      }
+      const keyMasked =
+        resolvedSecret !== null
+          ? maskApiKey(resolvedSecret)
+          : authPresetId !== null
+            ? (testerPresets.find((p) => p.id === authPresetId)?.keyMasked ??
+              null)
+            : authHistoryRunId !== null
+              ? (testerHistory.find((h) => h.id === authHistoryRunId)
+                  ?.keyMasked ?? null)
+              : null;
+      const nowIso = new Date().toISOString();
+      const summary: ProbeRunSummary = {
+        id: historyId,
+        presetId: input.presetId,
+        host: extractHost(input.baseUrl) ?? input.baseUrl,
+        baseUrl: input.baseUrl,
+        protocol: input.protocol,
+        vendorHint: input.vendorHint,
+        keyMasked,
+        hasKey: resolvedSecret !== null,
+        modelsTotal: input.results.length,
+        modelsPassed: input.results.filter((r) => r.status === 'passed').length,
+        modelsFailed: input.results.filter((r) => r.status === 'failed').length,
+        summaryJson: buildCompactSummaryJson(input.results),
+        createdAt: nowIso,
+        profile: input.profile,
+        customPrompt: null,
+        language: input.language,
+        concurrency: 1,
+        activeCapabilities: [],
+        rawUrlMode: input.rawUrlMode,
+        startedAt: nowIso,
+        durationMs: input.durationMs ?? null,
+        cancelled: input.results.some((r) => r.errorCategory === 'cancelled'),
+        modelsMismatch: input.results.filter((r) => r.modelMismatch).length,
+        clientIdentity: input.clientIdentity ?? null,
+        pinned: false,
+        hasDetails: true,
+      };
+      testerHistoryDetails.set(historyId, {
+        results: input.results.map((r) => ({ ...r })),
+        balance: input.balance ?? null,
+      });
+      testerHistory = [summary, ...testerHistory];
+      return { historyId };
+    },
+
     async testerChatStream(input, onEvent) {
       const runId = `mock-chat-${nextTesterRunSeq++}`;
       const runState = { cancelled: false };

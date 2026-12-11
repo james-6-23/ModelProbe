@@ -1052,6 +1052,7 @@ describe('EndpointLabScreen', () => {
       return baseDetect(args);
     });
     const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
+    const recordSpy = vi.spyOn(ipc, 'testerRecordProbeRun');
 
     renderLab();
 
@@ -1068,17 +1069,36 @@ describe('EndpointLabScreen', () => {
     });
     await user.click(runAllBtn);
 
-    // Good key receives 1-token live ping probe and passes; bad key is classified 401 Invalid
+    // Good key receives 1-token live ping probe and persists history; bad key records its failure too
     await waitFor(() =>
       expect(probeSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           auth: { kind: 'ephemeral', apiKey: keyGood },
           profile: 'ping',
+          saveHistory: true,
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(recordSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auth: { kind: 'ephemeral', apiKey: keyBad },
+          results: [
+            expect.objectContaining({
+              status: 'failed',
+              errorCategory: 'authInvalid',
+            }),
+          ],
         }),
       ),
     );
     expect(await screen.findByText(/Verified Live/i)).toBeInTheDocument();
     expect(await screen.findByText(/401 Invalid/i)).toBeInTheDocument();
+
+    // Both keys appear in persisted probe history
+    const historyAfter = await ipc.testerHistoryList({ limit: 20 });
+    expect(historyAfter.some((r) => r.modelsPassed === 1)).toBe(true);
+    expect(historyAfter.some((r) => r.modelsFailed === 1)).toBe(true);
 
     // Remove invalid keys prunes keyBad and keeps keyGood
     const pruneBtn = await screen.findByRole('button', {
@@ -1087,6 +1107,86 @@ describe('EndpointLabScreen', () => {
     await user.click(pruneBtn);
     await waitFor(() =>
       expect(screen.queryByText(/401 Invalid/i)).not.toBeInTheDocument(),
+    );
+  });
+
+  it('persists probe history for Batch Key Pool in zero-cost mode', async () => {
+    const user = userEvent.setup();
+    const key1 = 'sk-zeroCostKey0000000000000000000000001111';
+    const key2 = 'sk-zeroCostKey0000000000000000000000002222';
+    const recordSpy = vi.spyOn(ipc, 'testerRecordProbeRun');
+
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(textarea, `https://jojocode.com/v1\n${key1}\n${key2}`);
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    expect(await screen.findByText(/Batch Key Pool/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /List & Balance Only/i }));
+    await user.click(
+      await screen.findByRole('button', { name: /Test All Keys \(2\)/i }),
+    );
+
+    await waitFor(() => expect(recordSpy).toHaveBeenCalledTimes(2));
+    expect(recordSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth: { kind: 'ephemeral', apiKey: key1 },
+        results: [expect.objectContaining({ status: 'passed' })],
+      }),
+    );
+    expect(recordSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth: { kind: 'ephemeral', apiKey: key2 },
+        results: [expect.objectContaining({ status: 'passed' })],
+      }),
+    );
+  });
+
+  it('allows selecting a custom probe profile (identity / deep / custom) in Batch Key Pool', async () => {
+    const user = userEvent.setup();
+    const key1 = 'sk-profileKey0000000000000000000000001111';
+    const key2 = 'sk-profileKey0000000000000000000000002222';
+    const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
+
+    renderLab();
+
+    const textarea = await screen.findByPlaceholderText(
+      /Paste chat snippet, URL \+ Key/i,
+    );
+    await user.type(textarea, `https://jojocode.com/v1\n${key1}\n${key2}`);
+    await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+
+    expect(await screen.findByText(/Batch Key Pool/i)).toBeInTheDocument();
+
+    const profileSelect = screen.getByLabelText(/Batch Test Mode/i);
+    await user.selectOptions(profileSelect, 'deep');
+
+    await user.click(
+      await screen.findByRole('button', { name: /Test All Keys \(2\)/i }),
+    );
+
+    await waitFor(() =>
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auth: { kind: 'ephemeral', apiKey: key1 },
+          profile: 'deep',
+          activeCapabilities: ['tools', 'reasoning', 'structuredOutput'],
+          saveHistory: true,
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(probeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auth: { kind: 'ephemeral', apiKey: key2 },
+          profile: 'deep',
+          activeCapabilities: ['tools', 'reasoning', 'structuredOutput'],
+          saveHistory: true,
+        }),
+      ),
     );
   });
 

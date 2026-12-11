@@ -234,6 +234,42 @@ pub struct TesterCancelProbeInput {
     pub run_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterRecordProbeRunInput {
+    pub base_url: String,
+    #[serde(default)]
+    pub raw_url_mode: bool,
+    pub auth: EndpointAuth,
+    pub protocol: ProtocolKind,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub vendor_hint: Option<String>,
+    #[serde(default = "default_record_profile")]
+    pub profile: ProbeProfile,
+    #[serde(default = "default_probe_language")]
+    pub language: String,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub client_identity: Option<String>,
+    #[serde(default)]
+    pub balance: Option<BalanceSnapshot>,
+    #[serde(default)]
+    pub results: Vec<ProbeModelResult>,
+}
+
+fn default_record_profile() -> ProbeProfile {
+    ProbeProfile::Ping
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesterRecordProbeRunResult {
+    pub history_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TesterCancelProbeResult {
@@ -621,6 +657,74 @@ pub fn tester_cancel_probe(
 ) -> Result<TesterCancelProbeResult, String> {
     let cancelled = cancel_run_in(&shared.tester_runs, &input.run_id);
     Ok(TesterCancelProbeResult { cancelled })
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn tester_record_probe_run(
+    shared: State<'_, Arc<Shared>>,
+    input: TesterRecordProbeRunInput,
+) -> Result<TesterRecordProbeRunResult, String> {
+    let s = shared.inner().clone();
+    let preset_id_from_auth = match &input.auth {
+        EndpointAuth::Preset { preset_id } => Some(preset_id.clone()),
+        _ => None,
+    };
+    let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
+    let key_masked = secret.as_ref().map(SecretString::masked);
+    let client_identity = normalize_client_identity(input.client_identity);
+    let base_url = input.base_url.trim().to_string();
+    let host = extract_host(&base_url).unwrap_or_else(|| base_url.clone());
+    let models_total = input.results.len();
+    let models_passed = input
+        .results
+        .iter()
+        .filter(|r| r.status == ProbeModelStatus::Passed)
+        .count();
+    let models_failed = input
+        .results
+        .iter()
+        .filter(|r| r.status == ProbeModelStatus::Failed)
+        .count();
+    let summary_json = build_probe_history_summary_json(&input.results);
+    let insert_input = InsertProbeRunInput {
+        preset_id: input.preset_id.or(preset_id_from_auth),
+        host,
+        base_url,
+        protocol: input.protocol,
+        vendor_hint: input.vendor_hint,
+        api_key: secret,
+        key_masked,
+        models_total,
+        models_passed,
+        models_failed,
+        summary_json,
+        profile: Some(input.profile),
+        custom_prompt: None,
+        language: Some(input.language),
+        concurrency: Some(1),
+        active_capabilities: Vec::new(),
+        raw_url_mode: input.raw_url_mode,
+        started_at: Some(chrono::Utc::now()),
+        duration_ms: input.duration_ms,
+        cancelled: input
+            .results
+            .iter()
+            .any(|r| r.error_category == Some(ProbeErrorCategory::Cancelled)),
+        client_identity,
+        balance: input.balance,
+        results: input.results,
+    };
+    let store_shared = s.clone();
+    let saved = run_blocking(&s, move || {
+        store_shared
+            .store
+            .insert_probe_run(insert_input)
+            .map_err(|e| ui(&store_shared, e))
+    })
+    .await?;
+    Ok(TesterRecordProbeRunResult {
+        history_id: saved.id,
+    })
 }
 
 #[tauri::command(rename_all = "camelCase")]
