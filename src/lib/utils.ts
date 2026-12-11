@@ -7,6 +7,10 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function isMacOS(): boolean {
+  return typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
+}
+
 export function formatUptime(totalSecs: number): string {
   if (totalSecs <= 0) return '0s';
   const days = Math.floor(totalSecs / 86400);

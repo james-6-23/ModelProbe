@@ -600,6 +600,10 @@ pub struct ProbeHistoryQuery {
     pub outcome: ProbeHistoryOutcome,
     #[serde(default)]
     pub protocol: Option<ProtocolKind>,
+    /// Only runs where at least one model failed with this category; the
+    /// model ledger narrows to those model results.
+    #[serde(default)]
+    pub error_category: Option<ProbeErrorCategory>,
     /// Only runs recorded at or after this instant.
     #[serde(default)]
     pub since: Option<DateTime<Utc>>,
@@ -631,6 +635,17 @@ pub struct ProbeHistoryPage {
     /// Distinct model IDs recorded across history (ordered by frequency desc).
     #[serde(default)]
     pub available_models: Vec<String>,
+    /// Error categories seen across history, with how many runs hit each
+    /// (most frequent first). Feeds the error-type filter.
+    #[serde(default)]
+    pub available_error_categories: Vec<ErrorCategoryCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorCategoryCount {
+    pub category: ProbeErrorCategory,
+    pub runs: usize,
 }
 
 /// One per-model verification record across runs — the ledger behind the

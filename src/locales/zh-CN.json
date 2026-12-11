@@ -555,7 +555,7 @@
       "filterByMismatch": "点击一键筛选有假模型的记录",
       "filterByAllPassed": "点击筛选全部通过的记录"
     },
-    "searchPlaceholder": "搜索地址、供应商、Key 或模型 ID…",
+    "searchPlaceholder": "搜索地址、模型、Key、报错…",
     "rangeAria": "时间范围",
     "range": {
       "all": "全部",
@@ -599,7 +599,7 @@
       "desc": "换个关键词或放宽筛选条件试试。"
     },
     "loadMore": "加载更多（{{shown}}/{{total}}）",
-    "keyboardHint": "↑ ↓ 切换 · / 搜索 · p 星标 · e 展开 · c 复制",
+    "keyboardHint": "↑↓ 切换 · / 搜索 · p 星标 · e 展开全部 · c 复制报告",
     "layout": {
       "switcherAria": "切换验真历史布局",
       "split": "左右分栏",
@@ -761,7 +761,31 @@
       "drillHint": "打开 {{host}} 的这次运行",
       "emptyTitle": "还没有模型记录",
       "emptyDesc": "跑一次验真，每个测过的模型都会带着 token、缓存命中和延迟出现在这里。"
-    }
+    },
+    "searchSyntaxHint": "空格分隔多个词表示同时满足，| 表示任一即可。可搜：地址、供应商、Key、预设名、测试模型、实际返回模型、报错信息、状态码（如 429）",
+    "matchHidden": "命中详情内容（报错信息 / 返回模型 / 预设名）",
+    "runStatus": {
+      "passed": "全部通过",
+      "partial": "部分失败",
+      "failed": "全部失败"
+    },
+    "filters": {
+      "button": "筛选",
+      "outcome": "结果",
+      "errorType": "错误类型",
+      "anyError": "不限",
+      "noErrors": "暂无失败记录",
+      "protocol": "协议",
+      "resetPanel": "重置",
+      "removeChip": "移除筛选：{{label}}",
+      "chip": {
+        "search": "搜索：{{value}}",
+        "model": "模型：{{value}}"
+      }
+    },
+    "loadingMore": "加载中…",
+    "selectionHidden": "正在查看的记录不在当前筛选结果中",
+    "selectionHiddenAction": "看第一条"
   },
   "errorBoundary": {
     "title": "出现了意外错误",
@@ -901,7 +925,13 @@
     },
     "showInMenuBar": "在顶部菜单栏显示常驻图标",
     "showInMenuBarHelp": "点击屏幕右上角状态栏图标即可呼出液态玻璃迷你验真小窗，右键打开原生菜单",
-    "previewMenuBarPopover": "预览菜单栏面板"
+    "previewMenuBarPopover": "预览菜单栏面板",
+    "launchAnimation": "启动动画",
+    "launchAnimationHelp": "冷启动时播放雷达锁定与脉冲点亮的开屏序列，约 2 秒，点击或按任意键可跳过",
+    "previewLaunchAnimation": "预览",
+    "hideDockIcon": "关闭窗口后隐藏 Dock 图标",
+    "hideDockIconHelp": "关闭主窗口后不在 Dock 栏常驻，仅保留顶部菜单栏图标；再次打开主窗口时自动恢复",
+    "hideDockIconNeedsMenuBar": "需先开启「在顶部菜单栏显示常驻图标」，以便关闭窗口后仍能从菜单栏唤回"
   },
   "menubar": {
     "badge": "极速小窗",

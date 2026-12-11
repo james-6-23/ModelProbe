@@ -25,6 +25,15 @@ import {
 } from './historyFormat';
 import { PassBar } from './HistoryRunList';
 import { HistoryRunModelsHoverCard } from './HistoryRunModelsHoverCard';
+import { Highlight } from './historySearch';
+import {
+  HiddenMatchHint,
+  RunErrorChip,
+  RunModelsLine,
+  useRunErrorDigest,
+  useRunModelRows,
+  visibleRunTexts,
+} from './RunSummaryParts';
 
 function trendDotClass(rate: number | null): string {
   if (rate === null) return 'bg-muted-foreground/30';
@@ -62,6 +71,8 @@ const RunBentoCard = memo(function RunBentoCard({
   const rate = passRate(run.modelsPassed, run.modelsTotal);
   const allOk = run.modelsTotal > 0 && run.modelsFailed === 0;
   const allFail = run.modelsTotal > 0 && run.modelsPassed === 0;
+  const modelRows = useRunModelRows(run);
+  const errorDigest = useRunErrorDigest(modelRows);
 
   const timeLabel = showDate
     ? `${new Date(run.createdAt).toLocaleDateString(i18n.language, {
@@ -126,9 +137,13 @@ const RunBentoCard = memo(function RunBentoCard({
                       : 'text-[13px] font-semibold',
                   )}
                 >
-                  {hideHostTitle
-                    ? (run.keyMasked ?? t('history.detail.noKey'))
-                    : run.host}
+                  <Highlight
+                    text={
+                      hideHostTitle
+                        ? (run.keyMasked ?? t('history.detail.noKey'))
+                        : run.host
+                    }
+                  />
                 </span>
                 {compareRole && (
                   <span
@@ -165,6 +180,12 @@ const RunBentoCard = memo(function RunBentoCard({
               </div>
             </div>
 
+            <RunModelsLine
+              run={run}
+              rows={modelRows}
+              className={cn('mt-2', !hideHostTitle && 'pl-9')}
+            />
+
             {/* Row 2: Clean typographic meta strip (protocol · profile · masked key + anomaly badges) */}
             <div
               className={cn(
@@ -192,7 +213,9 @@ const RunBentoCard = memo(function RunBentoCard({
                   </span>
                   <span className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] opacity-80">
                     <KeyRound className="h-2.5 w-2.5 shrink-0 opacity-65" />
-                    <span className="truncate">{run.keyMasked}</span>
+                    <span className="truncate">
+                      <Highlight text={run.keyMasked} />
+                    </span>
                   </span>
                 </>
               )}
@@ -220,8 +243,18 @@ const RunBentoCard = memo(function RunBentoCard({
               )}
             </div>
 
-            {/* Row 3: Always-Visible Pass Ratio Footer (Hairline Bar + Pass Rate + Count + Duration) */}
+            <HiddenMatchHint
+              texts={visibleRunTexts(
+                run,
+                modelRows,
+                errorDigest?.label ?? null,
+              )}
+              className={cn('mt-1.5', !hideHostTitle && 'pl-9')}
+            />
+
+            {/* Row 3: Always-Visible Pass Ratio Footer (failure reason + Hairline Bar + Pass Rate + Count + Duration) */}
             <div className="mt-2.5 flex items-center gap-2.5 border-t border-border/35 pt-2">
+              <RunErrorChip digest={errorDigest} className="max-w-[55%]" />
               <PassBar
                 passed={run.modelsPassed}
                 failed={run.modelsFailed}

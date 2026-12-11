@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -253,163 +253,178 @@ function ResultRow({
           : 'border-border/55 hover:border-border/80',
       )}
     >
-      <div className="group flex items-center gap-2 px-3 py-2">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none"
-        >
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="tabular w-4 shrink-0 text-right text-[10.5px] text-muted-foreground/75">
-            {index + 1}
-          </span>
-          {passed ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-status-active" />
-          ) : (
-            <XCircle className="h-3.5 w-3.5 shrink-0 text-status-dead" />
-          )}
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border/55 bg-background/70">
-            <ModelBrandIcon modelId={result.modelId} size={13} />
-          </span>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={(e) => {
+          if (e.target instanceof HTMLElement && e.target.closest('button')) {
+            return;
+          }
+          onToggle();
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+        className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      >
+        {expanded ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="tabular w-4 shrink-0 text-right text-[10.5px] text-muted-foreground/75">
+          {index + 1}
+        </span>
+        {passed ? (
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-status-active" />
+        ) : (
+          <XCircle className="h-3.5 w-3.5 shrink-0 text-status-dead" />
+        )}
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border/55 bg-background/70">
+          <ModelBrandIcon modelId={result.modelId} size={13} />
+        </span>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <code className="truncate font-mono text-[12px] font-medium text-foreground">
-                {result.modelId}
-              </code>
-              {result.modelMismatch && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-status-cooling/15 px-1.5 py-px text-[10px] font-medium text-status-cooling">
-                  <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
-                  {t('history.detail.mismatchBadge')}
-                </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <code className="truncate font-mono text-[12px] font-medium text-foreground">
+              {result.modelId}
+            </code>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopy(
+                  result.modelId,
+                  t('lab.models.copiedId', { model: result.modelId }),
+                );
+                setCopiedId(true);
+                window.setTimeout(() => setCopiedId(false), 1200);
+              }}
+              title={t('lab.models.clickToCopy')}
+              aria-label={t('lab.models.clickToCopy')}
+              className={cn(
+                'flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-all hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                copiedId
+                  ? 'opacity-100'
+                  : 'opacity-55 hover:opacity-100 group-hover:opacity-100',
               )}
-              {result.repetitionWarning && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-status-cooling/15 px-1.5 py-px text-[10px] font-medium text-status-cooling">
-                  <Repeat2 className="h-2.5 w-2.5" aria-hidden />
-                  {t('lab.models.repetitionWarning')}
-                </span>
+            >
+              {copiedId ? (
+                <Check className="h-3 w-3 text-status-active" />
+              ) : (
+                <Copy className="h-3 w-3" />
               )}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {passed
-                ? result.modelMismatch && result.returnedModel
-                  ? t('lab.models.returnedModelMismatch', {
-                      model: result.returnedModel,
-                    })
-                  : result.replyPreview
-                    ? stripMarkdownPreview(result.replyPreview)
-                    : '—'
-                : `${result.httpStatus ?? '—'} · ${
-                    result.errorCategory
-                      ? t(errorCategoryLabelKey(result.errorCategory))
-                      : t('lab.models.failed')
-                  }`}
-            </div>
-          </div>
-
-          {/* Active capability badges (container-query responsive) */}
-          {result.activeProbes.length > 0 && (
-            <span className="history-detail-caps shrink-0 items-center gap-1">
-              {result.activeProbes.map((ap) => (
-                <span
-                  key={ap.capability}
-                  title={`${t(capabilityLabelKey(ap.capability))} · ${
-                    ap.passed
-                      ? t('lab.capabilities.source.verified')
-                      : t('lab.capabilities.source.failed')
-                  }`}
-                  className={cn(
-                    'inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border',
-                    ap.passed
-                      ? 'border-status-active/35 bg-status-active/10'
-                      : 'border-border/60 opacity-45',
-                  )}
-                >
-                  <CapabilityIcon
-                    capability={ap.capability}
-                    className="h-3 w-3"
-                  />
-                </span>
-              ))}
-            </span>
-          )}
-
-          {/* Input / output tokens + cache-hit sub-line (container-query responsive) */}
-          <div className="history-detail-tokens tabular min-w-[6.5rem] max-w-[10.5rem] shrink-0 text-right font-mono text-[10.5px] text-foreground/85">
-            <div className="truncate">
-              <ResultTokensLabel result={result} />
-            </div>
-            {(cacheRead > 0 || cacheWrite > 0) && (
-              <div
-                className="whitespace-nowrap text-[10px] leading-tight text-status-active"
-                title={cacheHint(cacheRead, cacheWrite, t)}
-              >
-                {fmtCacheSubLine(cacheRead, cacheWrite)}
-              </div>
+            </button>
+            {result.modelMismatch && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-status-cooling/15 px-1.5 py-px text-[10px] font-medium text-status-cooling">
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                {t('history.detail.mismatchBadge')}
+              </span>
+            )}
+            {result.repetitionWarning && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-status-cooling/15 px-1.5 py-px text-[10px] font-medium text-status-cooling">
+                <Repeat2 className="h-2.5 w-2.5" aria-hidden />
+                {t('lab.models.repetitionWarning')}
+              </span>
             )}
           </div>
-
-          {/* Latency + Relative TTFT Speed Bar (container-query responsive) */}
-          <div className="history-detail-latency tabular w-[11.5rem] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground">
-            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-              <span className="text-foreground/85">
-                {formatLatencyMs(result.ttftMs)}
-              </span>
-              <span className="opacity-65">
-                / {formatLatencyMs(result.totalMs)}
-              </span>
-            </div>
-            <div className="mt-1 flex items-center justify-end gap-2">
-              {passed && speedBarPct > 0 && (
-                <span className="h-[3px] w-14 shrink-0 overflow-hidden rounded-full bg-foreground/[0.08]">
-                  <span
-                    className={cn(
-                      'block h-full rounded-full',
-                      speedBarPct <= 45
-                        ? 'bg-status-active/85'
-                        : speedBarPct <= 75
-                          ? 'bg-primary/80'
-                          : 'bg-status-cooling',
-                    )}
-                    style={{ width: `${speedBarPct}%` }}
-                  />
-                </span>
-              )}
-              <span className="min-w-[4.75rem] whitespace-nowrap text-right text-[10px]">
-                {result.tokensPerSec !== null
-                  ? `${result.tokensPerSec.toFixed(1)} tok/s`
-                  : '—'}
-              </span>
-            </div>
+          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            {passed
+              ? result.modelMismatch && result.returnedModel
+                ? t('lab.models.returnedModelMismatch', {
+                    model: result.returnedModel,
+                  })
+                : result.replyPreview
+                  ? stripMarkdownPreview(result.replyPreview)
+                  : '—'
+              : `${result.httpStatus ?? '—'} · ${
+                  result.errorCategory
+                    ? t(errorCategoryLabelKey(result.errorCategory))
+                    : t('lab.models.failed')
+                }`}
           </div>
-        </button>
+        </div>
 
-        {/* Quick copy model ID button */}
-        <button
-          type="button"
-          onClick={() => {
-            onCopy(
-              result.modelId,
-              t('lab.models.copiedId', { model: result.modelId }),
-            );
-            setCopiedId(true);
-            window.setTimeout(() => setCopiedId(false), 1200);
-          }}
-          title={t('lab.models.clickToCopy')}
-          aria-label={t('lab.models.clickToCopy')}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all hover:bg-foreground/[0.08] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {copiedId ? (
-            <Check className="h-3 w-3 text-status-active" />
-          ) : (
-            <Copy className="h-3 w-3" />
+        {/* Active capability badges (container-query responsive) */}
+        {result.activeProbes.length > 0 && (
+          <span className="history-detail-caps shrink-0 items-center gap-1">
+            {result.activeProbes.map((ap) => (
+              <span
+                key={ap.capability}
+                title={`${t(capabilityLabelKey(ap.capability))} · ${
+                  ap.passed
+                    ? t('lab.capabilities.source.verified')
+                    : t('lab.capabilities.source.failed')
+                }`}
+                className={cn(
+                  'inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border',
+                  ap.passed
+                    ? 'border-status-active/35 bg-status-active/10'
+                    : 'border-border/60 opacity-45',
+                )}
+              >
+                <CapabilityIcon
+                  capability={ap.capability}
+                  className="h-3 w-3"
+                />
+              </span>
+            ))}
+          </span>
+        )}
+
+        {/* Input / output tokens + cache-hit sub-line (container-query responsive) */}
+        <div className="history-detail-tokens tabular min-w-[6.5rem] max-w-[10.5rem] shrink-0 text-right font-mono text-[10.5px] text-foreground/85">
+          <div className="truncate">
+            <ResultTokensLabel result={result} />
+          </div>
+          {(cacheRead > 0 || cacheWrite > 0) && (
+            <div
+              className="whitespace-nowrap text-[10px] leading-tight text-status-active"
+              title={cacheHint(cacheRead, cacheWrite, t)}
+            >
+              {fmtCacheSubLine(cacheRead, cacheWrite)}
+            </div>
           )}
-        </button>
+        </div>
+
+        {/* Latency + Relative TTFT Speed Bar (container-query responsive) */}
+        <div className="history-detail-latency tabular w-[11.5rem] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground">
+          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+            <span className="text-foreground/85">
+              {formatLatencyMs(result.ttftMs)}
+            </span>
+            <span className="opacity-65">
+              / {formatLatencyMs(result.totalMs)}
+            </span>
+          </div>
+          <div className="mt-1 flex items-center justify-end gap-2">
+            {passed && speedBarPct > 0 && (
+              <span className="h-[3px] w-14 shrink-0 overflow-hidden rounded-full bg-foreground/[0.08]">
+                <span
+                  className={cn(
+                    'block h-full rounded-full',
+                    speedBarPct <= 45
+                      ? 'bg-status-active/85'
+                      : speedBarPct <= 75
+                        ? 'bg-primary/80'
+                        : 'bg-status-cooling',
+                  )}
+                  style={{ width: `${speedBarPct}%` }}
+                />
+              </span>
+            )}
+            <span className="min-w-[4.75rem] whitespace-nowrap text-right text-[10px]">
+              {result.tokensPerSec !== null
+                ? `${result.tokensPerSec.toFixed(1)} tok/s`
+                : '—'}
+            </span>
+          </div>
+        </div>
       </div>
 
       {expanded && <ResultRowDetail result={result} onCopy={onCopy} />}
@@ -757,6 +772,7 @@ export function HistoryRunDetail({
   onSaveAsPreset,
   onTogglePinned,
   onDelete,
+  expandAllSignal = 0,
   pinPending,
   savingPreset = false,
 }: {
@@ -769,6 +785,8 @@ export function HistoryRunDetail({
   onSaveAsPreset: () => void;
   onTogglePinned: () => void;
   onDelete: () => void;
+  /** Bumped by the screen's `e` shortcut to toggle expand / collapse all. */
+  expandAllSignal?: number;
   pinPending: boolean;
   savingPreset?: boolean;
 }) {
@@ -835,6 +853,14 @@ export function HistoryRunDetail({
 
   const allExpanded =
     visible.length > 0 && visible.every((r) => expanded.has(rowKey(r)));
+
+  const lastExpandSignal = useRef(expandAllSignal);
+  useEffect(() => {
+    if (lastExpandSignal.current === expandAllSignal) return;
+    lastExpandSignal.current = expandAllSignal;
+    setExpanded(allExpanded ? new Set() : new Set(visible.map(rowKey)));
+    // Only the signal triggers this; the rest is read at that moment.
+  }, [expandAllSignal]);
 
   const copy = async (text: string, message: string) => {
     try {

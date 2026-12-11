@@ -5,9 +5,14 @@ import { isTauri } from '@/lib/ipc';
 import { bootTheme } from '@/hooks/useTheme';
 import { applyAppearanceAttributes } from '@/lib/preferences';
 import { ErrorBoundary, RootErrorFallback } from '@/components/ErrorBoundary';
+import { SplashScreen } from '@/components/SplashScreen';
 // Side-effect import: initialises i18next before any component renders, so the
 // first paint is already in a language rather than flashing keys.
 import '@/lib/i18n';
+// Bundle Sonner's base stylesheet into the static CSS asset. In production
+// Tauri builds, CSP adds a nonce for index.html's inline <style>, which makes
+// WebViews ignore 'unsafe-inline' and block Sonner's runtime <style> injection.
+import 'sonner/dist/styles.css';
 import './index.css';
 
 // Before anything renders: apply theme + appearance studio attributes synchronously.
@@ -74,6 +79,8 @@ ReactDOM.createRoot(root).render(
             <App />
           )}
         </Suspense>
+        {/* Outside Suspense: it paints while the lazy App chunk still loads. */}
+        {!isTrayWindow && !isAboutWindow && <SplashScreen />}
       </QueryClientProvider>
     </ErrorBoundary>
   </React.StrictMode>,

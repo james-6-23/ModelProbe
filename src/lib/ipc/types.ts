@@ -36,6 +36,7 @@ export interface TestProxyInput {
 export interface Settings {
   language: Language;
   showInMenuBar?: boolean;
+  hideDockIconWhenClosed?: boolean;
   proxy?: ProxyConfig;
 }
 
@@ -281,6 +282,8 @@ export interface ProbeHistoryQuery {
   model?: string | null;
   outcome?: ProbeHistoryOutcome;
   protocol?: ProtocolKind | null;
+  /** Runs where some model failed with this category. */
+  errorCategory?: ProbeErrorCategory | null;
   /** RFC 3339; only runs recorded at or after this instant. */
   since?: string | null;
   pinnedOnly?: boolean;
@@ -303,6 +306,11 @@ export interface ProbeHistoryPage {
   stats: ProbeHistoryStats;
   /** Distinct model IDs recorded across history (ordered by frequency desc). */
   availableModels?: string[];
+  /** Error categories across history with their run counts (desc). */
+  availableErrorCategories?: Array<{
+    category: ProbeErrorCategory;
+    runs: number;
+  }>;
 }
 
 /**

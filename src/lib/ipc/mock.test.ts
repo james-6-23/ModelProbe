@@ -23,6 +23,7 @@ describe('mock ipc', () => {
       expect(await ipc.settingsGet()).toEqual({
         language: 'zh-CN',
         showInMenuBar: true,
+        hideDockIconWhenClosed: false,
         proxy: defaultProxy,
       });
       const next = await ipc.settingsUpdate({ language: 'en' });
@@ -30,16 +31,19 @@ describe('mock ipc', () => {
       expect(next).toEqual({
         language: 'en',
         showInMenuBar: true,
+        hideDockIconWhenClosed: false,
         proxy: defaultProxy,
       });
       expect(await ipc.settingsGet()).toEqual({
         language: 'en',
         showInMenuBar: true,
+        hideDockIconWhenClosed: false,
         proxy: defaultProxy,
       });
       expect(handler).toHaveBeenCalledWith({
         language: 'en',
         showInMenuBar: true,
+        hideDockIconWhenClosed: false,
         proxy: defaultProxy,
       });
 
@@ -55,6 +59,7 @@ describe('mock ipc', () => {
       expect(await ipc.settingsGet()).toEqual({
         language: 'zh-CN',
         showInMenuBar: true,
+        hideDockIconWhenClosed: false,
         proxy: defaultProxy,
       });
     });

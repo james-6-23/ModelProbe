@@ -79,7 +79,8 @@ import {
   restartToApplyUpdate,
   useAppUpdater,
 } from '@/lib/updater';
-import { cn } from '@/lib/utils';
+import { cn, isMacOS } from '@/lib/utils';
+import { REPLAY_SPLASH_EVENT } from '@/components/SplashScreen';
 import { useWorkbench, type SettingsSectionId } from '@/stores/workbenchStore';
 
 type SettingsSection = SettingsSectionId;
@@ -413,6 +414,7 @@ export function SettingsScreen() {
   const uiPrefs = useUiPreferences();
   const settings = useSettings();
   const updateSettings = useUpdateSettings();
+  const menuBarEnabled = settings.data?.showInMenuBar ?? true;
   const historySummary = useProbeHistory({ limit: 1 });
   const clearProbeHistory = useClearProbeHistory();
   const updater = useAppUpdater();
@@ -1385,6 +1387,38 @@ export function SettingsScreen() {
                     <div className="rc-row">
                       <div className="min-w-0 pr-3">
                         <div className="text-[13px] font-medium text-foreground">
+                          {t('appearanceStudio.launchAnimation')}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                          {t('appearanceStudio.launchAnimationHelp')}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            window.dispatchEvent(
+                              new CustomEvent(REPLAY_SPLASH_EVENT),
+                            )
+                          }
+                          className="h-7 rounded-lg px-2.5 text-[11.5px]"
+                        >
+                          {t('appearanceStudio.previewLaunchAnimation')}
+                        </Button>
+                        <Switch
+                          aria-label={t('appearanceStudio.launchAnimation')}
+                          checked={uiPrefs.launchAnimation}
+                          onCheckedChange={(checked) =>
+                            updateUiPreferences({ launchAnimation: checked })
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div className="rc-row">
+                      <div className="min-w-0 pr-3">
+                        <div className="text-[13px] font-medium text-foreground">
                           {t('appearanceStudio.showInMenuBar')}
                         </div>
                         <p className="mt-0.5 text-[12px] text-muted-foreground">
@@ -1407,7 +1441,7 @@ export function SettingsScreen() {
                         </Button>
                         <Switch
                           aria-label={t('appearanceStudio.showInMenuBar')}
-                          checked={settings.data?.showInMenuBar ?? true}
+                          checked={menuBarEnabled}
                           onCheckedChange={(checked) =>
                             updateSettings.mutate(
                               { showInMenuBar: checked },
@@ -1417,6 +1451,34 @@ export function SettingsScreen() {
                         />
                       </div>
                     </div>
+                    {isMacOS() && (
+                      <div className="rc-row">
+                        <div className="min-w-0 pr-3">
+                          <div className="text-[13px] font-medium text-foreground">
+                            {t('appearanceStudio.hideDockIcon')}
+                          </div>
+                          <p className="mt-0.5 text-[12px] text-muted-foreground">
+                            {menuBarEnabled
+                              ? t('appearanceStudio.hideDockIconHelp')
+                              : t('appearanceStudio.hideDockIconNeedsMenuBar')}
+                          </p>
+                        </div>
+                        <Switch
+                          aria-label={t('appearanceStudio.hideDockIcon')}
+                          checked={
+                            menuBarEnabled &&
+                            (settings.data?.hideDockIconWhenClosed ?? false)
+                          }
+                          disabled={!menuBarEnabled}
+                          onCheckedChange={(checked) =>
+                            updateSettings.mutate(
+                              { hideDockIconWhenClosed: checked },
+                              { onError: (err) => toast.error(err.message) },
+                            )
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               </section>
