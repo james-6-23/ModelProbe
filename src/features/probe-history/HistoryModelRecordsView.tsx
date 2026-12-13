@@ -66,7 +66,7 @@ export function HistoryModelRecordsView({
             day: 'numeric',
           });
           return (
-            <li key={`${rec.runId}:${rec.createdAt}:${result.modelId}`}>
+            <li key={`${rec.runId}:${rec.position}`}>
               <button
                 type="button"
                 onClick={() => onSelectRun(rec.runId)}

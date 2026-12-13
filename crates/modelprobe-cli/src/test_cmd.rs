@@ -1,16 +1,17 @@
 //! `modelprobe test <url> [key]` CLI subcommand reusing `modelprobe-core::tester`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use clap::{Args as ClapArgs, ValueEnum};
 use modelprobe_core::tester::{
-    build_tester_http_client_with_proxy, detect_endpoint, format_u64_commas,
+    build_tester_http_client_with_proxy, discover_endpoint, format_u64_commas,
     infer_provider_tier_from_results, is_image_gen_name, is_tts_name, mask_api_key,
-    parse_endpoint_input, run_probe_batch, BatchProbeOptions, CapabilityKey, DetectEndpointRequest,
-    DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver, ProbeModelResult,
-    ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, ProxyConfig, ProxyMode,
-    SecretString, TierProvider,
+    parse_endpoint_input, run_probe_batch_with_protocols, BatchProbeOptions, CapabilityKey,
+    DetectEndpointRequest, DetectedEndpoint, DiscoveredModel, NoopProbeProgressObserver,
+    ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolKind, ProviderTierInfo, ProxyConfig,
+    ProxyMode, SecretString, TierProvider,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -190,7 +191,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let detected = detect_endpoint(
+    let (mut detected, balance) = discover_endpoint(
         &http,
         DetectEndpointRequest {
             base_url: base_url.clone(),
@@ -204,7 +205,12 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
     )
     .await?;
 
-    let active_protocol = explicit_protocol.unwrap_or(detected.preferred_protocol);
+    let model_protocols = if explicit_protocol.is_none() {
+        detected.model_protocol_overrides()
+    } else {
+        Default::default()
+    };
+    let default_protocol = explicit_protocol.unwrap_or(detected.preferred_protocol);
 
     let target_models: Vec<String> = match args.models {
         Some(list) => list
@@ -223,9 +229,16 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             .collect(),
     };
 
-    if target_models.is_empty() {
+    let Some(first) = target_models.first() else {
         bail!("no models discovered or specified; pass --models <id1,id2>");
-    }
+    };
+    let route = |id: &String| model_protocols.get(id).copied().unwrap_or(default_protocol);
+    let first_protocol = route(first);
+    let active_protocol = if target_models.iter().all(|id| route(id) == first_protocol) {
+        first_protocol
+    } else {
+        default_protocol
+    };
 
     let profile: ProbeProfile = args.profile.into();
     let active_capabilities = if profile == ProbeProfile::Deep {
@@ -240,7 +253,7 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
     };
 
     let (_cancel_tx, cancel_rx) = watch::channel(false);
-    let results = run_probe_batch(
+    let batch = run_probe_batch_with_protocols(
         &http,
         BatchProbeOptions {
             run_id: Uuid::new_v4().to_string(),
@@ -256,10 +269,12 @@ pub async fn run_test_command(args: TestCommandArgs) -> Result<TestOutcome> {
             active_capabilities,
             client_identity,
         },
+        model_protocols,
         cancel_rx,
         Arc::new(NoopProbeProgressObserver),
-    )
-    .await;
+    );
+    let (results, balance) = tokio::join!(batch, balance);
+    detected.balance = balance;
 
     let display_key = secret.as_ref().map(|s| {
         if args.full_key {
@@ -328,6 +343,20 @@ fn format_tier_line_suffix(tier: &ProviderTierInfo) -> String {
     }
 }
 
+fn report_protocols(results: &[ProbeModelResult], default: ProtocolKind) -> (String, bool) {
+    let mut names = Vec::new();
+    for r in results {
+        let name = r.protocol.display_name();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        names.push(default.display_name());
+    }
+    (names.join(" / "), names.len() > 1)
+}
+
 fn format_telegram_report(
     detected: &DetectedEndpoint,
     protocol: ProtocolKind,
@@ -343,7 +372,8 @@ fn format_telegram_report(
     if let Some(k) = key {
         out.push_str(&format!("key: {k}\n"));
     }
-    out.push_str(&format!("协议: {}\n", protocol.display_name()));
+    let (protocols, mixed) = report_protocols(results, protocol);
+    out.push_str(&format!("协议: {protocols}\n"));
     if let Some(tier) = provider_tier {
         out.push_str(&format!(
             "{}: {}{}\n",
@@ -378,7 +408,12 @@ fn format_telegram_report(
         } else {
             String::new()
         };
-        out.push_str(&format!("{icon} {} ({timing}){extra}\n", r.model_id));
+        let route = if mixed {
+            format!(" · {}", r.protocol.display_name())
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("{icon} {} ({timing}{route}){extra}\n", r.model_id));
     }
 
     let replies: Vec<&ProbeModelResult> = results
@@ -396,11 +431,11 @@ fn format_telegram_report(
     }
 
     if !detected.models.is_empty() {
+        let by_model: HashMap<_, _> = results.iter().map(|r| (r.model_id.as_str(), r)).collect();
         out.push_str(&format!("模型列表 (共 {} 个)\n", detected.models.len()));
         for (i, m) in detected.models.iter().enumerate() {
-            let status_mark = results
-                .iter()
-                .find(|r| r.model_id == m.id)
+            let status_mark = by_model
+                .get(m.id.as_str())
                 .map(|r| {
                     if r.status == ProbeModelStatus::Passed {
                         " ✅"
@@ -437,7 +472,8 @@ fn format_markdown_report(
     if let Some(k) = key {
         out.push_str(&format!("- **Key**: `{k}`\n"));
     }
-    out.push_str(&format!("- **Protocol**: {}\n", protocol.display_name()));
+    let (protocols, mixed) = report_protocols(results, protocol);
+    out.push_str(&format!("- **Protocol**: {protocols}\n"));
     if let Some(tier) = provider_tier {
         out.push_str(&format!(
             "- **{}**: {}{}\n",
@@ -472,9 +508,14 @@ fn format_markdown_report(
             .or(r.error_detail.as_deref())
             .unwrap_or("-")
             .replace('|', "\\|");
+        let route = if mixed {
+            format!(" · {}", r.protocol.display_name())
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} | `{}` | {} |\n",
-            r.model_id, status, ttft, total, tps, ret, note
+            "| `{}` | {status}{route} | {ttft} | {total} | {tps} | `{ret}` | {note} |\n",
+            r.model_id
         ));
     }
 

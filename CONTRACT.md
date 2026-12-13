@@ -205,6 +205,10 @@ export interface ProbeModelResult {
   totalMs: number;
   outputTokens: number | null;
   inputTokens: number | null;
+  cacheReadTokens?: number | null;
+  cacheCreationTokens?: number | null;
+  /** 主探测最终尝试之前的尝试次数、已报告的输入和输出合计。未重试时省略。 */
+  retryUsage?: { count: number; inputTokens: number | null; outputTokens: number | null };
   tokensPerSec: number | null;
   replyPreview: string | null;
   fullReply: string | null;
@@ -281,6 +285,8 @@ export type ProbeHistoryOutcome = 'all' | 'allPassed' | 'hasFailed' | 'hasMismat
 
 export interface ProbeHistoryQuery {
   search?: string | null; // 匹配 host / baseUrl / vendorHint / keyMasked / 任一模型 ID（LIKE 通配符按字面量处理）
+  model?: string | null;
+  errorCategory?: ProbeErrorCategory | null;
   outcome?: ProbeHistoryOutcome;
   protocol?: ProtocolKind | null;
   since?: string | null; // RFC 3339，仅返回 createdAt >= since
@@ -299,6 +305,22 @@ export interface ProbeHistoryPage {
     modelsFailed: number;
     modelsMismatch: number;
   }; // 针对整个筛选集合（而非当前页）
+  availableModels?: string[];
+  availableErrorCategories?: Array<{ category: ProbeErrorCategory; runs: number }>;
+}
+
+export interface ModelRecordPage {
+  records: Array<{
+    runId: string;
+    position: number; // 批次内原始序号，与 runId 共同作为分页去重标识
+    host: string;
+    baseUrl: string;
+    vendorHint: string | null;
+    protocol: ProtocolKind;
+    createdAt: string;
+    result: ProbeModelResult; // 省略完整正文和请求、响应报文
+  }>;
+  total: number;
 }
 
 export interface ChatMessage {
@@ -385,8 +407,8 @@ export interface TesterGenerateSpeechResult {
 | Command | 入参（Tauri invoke 参数） | 返回 |
 |---|---|---|
 | `tester_parse_input` | `input: { text: string }` | `ParsedEndpointInput` |
-| `tester_detect_endpoint` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocolHint: ProtocolKind \| null; vendorHint: string \| null; candidateModels: string[]; clientIdentity: string \| null }` | `DetectedEndpoint` |
-| `tester_probe_models` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; models: string[]; profile: ProbeProfile; customPrompt: string \| null; concurrency: number; language: 'zh-CN' \| 'en'; activeCapabilities: CapabilityKey[]; clientIdentity: string \| null; presetId: string \| null; vendorHint: string \| null; saveHistory: boolean; balance?: BalanceSnapshot \| null; runId?: string }` | `{ runId: string; results: ProbeModelResult[]; historyId: string \| null }` |
+| `tester_detect_endpoint` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocolHint: ProtocolKind \| null; vendorHint: string \| null; candidateModels: string[]; clientIdentity: string \| null }`, `onBalance?: Channel<BalanceSnapshot \| null>` | `DetectedEndpoint` |
+| `tester_probe_models` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; modelProtocols?: Record<string, ProtocolKind>; models: string[]; profile: ProbeProfile; customPrompt: string \| null; concurrency: number; language: 'zh-CN' \| 'en'; activeCapabilities: CapabilityKey[]; clientIdentity: string \| null; presetId: string \| null; vendorHint: string \| null; saveHistory: boolean; balance?: BalanceSnapshot \| null; runId?: string }` | `{ runId: string; results: ProbeModelResult[]; historyId: string \| null }` |
 | `tester_cancel_probe` | `input: { runId: string }` | `{ cancelled: boolean }` |
 | `tester_chat_stream` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; messages: ChatMessage[]; temperature: number \| null; maxTokens: number \| null; enableReasoning: boolean; reasoningEffort?: 'off' \| 'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| null; clientIdentity: string \| null }`, `onEvent: Channel<ChatStreamEvent>` | `{ runId: string }` |
 | `tester_generate_image` | `input: { baseUrl: string; rawUrlMode: boolean; auth: EndpointAuth; protocol: ProtocolKind; model: string; prompt: string; size?: string \| null; clientIdentity: string \| null; runId?: string }` | `TesterGenerateImageResult` |
@@ -400,6 +422,7 @@ export interface TesterGenerateSpeechResult {
 | `tester_history_list` | `input: { limit: number \| null }` | `ProbeRunSummary[]` |
 | `tester_history_delete` | `input: { id: string }` | `{ ok: true }` |
 | `tester_history_query` | `input: ProbeHistoryQuery` | `ProbeHistoryPage` |
+| `tester_history_model_records` | `input: ProbeHistoryQuery` | `ModelRecordPage` |
 | `tester_history_get` | `input: { id: string }` | `ProbeRunDetail \| null` |
 | `tester_history_set_pinned` | `input: { id: string; pinned: boolean }` | `{ ok: boolean }`（记录不存在时 `ok: false`） |
 | `tester_history_clear` | `input: { includePinned: boolean }` | `{ deleted: number }` |
@@ -419,14 +442,22 @@ export interface TesterGenerateSpeechResult {
    保留数据库里已存储的原 API Key 不覆盖；传入 `{ kind: 'ephemeral', apiKey }` 替换为新 Key；
    传入 `{ kind: 'none' }` 清空已存 Key（`hasKey: false, keyMasked: null`）。
 4. **`tester_probe_models` 并发与中止**：`concurrency` 由后端钳制到 `1..=8`（推荐默认 `3`）。
-   运行期间遇到 `≥ 2` 次 HTTP `429` 自动降并发至 `1` 并尊重 `Retry-After`（上限 5s）。
+   自动模式按模型目录中的 `supported_endpoint_types` 选择协议。优先使用站点首选协议，不支持时使用该模型首个已知协议。
+   缺少声明或手动添加的模型使用站点首选协议。仅混合批次传 `modelProtocols`，只列与批次 `protocol` 不同的模型 ID。
+   手动指定协议时省略映射。结果和进度中的 `result.protocol` 为实际使用的协议，结果顺序与输入一致。
+   主探测与后续能力探测在同一批次共享退避。HTTP `429` 的 `Retry-After` 支持秒数和 HTTP 日期，最多等 5 秒。
+   累计两次限流后串行派发，等待时可取消。Gemini 在明确耗尽输出预算且无回复时仅提高一次上限（4096 → 8192）。
+   `inputTokens` 和 `outputTokens` 保留最终尝试的用量，`retryUsage` 单独汇总此前主探测尝试的已知用量，缺失时为 null。
+   能力探测用量不计入这两个统计。
    调用 `tester_cancel_probe` 后须立即触发 `watch` 通道中断在途请求并返回 `{ cancelled: true }`；
    已结束或不存在的 `runId` 返回 `{ cancelled: false }`。
    **客户端 `runId`（可选）**：前端可传入 `runId`（推荐 `crypto.randomUUID()`），后端在其非空、长度 `≤ 64`
    且仅含 `[A-Za-z0-9-]` 时直接采用，否则自行生成。这样 UI 从第一条 `tester:probe-progress` 起即可按
    `runId` 严格过滤事件，并可在命令返回前发起取消；返回值中的 `runId` 始终为实际使用的 id。
 5. **`tester_detect_endpoint` 零 Token 消耗**：只执行协议发现、`/models` 拉取与可选只读余额探测，
-   不得自动触发任何计费对话/补全请求。
+   不得自动触发任何计费对话/补全请求。工作台与菜单栏可传独立的 `onBalance` 通道，先返回模型列表，
+   再通过通道接收一次余额或 null。前端只更新同一次发现结果。未传通道时仍同步返回余额，供密钥池判断额度。
+   整次只读余额查询最多等待 5 秒。历史快照保存开始探测时已显示的余额。
 6. **验真历史（Migration v11 + v14）**：`saveHistory: true` 时，一次 `tester_probe_models` 在同一事务内写入一行
    `probe_runs`（运行参数、耗时、计数、余额快照 `balance_json` 及 v14 新增的本地 `api_key`）与每个模型一行
    `probe_run_models`（`result_json` 为完整 `ProbeModelResult`，`ON DELETE CASCADE`）。明文 Key 仅存于本地
@@ -436,6 +467,10 @@ export interface TesterGenerateSpeechResult {
    `tester_history_clear({ includePinned: true })` 清除。
    从历史「在工作台复测」时，若记录已保存 Key（`hasKey === true`）则通过 `{ kind: 'historyRun', runId }` 直接复测；
    仅对无已存 Key 的旧版本记录回退提示用户重新粘贴 Key。
+
+7. **历史分页与协议筛选**：运行列表与模型明细独立使用 `limit` 和 `offset`，每次默认 50 条，单页上限 500 条。
+   两者按 `createdAt DESC, id DESC` 排序，批次内按探测顺序排列。运行列表按批次协议筛选，模型视图按该条模型的实际协议筛选。
+   SQLite v3 通过虚拟列和覆盖索引查询摘要，兼容只有 `summary_json` 的历史数据。
 
 #### 3.4.3 Events 与 Streaming Channel
 
@@ -452,7 +487,7 @@ export interface TesterGenerateSpeechResult {
   强制 `Accept-Encoding: identity`
   与 `Cache-Control: no-store`。重定向策略仅允许**同主机且不发生 `https → http` 降级**的最多 2 次跳转，
   跨主机重定向必须拦截并归类为 `redirectBlocked`（防止 API Key 随 302 泄露）。
-  响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次流缓冲 `1 MiB`、媒体（图像/音频）响应 `16 MiB`。
+  响应体上限：模型目录 `8 MiB`、错误正文 `64 KiB`、单次对话响应（SSE 或 JSON）`1 MiB`，探测归档仅保留前 `64 KiB` 的报文预览，超出响应上限时报告失败、媒体（图像/音频）响应 `16 MiB`。
 - **客户端身份伪装（`clientIdentity`）**：detect / probe / active probe / chat 的全部出站请求接受可选的
   `clientIdentity: string | null`（User-Agent 覆盖，空白视为 `null`），用于仅限主流 Coding 客户端的
   中转站白名单（否则命中 `clientRestricted` 判定）。覆盖仅替换 `User-Agent` 请求头，

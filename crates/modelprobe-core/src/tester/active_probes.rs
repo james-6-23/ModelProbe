@@ -9,10 +9,11 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use super::protocols::{
-    apply_client_identity, apply_protocol_auth, build_protocol_endpoint_url,
-    extract_concise_error_detail, format_reqwest_error, normalize_base_url, read_bounded_bytes,
-    rejects_max_tokens, rejects_temperature, scrub_secret, validate_http_url, MAX_ERROR_BODY_BYTES,
+    adapt_openai_chat_params, apply_client_identity, apply_protocol_auth,
+    build_protocol_endpoint_url, extract_concise_error_detail, format_reqwest_error,
+    normalize_base_url, read_bounded_bytes, scrub_secret, validate_http_url, MAX_ERROR_BODY_BYTES,
 };
+use super::runner::ProbeThrottle;
 use super::{ActiveProbeOutcome, CapabilityKey, ProtocolKind, SecretString};
 
 /// Genuine 16x16 solid red (`#FF0000`) RGB PNG encoded as base64 (79 bytes raw).
@@ -33,10 +34,39 @@ pub async fn run_active_probes(
     capabilities: &[CapabilityKey],
     cancel: watch::Receiver<bool>,
 ) -> Vec<ActiveProbeOutcome> {
+    run_active_probes_with_throttle(
+        http,
+        base_url,
+        raw_url_mode,
+        secret,
+        client_identity,
+        protocol,
+        model_id,
+        capabilities,
+        cancel,
+        &ProbeThrottle::new(1),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_active_probes_with_throttle(
+    http: &reqwest::Client,
+    base_url: &str,
+    raw_url_mode: bool,
+    secret: Option<&SecretString>,
+    client_identity: Option<&str>,
+    protocol: ProtocolKind,
+    model_id: &str,
+    capabilities: &[CapabilityKey],
+    mut cancel: watch::Receiver<bool>,
+    throttle: &ProbeThrottle,
+) -> Vec<ActiveProbeOutcome> {
     if validate_http_url(base_url).is_err() {
         return Vec::new();
     }
     let base = normalize_base_url(base_url, raw_url_mode);
+    let url = build_protocol_endpoint_url(&base, raw_url_mode, protocol, model_id, false);
     let mut outcomes = Vec::new();
 
     for &cap in capabilities {
@@ -52,18 +82,21 @@ pub async fn run_active_probes(
         ) {
             continue;
         }
-        let outcome = run_single_active_probe(
+        let Some(outcome) = run_single_active_probe(
             http,
-            &base,
-            raw_url_mode,
+            &url,
             secret,
             client_identity,
             protocol,
             model_id,
             cap,
-            cancel.clone(),
+            &mut cancel,
+            throttle,
         )
-        .await;
+        .await
+        else {
+            break;
+        };
         outcomes.push(outcome);
     }
 
@@ -73,158 +106,74 @@ pub async fn run_active_probes(
 #[allow(clippy::too_many_arguments)]
 async fn run_single_active_probe(
     http: &reqwest::Client,
-    base: &str,
-    raw_url_mode: bool,
+    url: &str,
     secret: Option<&SecretString>,
     client_identity: Option<&str>,
     protocol: ProtocolKind,
     model_id: &str,
     capability: CapabilityKey,
-    mut cancel: watch::Receiver<bool>,
-) -> ActiveProbeOutcome {
-    let started = Instant::now();
-    let payload = build_active_probe_payload(protocol, model_id, capability);
-
-    let fut = send_active_probe_json(
-        http,
-        base,
-        raw_url_mode,
-        secret,
-        client_identity,
-        protocol,
-        model_id,
-        &payload,
-        &mut cancel,
-    );
-
-    let (status_code, body_val) = match tokio::time::timeout(ACTIVE_PROBE_TIMEOUT, fut).await {
-        Ok(Ok(pair)) => pair,
-        Ok(Err(msg)) => {
-            return ActiveProbeOutcome {
-                capability,
-                passed: false,
-                latency_ms: started.elapsed().as_millis() as u64,
-                detail: Some(scrub_secret(&msg, secret)),
-            };
-        }
-        Err(_) => {
-            return ActiveProbeOutcome {
-                capability,
-                passed: false,
-                latency_ms: started.elapsed().as_millis() as u64,
-                detail: Some("active probe timed out".into()),
-            };
-        }
-    };
-
-    if !(200..300).contains(&status_code) {
-        let raw_str = body_val.to_string();
-        return ActiveProbeOutcome {
-            capability,
-            passed: false,
-            latency_ms: started.elapsed().as_millis() as u64,
-            detail: Some(scrub_secret(
-                &format!(
-                    "HTTP {status_code}: {}",
-                    extract_concise_error_detail(&raw_str, Some(status_code))
-                ),
-                secret,
-            )),
-        };
-    }
-
-    let (passed, detail) = evaluate_active_probe(protocol, capability, &body_val);
-    ActiveProbeOutcome {
-        capability,
-        passed,
-        latency_ms: started.elapsed().as_millis() as u64,
-        detail: detail.map(|d| scrub_secret(&d, secret)),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn send_active_probe_json(
-    http: &reqwest::Client,
-    base: &str,
-    raw_url_mode: bool,
-    secret: Option<&SecretString>,
-    client_identity: Option<&str>,
-    protocol: ProtocolKind,
-    model_id: &str,
-    payload: &Value,
     cancel: &mut watch::Receiver<bool>,
-) -> std::result::Result<(u16, Value), String> {
-    let url = build_protocol_endpoint_url(base, raw_url_mode, protocol, model_id, false);
-    let mut first = do_post_json(
-        http,
-        &url,
-        protocol,
-        secret,
-        client_identity,
-        payload,
-        false,
-        cancel,
-    )
-    .await?;
+    throttle: &ProbeThrottle,
+) -> Option<ActiveProbeOutcome> {
+    let mut payload = build_active_probe_payload(protocol, model_id, capability);
+    let mut gemini_query_key = false;
+    let mut elapsed = Duration::ZERO;
 
-    // o-series / GPT-5 reject `max_tokens` (and a non-default `temperature`)
-    // with a 400. The main probe already adapts; without the same here every
-    // Deep probe against api.openai.com fails on parameter names alone.
-    if protocol == ProtocolKind::OpenAiChat {
-        let mut adapted = payload.clone();
-        for _ in 0..2 {
-            if first.0 != 400 || *cancel.borrow() {
-                break;
-            }
-            let err_lower = first.1.to_string().to_ascii_lowercase();
-            let Some(obj) = adapted.as_object_mut() else {
-                break;
-            };
-            let mut changed = false;
-            if rejects_max_tokens(&err_lower) {
-                if let Some(max) = obj.remove("max_tokens") {
-                    obj.insert("max_completion_tokens".into(), max);
-                    changed = true;
-                }
-            }
-            if rejects_temperature(&err_lower) && obj.remove("temperature").is_some() {
-                changed = true;
-            }
-            if !changed {
-                break;
-            }
-            first = do_post_json(
-                http,
-                &url,
-                protocol,
-                secret,
-                client_identity,
-                &adapted,
-                false,
-                cancel,
-            )
-            .await?;
-        }
-    }
-
-    if protocol == ProtocolKind::GeminiNative
-        && matches!(first.0, 401 | 403)
-        && secret.is_some_and(|s| !s.is_empty())
-        && !*cancel.borrow()
-    {
-        return do_post_json(
+    let (passed, detail) = loop {
+        // Parameter/auth retries also wait behind a sibling's 429. Only the
+        // HTTP attempts count towards this capability's timeout and latency.
+        let _permit = throttle.acquire(cancel).await?;
+        let started = Instant::now();
+        let fut = do_post_json(
             http,
-            &url,
+            url,
             protocol,
             secret,
             client_identity,
-            payload,
-            true,
+            &payload,
+            gemini_query_key,
             cancel,
-        )
-        .await;
-    }
-    Ok(first)
+            throttle,
+        );
+        let response =
+            tokio::time::timeout(ACTIVE_PROBE_TIMEOUT.saturating_sub(elapsed), fut).await;
+        elapsed += started.elapsed();
+        let (status, body) = match response {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(msg)) => break (false, Some(msg)),
+            Err(_) => break (false, Some("active probe timed out".into())),
+        };
+
+        if (200..300).contains(&status) {
+            break evaluate_active_probe(protocol, capability, &body);
+        }
+
+        let text = body.to_string();
+        // Each fallback changes the request at most once.
+        if protocol == ProtocolKind::OpenAiChat
+            && status == 400
+            && adapt_openai_chat_params(&mut payload, &text.to_ascii_lowercase())
+        {
+            continue;
+        }
+        if protocol == ProtocolKind::GeminiNative
+            && matches!(status, 401 | 403)
+            && secret.is_some_and(|s| !s.is_empty())
+            && !gemini_query_key
+        {
+            gemini_query_key = true;
+            continue;
+        }
+        let reason = extract_concise_error_detail(&text, Some(status));
+        break (false, Some(format!("HTTP {status}: {reason}")));
+    };
+
+    Some(ActiveProbeOutcome {
+        capability,
+        passed,
+        latency_ms: elapsed.as_millis() as u64,
+        detail: detail.map(|d| scrub_secret(&d, secret)),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -237,6 +186,7 @@ async fn do_post_json(
     payload: &Value,
     gemini_query_key: bool,
     cancel: &mut watch::Receiver<bool>,
+    throttle: &ProbeThrottle,
 ) -> std::result::Result<(u16, Value), String> {
     if *cancel.borrow() {
         return Err("cancelled".into());
@@ -278,6 +228,13 @@ async fn do_post_json(
         r = rb.send() => r.map_err(|e| format!("request failed: {}", format_reqwest_error(e, secret)))?,
     };
     let status = resp.status().as_u16();
+    if status == 429 {
+        throttle.rate_limited(
+            resp.headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
+        );
+    }
     let bytes = read_bounded_bytes(resp, MAX_ERROR_BODY_BYTES * 4, false, Some(cancel))
         .await
         .map_err(|(_, msg)| msg)?;

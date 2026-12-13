@@ -1,7 +1,6 @@
 /**
- * Thin wrapper over the Tauri IPC bridge. Every method is a direct mapping to
- * a Tauri command — no logic lives here, deliberately. If this
- * file ever grows a conditional, that logic belongs in a hook instead.
+ * Tauri command and channel transport. Keep application logic in the hooks
+ * and screens that consume the results.
  *
  * It must stay in sync with `IpcApi`.
  */
@@ -9,6 +8,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import type {
+  BalanceSnapshot,
   CatalogModel,
   ChatStreamEvent,
   DetectedEndpoint,
@@ -74,8 +74,28 @@ export function createRealIpc(): IpcApi {
     // Endpoint Lab — CONTRACT.md §3.4.2 (all parameterized commands wrap `{ input }`)
     testerParseInput: (input: TesterParseInputArgs) =>
       invoke<ParsedEndpointInput>('tester_parse_input', { input }),
-    testerDetectEndpoint: (input: TesterDetectEndpointArgs) =>
-      invoke<DetectedEndpoint>('tester_detect_endpoint', { input }),
+    testerDetectEndpoint: async ({
+      onBalance,
+      ...input
+    }: TesterDetectEndpointArgs) => {
+      if (!onBalance)
+        return invoke<DetectedEndpoint>('tester_detect_endpoint', { input });
+      const channel = new Channel<BalanceSnapshot | null>();
+      let endpoint: DetectedEndpoint | undefined;
+      let early: BalanceSnapshot | null = null;
+      channel.onmessage = (balance) => {
+        if (!balance) return;
+        // A fast local billing response can beat the command result over IPC.
+        if (endpoint) onBalance(endpoint, balance);
+        else early = balance;
+      };
+      endpoint = await invoke<DetectedEndpoint>('tester_detect_endpoint', {
+        input,
+        onBalance: channel,
+      });
+      if (early) endpoint.balance = early;
+      return endpoint;
+    },
     testerProbeModels: (input: TesterProbeModelsArgs) =>
       invoke<TesterProbeModelsResult>('tester_probe_models', { input }),
     testerCancelProbe: (input: TesterCancelProbeArgs) =>

@@ -44,6 +44,7 @@ import { getUiPreferences } from '@/lib/preferences';
 import { copyFullKeyViaBackend } from '@/lib/tester/clientSnippets';
 import { maskApiKey, parseEndpointInput } from '@/lib/tester/parser';
 import { formatEndpointReport } from '@/lib/tester/report';
+import { modelProtocolOverrides } from '@/lib/tester/protocols';
 import { cn } from '@/lib/utils';
 import { VendorIcon } from '@/features/endpoint-lab/ProviderBrandIcon';
 import {
@@ -60,6 +61,7 @@ interface QuickSessionState {
   auth: EndpointAuth;
   keyMasked: string | null;
   detected: DetectedEndpoint;
+  pinnedProtocol: DetectedEndpoint['preferredProtocol'] | null;
   probingModels: Set<string>;
   results: Record<string, ProbeModelResult>;
 }
@@ -141,6 +143,7 @@ export function MenuBarPopoverPanel({
       modelId: string,
       target: {
         detected: DetectedEndpoint;
+        pinnedProtocol: QuickSessionState['pinnedProtocol'];
         auth: EndpointAuth;
         presetId?: string | null;
       },
@@ -156,7 +159,10 @@ export function MenuBarPopoverPanel({
           baseUrl: target.detected.normalizedBaseUrl,
           rawUrlMode: target.detected.rawUrlMode,
           auth: target.auth,
-          protocol: target.detected.preferredProtocol,
+          protocol:
+            target.pinnedProtocol ??
+            modelProtocolOverrides(target.detected).get(modelId) ??
+            target.detected.preferredProtocol,
           models: [modelId],
           profile: 'identity',
           customPrompt: null,
@@ -212,6 +218,13 @@ export function MenuBarPopoverPanel({
       setDetecting(true);
       try {
         const det = await getIpc().testerDetectEndpoint({
+          onBalance: (endpoint, balance) => {
+            setSession((current) =>
+              current?.detected === endpoint
+                ? { ...current, detected: { ...endpoint, balance } }
+                : current,
+            );
+          },
           baseUrl: opts.baseUrl,
           rawUrlMode: opts.rawUrlMode,
           auth: opts.auth,
@@ -221,12 +234,14 @@ export function MenuBarPopoverPanel({
           clientIdentity: getUiPreferences().defaultLabClientIdentity,
         });
         const firstTestable = det.models.find((m) => !m.skipBatchByDefault);
+        const pinnedProtocol = opts.presetId ? opts.protocolHint : null;
         setSession({
           label: det.vendorHint ?? opts.baseUrl,
           rawInputText: opts.rawInputText,
           auth: opts.auth,
           keyMasked: opts.keyMasked,
           detected: det,
+          pinnedProtocol,
           probingModels: firstTestable
             ? new Set([firstTestable.id])
             : new Set(),
@@ -235,6 +250,7 @@ export function MenuBarPopoverPanel({
         if (firstTestable) {
           void probeModelInSession(firstTestable.id, {
             detected: det,
+            pinnedProtocol,
             auth: opts.auth,
             presetId: opts.presetId ?? null,
           });
@@ -586,6 +602,7 @@ export function MenuBarPopoverPanel({
                         onClick={() =>
                           void probeModelInSession(model.id, {
                             detected: session.detected,
+                            pinnedProtocol: session.pinnedProtocol,
                             auth: session.auth,
                           })
                         }

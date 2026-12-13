@@ -52,7 +52,7 @@ import {
   useDeleteProbeRun,
   useInvalidateProbeHistory,
   useModelProbeRecords,
-  useProbeHistory,
+  useProbeHistoryPages,
   useProbeRunDetail,
   useSetProbeRunPinned,
 } from '@/hooks/useIpc';
@@ -60,6 +60,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getIpc } from '@/lib/ipc';
 import type {
   Language,
+  ModelProbeRecord,
   ProbeErrorCategory,
   ProbeHistoryOutcome,
   ProbeHistoryQuery,
@@ -166,7 +167,7 @@ export function ProbeHistoryScreen() {
   const [groupMode, setGroupMode] = useState<HistoryGroupMode>(
     memory.groupMode,
   );
-  const [pages, setPages] = useState(memory.pages);
+  const restorePages = useRef(memory.pages);
   const [selectedId, setSelectedId] = useState<string | null>(
     memory.selectedId,
   );
@@ -185,7 +186,6 @@ export function ProbeHistoryScreen() {
       modelFilter,
       pinnedOnly,
       groupMode,
-      pages,
       selectedId,
     });
   }, [
@@ -197,7 +197,6 @@ export function ProbeHistoryScreen() {
     modelFilter,
     pinnedOnly,
     groupMode,
-    pages,
     selectedId,
   ]);
 
@@ -264,7 +263,9 @@ export function ProbeHistoryScreen() {
   useEffect(() => {
     if (prevFilterKey.current === filterKey) return;
     prevFilterKey.current = filterKey;
-    setPages(1);
+    restorePages.current = 1;
+    scrollRestoredRef.current = true;
+    writeHistoryViewMemory({ pages: 1, listScrollTop: 0 });
     if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
   }, [filterKey]);
 
@@ -278,8 +279,7 @@ export function ProbeHistoryScreen() {
       errorCategory,
       since,
       pinnedOnly,
-      limit: PAGE_SIZE * pages,
-      offset: 0,
+      limit: PAGE_SIZE,
     }),
     [
       search,
@@ -289,27 +289,76 @@ export function ProbeHistoryScreen() {
       errorCategory,
       since,
       pinnedOnly,
-      pages,
       t,
     ],
   );
-  const historyQuery = useProbeHistory(query);
-  const page = historyQuery.data;
-  const items = useMemo(() => page?.items ?? [], [page]);
-  // Put the list back where it was when the screen was last left.
+  const historyQuery = useProbeHistoryPages(query);
+  const page = historyQuery.data?.pages[0];
+  const items = useMemo(() => {
+    // A concurrent insert can shift the offset boundary by a row.
+    const runs = new Map<string, ProbeRunSummary>();
+    for (const p of historyQuery.data?.pages ?? []) {
+      for (const r of p.items) runs.set(r.id, r);
+    }
+    return [...runs.values()];
+  }, [historyQuery.data]);
+
+  // Model pages are independent of run pages. Opening the ledger must not
+  // request all model rows when the user has scrolled far down the run list.
+  const modelView = layout === 'models';
+  const recordsQuery = useModelProbeRecords(query, modelView);
+  const records = useMemo(() => {
+    const rows = new Map<string, ModelProbeRecord>();
+    for (const p of recordsQuery.data?.pages ?? []) {
+      for (const row of p.records) {
+        rows.set(`${row.runId}:${row.position}`, row);
+      }
+    }
+    return [...rows.values()];
+  }, [recordsQuery.data]);
+  const recordTotal = recordsQuery.data?.pages[0]?.total ?? 0;
+
+  // The query cache normally still holds all pages on return. If it expired,
+  // restore the former depth before applying the saved scroll position.
+  const loadedPages = historyQuery.data?.pages.length ?? 0;
+  const restoring =
+    loadedPages < restorePages.current && historyQuery.hasNextPage;
+  const loadMoreRuns = useCallback(() => {
+    void historyQuery.fetchNextPage({ cancelRefetch: false });
+  }, [historyQuery.fetchNextPage]);
+  useEffect(() => {
+    if (
+      !loadedPages ||
+      historyQuery.isPlaceholderData ||
+      historyQuery.isFetching ||
+      historyQuery.isError
+    )
+      return;
+    if (restoring) {
+      if (!modelView) loadMoreRuns();
+    } else {
+      restorePages.current = 1;
+      writeHistoryViewMemory({ pages: loadedPages });
+    }
+  }, [
+    loadedPages,
+    historyQuery.isPlaceholderData,
+    historyQuery.isFetching,
+    historyQuery.isError,
+    restoring,
+    modelView,
+    loadMoreRuns,
+  ]);
   useLayoutEffect(() => {
-    if (scrollRestoredRef.current) return;
+    if (scrollRestoredRef.current || restoring) return;
     const el = listScrollRef.current;
     if (!el || items.length === 0) return;
     el.scrollTop = memory.listScrollTop;
     scrollRestoredRef.current = true;
-  }, [items.length, memory.listScrollTop]);
+  }, [items.length, memory.listScrollTop, restoring, modelView]);
   const onListScroll = (e: ReactUIEvent<HTMLDivElement>) => {
     writeHistoryViewMemory({ listScrollTop: e.currentTarget.scrollTop });
   };
-
-  // Model-view ledger: same filters, but one row per recorded model result.
-  const recordsQuery = useModelProbeRecords(query);
 
   // Start on the first visible run. A filter change that hides the open run
   // does NOT replace it: the detail stays put and the list says so.
@@ -325,8 +374,10 @@ export function ProbeHistoryScreen() {
     !items.some((r) => r.id === selectedId);
 
   const activePrimaryId = compareBaseId ?? selectedId;
-  const detailQuery = useProbeRunDetail(activePrimaryId);
-  const compareTargetQuery = useProbeRunDetail(compareTargetId);
+  const detailQuery = useProbeRunDetail(modelView ? null : activePrimaryId);
+  const compareTargetQuery = useProbeRunDetail(
+    modelView ? null : compareTargetId,
+  );
 
   // The open run was deleted (here or in another window): fall back.
   useEffect(() => {
@@ -526,11 +577,10 @@ export function ProbeHistoryScreen() {
     if (
       delta > 0 &&
       idx === ids.length - 1 &&
-      page &&
-      items.length < page.total &&
+      historyQuery.hasNextPage &&
       !historyQuery.isFetching
     ) {
-      setPages((p) => p + 1);
+      loadMoreRuns();
     }
     const id = ids[next]!;
     setSelectedId(id);
@@ -980,32 +1030,31 @@ export function ProbeHistoryScreen() {
       </div>
     );
 
-  const hasMoreRuns = page !== undefined && items.length < page.total;
-  const loadMoreRuns = useCallback(() => setPages((p) => p + 1), []);
-  const renderLoadMore = () =>
-    hasMoreRuns ? (
+  const renderLoadMore = () => {
+    const current = modelView ? recordsQuery : historyQuery;
+    if (!current.hasNextPage) return null;
+    const loadMore = () => void current.fetchNextPage({ cancelRefetch: false });
+    return (
       <div className="p-2">
-        <LoadMoreSentinel
-          onVisible={loadMoreRuns}
-          disabled={historyQuery.isFetching}
-        />
+        <LoadMoreSentinel onVisible={loadMore} disabled={current.isFetching} />
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="w-full rounded-full text-[11.5px] text-muted-foreground"
-          disabled={historyQuery.isFetching}
-          onClick={loadMoreRuns}
+          disabled={current.isFetching}
+          onClick={loadMore}
         >
-          {historyQuery.isFetching
+          {current.isFetching
             ? t('history.loadingMore')
             : t('history.loadMore', {
-                shown: items.length,
-                total: page!.total,
+                shown: modelView ? records.length : items.length,
+                total: modelView ? recordTotal : page?.total,
               })}
         </Button>
       </div>
-    ) : null;
+    );
+  };
 
   const renderSelectionHiddenBanner = () =>
     selectionHidden && compareBaseId === null ? (
@@ -1484,13 +1533,18 @@ export function ProbeHistoryScreen() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void historyQuery.refetch()}
+                onClick={() => {
+                  void historyQuery.refetch();
+                  if (modelView) void recordsQuery.refetch();
+                }}
                 className="h-7 gap-1.5 px-2.5 text-[11.5px]"
               >
                 <RefreshCw
                   className={cn(
                     'h-3.5 w-3.5',
-                    historyQuery.isFetching && 'animate-spin',
+                    (historyQuery.isFetching ||
+                      (modelView && recordsQuery.isFetching)) &&
+                      'animate-spin',
                   )}
                   aria-hidden
                 />
@@ -1568,9 +1622,14 @@ export function ProbeHistoryScreen() {
                 data-history-scroll
                 className="min-h-0 flex-1 overflow-y-auto p-4"
               >
-                {recordsQuery.isLoading ? (
+                {recordsQuery.isError ? (
+                  <ErrorState
+                    title={t('history.loadFailed')}
+                    description={recordsQuery.error.message}
+                  />
+                ) : recordsQuery.isLoading ? (
                   <LoadingState label={t('history.loading')} />
-                ) : (recordsQuery.data?.records.length ?? 0) === 0 ? (
+                ) : records.length === 0 ? (
                   <EmptyState
                     icon={<ListTree className="h-5 w-5" />}
                     title={t('history.models.emptyTitle')}
@@ -1578,34 +1637,14 @@ export function ProbeHistoryScreen() {
                   />
                 ) : (
                   <>
+                    <div className="mb-2 text-[11px] text-muted-foreground">
+                      {t('history.layout.models')} · {formatNumber(recordTotal)}
+                    </div>
                     <HistoryModelRecordsView
-                      records={recordsQuery.data!.records}
+                      records={records}
                       onSelectRun={handleDrillToRun}
                     />
-                    {recordsQuery.data!.records.length <
-                      recordsQuery.data!.total && (
-                      <div className="p-2">
-                        <LoadMoreSentinel
-                          onVisible={loadMoreRuns}
-                          disabled={recordsQuery.isFetching}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="w-full rounded-full text-[11.5px] text-muted-foreground"
-                          disabled={recordsQuery.isFetching}
-                          onClick={loadMoreRuns}
-                        >
-                          {recordsQuery.isFetching
-                            ? t('history.loadingMore')
-                            : t('history.loadMore', {
-                                shown: recordsQuery.data!.records.length,
-                                total: recordsQuery.data!.total,
-                              })}
-                        </Button>
-                      </div>
-                    )}
+                    {renderLoadMore()}
                   </>
                 )}
               </div>

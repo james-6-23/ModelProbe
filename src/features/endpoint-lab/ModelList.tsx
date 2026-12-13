@@ -94,6 +94,7 @@ interface ModelListProps {
   onSelectModels: (ids: string[]) => void;
 
   effectiveProtocol: ProtocolKind;
+  autoProtocols?: ReadonlyMap<string, ProtocolKind>;
   baseUrl?: string;
   vendorHint?: string | null;
   needsKeyHint: boolean;
@@ -239,6 +240,7 @@ interface ModelRowHandlers {
 
 interface ModelRowProps {
   model: DiscoveredModel;
+  protocolOverride?: ProtocolKind;
   grouped?: boolean;
   result: ProbeModelResult | undefined;
   isRunning: boolean;
@@ -253,6 +255,7 @@ interface ModelRowProps {
 
 const ModelRow = memo(function ModelRow({
   model,
+  protocolOverride,
   grouped = false,
   result,
   isRunning,
@@ -321,6 +324,11 @@ const ModelRow = memo(function ModelRow({
           >
             {model.id}
           </button>
+          {protocolOverride && (
+            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+              {t(protocolShortLabelKey(protocolOverride))}
+            </span>
+          )}
           {isCopied && (
             <Check className="h-3 w-3 shrink-0 text-status-active" />
           )}
@@ -516,6 +524,7 @@ export function ModelList({
   onToggleModel,
   onSelectModels,
   effectiveProtocol,
+  autoProtocols,
   baseUrl,
   vendorHint,
   needsKeyHint,
@@ -2013,6 +2022,7 @@ export function ModelList({
                 >
                   <ModelRow
                     model={model}
+                    protocolOverride={autoProtocols?.get(model.id)}
                     grouped={grouped}
                     result={results[model.id]}
                     isRunning={runningModels.has(model.id)}

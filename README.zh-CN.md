@@ -154,7 +154,7 @@ modelprobe test http://127.0.0.1:11434/v1
 | `<URL>` | *必填* | 接口地址（末尾加 `#` 启用原始地址模式，不自动补全 `/v1/...`） |
 | `[KEY]` | `MODELPROBE_KEY` | 可选 API Key（本机免鉴权服务可省略） |
 | `--models` | 全部对话模型 | 逗号分隔的模型 ID 列表 |
-| `--protocol` | `auto` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
+| `--protocol` | `auto` | 自动模式按模型目录声明的协议逐个选择，缺少声明时使用站点首选协议。也可指定整批的初始协议，可选 `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
 | `--profile` | `identity` | `identity` · `ping` · `deep` · `custom`（配合 `--custom-prompt`） |
 | `--custom-prompt` | — | `--profile custom` 模式下的自定义测试提示词 |
 | `--concurrency` | `3` | 并发探测数（`1..=8`） |

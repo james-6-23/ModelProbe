@@ -22,10 +22,12 @@ use super::media::{
     probe_image_model, probe_tts_model, IMAGE_PROBE_TOTAL_TIMEOUT, TTS_PROBE_TOTAL_TIMEOUT,
 };
 use super::parser::extract_host;
+use super::runner::ProbeSlot;
 use super::{
     BalanceSnapshot, ChatMessage, ChatRole, ChatStreamEvent, DetectedEndpoint, DiscoveredModel,
-    ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProtocolDetection,
-    ProtocolDetectionStatus, ProtocolKind, ProxyConfig, ProxyMode, ReasoningEffort, SecretString,
+    ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile, ProbeRetryUsage,
+    ProtocolDetection, ProtocolDetectionStatus, ProtocolKind, ProxyConfig, ProxyMode,
+    ReasoningEffort, SecretString,
 };
 use crate::{Error, Result};
 
@@ -939,6 +941,20 @@ pub async fn detect_endpoint(
     http: &reqwest::Client,
     req: DetectEndpointRequest,
 ) -> Result<DetectedEndpoint> {
+    let (mut endpoint, balance) = discover_endpoint(http, req).await?;
+    endpoint.balance = balance.await;
+    Ok(endpoint)
+}
+
+/// Publish the model list without waiting for optional billing endpoints.
+/// The balance future is tied to the same client and credential as discovery.
+pub async fn discover_endpoint(
+    http: &reqwest::Client,
+    req: DetectEndpointRequest,
+) -> Result<(
+    DetectedEndpoint,
+    impl std::future::Future<Output = Option<BalanceSnapshot>> + Send + 'static,
+)> {
     let _validated = validate_http_url(&req.base_url)?;
     let normalized_base_url = normalize_base_url(&req.base_url, req.raw_url_mode);
     let mut warnings = Vec::new();
@@ -962,166 +978,103 @@ pub async fn detect_endpoint(
         true,
     )
     .await;
-    warnings.extend(primary_outcome.warnings.clone());
-
-    let mut detections: BTreeMap<u8, ProtocolDetection> = BTreeMap::new();
-    let proto_order = |p: ProtocolKind| match p {
-        ProtocolKind::OpenAiChat => 0,
-        ProtocolKind::OpenAiResponses => 1,
-        ProtocolKind::AnthropicMessages => 2,
-        ProtocolKind::GeminiNative => 3,
-    };
-
-    // Fast-path: New API / One API `supported_endpoint_types` gives authoritative
-    // protocol coverage with 0 extra discovery calls!
-    let mut models = primary_outcome.models.clone();
-    let mut preferred_protocol = primary;
-    let is_new_api_fast_path = !primary_outcome.new_api_protocols.is_empty();
-
-    if is_new_api_fast_path {
-        for p in ProtocolKind::ALL {
-            let supported = primary_outcome.new_api_protocols.contains(&p);
-            let status = if supported {
-                ProtocolDetectionStatus::Verified
-            } else {
-                ProtocolDetectionStatus::Unsupported
-            };
-            let ep = sanitize_url_for_display(&build_protocol_endpoint_url(
+    // Chat and Responses share the same GET and authorization. Do not
+    // repeat that request when Responses was already the first choice.
+    let fallback = primary_outcome.status != ProtocolDetectionStatus::Verified;
+    let mut outcomes = vec![primary_outcome];
+    if fallback {
+        let candidates = [
+            ProtocolKind::OpenAiChat,
+            ProtocolKind::AnthropicMessages,
+            ProtocolKind::GeminiNative,
+        ]
+        .into_iter()
+        .filter(|&p| {
+            p != primary
+                && !(primary == ProtocolKind::OpenAiResponses && p == ProtocolKind::OpenAiChat)
+        })
+        .map(|p| {
+            fetch_models_for_protocol(
+                http,
                 &normalized_base_url,
                 req.raw_url_mode,
                 p,
-                "{model}",
-                true,
-            ));
-            detections.insert(
-                proto_order(p),
-                ProtocolDetection {
-                    protocol: p,
-                    status,
-                    endpoint_url: ep,
-                    detail: if supported {
-                        Some("detected via supported_endpoint_types".into())
-                    } else {
-                        None
-                    },
-                },
-            );
-        }
-        if !primary_outcome
-            .new_api_protocols
-            .contains(&preferred_protocol)
-        {
-            if primary_outcome
-                .new_api_protocols
-                .contains(&ProtocolKind::OpenAiChat)
-            {
-                preferred_protocol = ProtocolKind::OpenAiChat;
-            } else if let Some(&first) = primary_outcome.new_api_protocols.first() {
-                preferred_protocol = first;
-            }
-        }
+                req.secret.as_ref(),
+                req.client_identity.as_deref(),
+                // Never try query-key authentication during speculative discovery.
+                false,
+            )
+        });
+        outcomes.extend(futures::future::join_all(candidates).await);
+    }
+    for outcome in &mut outcomes {
+        warnings.append(&mut outcome.warnings);
+    }
+
+    // Use the same metadata rules for a primary or a fallback directory.
+    // Keep the result deterministic regardless of which GET finished first.
+    let chosen = outcomes
+        .iter()
+        .position(|o| !o.models.is_empty())
+        .or_else(|| {
+            outcomes
+                .iter()
+                .position(|o| o.status == ProtocolDetectionStatus::Verified)
+        })
+        .unwrap_or(0);
+    let mut models = std::mem::take(&mut outcomes[chosen].models);
+    let advertised = &outcomes[chosen].new_api_protocols;
+    let has_metadata = !advertised.is_empty();
+    let preferred_protocol = if !has_metadata {
+        outcomes[chosen].protocol
+    } else if advertised.contains(&primary) {
+        primary
+    } else if advertised.contains(&ProtocolKind::OpenAiChat) {
+        ProtocolKind::OpenAiChat
     } else {
-        detections.insert(
-            proto_order(primary),
-            ProtocolDetection {
-                protocol: primary,
-                status: primary_outcome.status,
-                endpoint_url: primary_outcome.endpoint_url.clone(),
-                detail: primary_outcome.detail.clone(),
-            },
-        );
+        advertised[0]
+    };
 
-        // Stage 2: fallback parallel candidate GETs when primary did not verify
-        if primary_outcome.status != ProtocolDetectionStatus::Verified {
-            let candidates: Vec<ProtocolKind> = [
-                ProtocolKind::OpenAiChat,
-                ProtocolKind::AnthropicMessages,
-                ProtocolKind::GeminiNative,
-            ]
-            .into_iter()
-            .filter(|&p| p != primary)
-            .collect();
-
-            let futs = candidates.into_iter().map(|p| {
-                let http = http.clone();
-                let base = normalized_base_url.clone();
-                let raw = req.raw_url_mode;
-                let secret = req.secret.clone();
-                let client_identity = req.client_identity.clone();
-                // Speculative: never put the key in a URL query string for a
-                // host we are only guessing speaks Gemini — it would land in
-                // that relay's (or a WAF's) access logs on any 401/403.
-                async move {
-                    fetch_models_for_protocol(
-                        &http,
-                        &base,
-                        raw,
-                        p,
-                        secret.as_ref(),
-                        client_identity.as_deref(),
-                        false,
-                    )
-                    .await
-                }
-            });
-
-            let outcomes = futures::future::join_all(futs).await;
-            for o in outcomes {
-                warnings.extend(o.warnings.clone());
-                detections.insert(
-                    proto_order(o.protocol),
-                    ProtocolDetection {
-                        protocol: o.protocol,
+    let protocols = ProtocolKind::ALL
+        .into_iter()
+        .map(|protocol| {
+            if !has_metadata {
+                if let Some(o) = outcomes.iter().find(|o| o.protocol == protocol) {
+                    return ProtocolDetection {
+                        protocol,
                         status: o.status,
                         endpoint_url: o.endpoint_url.clone(),
                         detail: o.detail.clone(),
-                    },
-                );
-                if o.status == ProtocolDetectionStatus::Verified && models.is_empty() {
-                    models = o.models;
-                    preferred_protocol = o.protocol;
-                    // If fallback hit New API metadata, upgrade other protocols too.
-                    if !o.new_api_protocols.is_empty() {
-                        for p in &o.new_api_protocols {
-                            detections.insert(
-                                proto_order(*p),
-                                ProtocolDetection {
-                                    protocol: *p,
-                                    status: ProtocolDetectionStatus::Verified,
-                                    endpoint_url: sanitize_url_for_display(
-                                        &build_protocol_endpoint_url(
-                                            &normalized_base_url,
-                                            req.raw_url_mode,
-                                            *p,
-                                            "{model}",
-                                            true,
-                                        ),
-                                    ),
-                                    detail: Some("detected via supported_endpoint_types".into()),
-                                },
-                            );
-                        }
-                    }
+                    };
                 }
             }
-        }
+            let supported = advertised.contains(&protocol);
+            ProtocolDetection {
+                protocol,
+                status: if supported {
+                    ProtocolDetectionStatus::Verified
+                } else if has_metadata {
+                    ProtocolDetectionStatus::Unsupported
+                } else {
+                    ProtocolDetectionStatus::Untested
+                },
+                endpoint_url: sanitize_url_for_display(&build_protocol_endpoint_url(
+                    &normalized_base_url,
+                    req.raw_url_mode,
+                    protocol,
+                    "{model}",
+                    true,
+                )),
+                detail: supported.then(|| "detected via supported_endpoint_types".into()),
+            }
+        })
+        .collect();
 
-        // Ensure all 4 protocols have a row in the output table
-        for p in ProtocolKind::ALL {
-            detections
-                .entry(proto_order(p))
-                .or_insert_with(|| ProtocolDetection {
-                    protocol: p,
-                    status: ProtocolDetectionStatus::Untested,
-                    endpoint_url: sanitize_url_for_display(&build_protocol_endpoint_url(
-                        &normalized_base_url,
-                        req.raw_url_mode,
-                        p,
-                        "{model}",
-                        true,
-                    )),
-                    detail: None,
-                });
+    // A model without metadata inherits the final endpoint preference, which
+    // may have changed after discovery (e.g. a Responses-only directory).
+    for model in &mut models {
+        if model.supported_protocols.is_empty() {
+            model.supported_protocols.push(preferred_protocol);
         }
     }
 
@@ -1146,32 +1099,38 @@ pub async fn detect_endpoint(
         );
     }
 
-    // Best-effort read-only balance peek (never blocks or fails detect_endpoint)
-    let balance = if let Some(secret) = req.secret.as_ref().filter(|s| !s.is_empty()) {
-        peek_balance(
-            http,
-            &normalized_base_url,
-            req.raw_url_mode,
-            req.vendor_hint.as_deref(),
-            is_new_api_fast_path,
-            secret,
-            req.client_identity.as_deref(),
-        )
-        .await
-    } else {
-        None
-    };
-
-    Ok(DetectedEndpoint {
+    let endpoint = DetectedEndpoint {
         normalized_base_url,
         raw_url_mode: req.raw_url_mode,
-        vendor_hint: req.vendor_hint,
+        vendor_hint: req.vendor_hint.clone(),
         preferred_protocol,
-        protocols: detections.into_values().collect(),
+        protocols,
         models,
-        balance,
+        balance: None,
         warnings,
-    })
+    };
+    let client = http.clone();
+    let base = endpoint.normalized_base_url.clone();
+    let balance = async move {
+        let secret = req.secret.as_ref().filter(|s| !s.is_empty())?;
+        // One budget for the entire optional lookup, including fallback requests.
+        tokio::time::timeout(
+            BALANCE_REQUEST_TIMEOUT,
+            peek_balance(
+                &client,
+                &base,
+                req.raw_url_mode,
+                req.vendor_hint.as_deref(),
+                has_metadata,
+                secret,
+                req.client_identity.as_deref(),
+            ),
+        )
+        .await
+        .ok()
+        .flatten()
+    };
+    Ok((endpoint, balance))
 }
 
 fn infer_static_protocol(base_url: &str, secret: Option<&SecretString>) -> Option<ProtocolKind> {
@@ -1402,16 +1361,10 @@ async fn fetch_models_for_protocol(
                 new_api_protocols.push(p);
             }
         }
-        let supported_protocols = if meta_protos.is_empty() {
-            vec![protocol]
-        } else {
-            meta_protos
-        };
-
         models.push(DiscoveredModel {
             id: id.to_string(),
             owned_by,
-            supported_protocols,
+            supported_protocols: meta_protos,
             capabilities: infer_capabilities(id, Some(item)),
             skip_batch_by_default: should_skip_batch_by_default(id, Some(item)),
         });
@@ -1806,31 +1759,23 @@ async fn get_json_best_effort(
     secret: &SecretString,
     client_identity: Option<&str>,
 ) -> Option<Value> {
-    let resp = tokio::time::timeout(
-        BALANCE_REQUEST_TIMEOUT,
-        apply_client_identity(
-            http.get(url)
-                .header("authorization", format!("Bearer {}", secret.expose()))
-                .header("accept", "application/json")
-                .header("accept-encoding", "identity")
-                .header("cache-control", "no-store"),
-            client_identity,
-        )
-        .send(),
+    let resp = apply_client_identity(
+        http.get(url)
+            .header("authorization", format!("Bearer {}", secret.expose()))
+            .header("accept", "application/json")
+            .header("accept-encoding", "identity")
+            .header("cache-control", "no-store"),
+        client_identity,
     )
+    .send()
     .await
-    .ok()?
     .ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = tokio::time::timeout(
-        BALANCE_REQUEST_TIMEOUT,
-        read_bounded_bytes(resp, MAX_ERROR_BODY_BYTES, false, None),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let bytes = read_bounded_bytes(resp, MAX_ERROR_BODY_BYTES, false, None)
+        .await
+        .ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -2019,13 +1964,53 @@ fn default_identity_prompt(language: &str) -> String {
     }
 }
 
+struct ProbeAttempts<'a> {
+    slot: Option<ProbeSlot<'a>>,
+    started: Instant,
+    exhausted_output: bool,
+    retries: ProbeRetryUsage,
+}
+
+impl ProbeAttempts<'_> {
+    async fn ready(&mut self, cancel: &mut watch::Receiver<bool>) -> bool {
+        if self.retries.count > 0 {
+            if let Some(slot) = self.slot.take() {
+                self.slot = slot.reacquire(cancel).await;
+                return self.slot.is_some();
+            }
+        }
+        !*cancel.borrow()
+    }
+
+    fn retry(&mut self, previous: &ProbeModelResult) {
+        fn add(total: &mut Option<u64>, tokens: Option<u64>) {
+            if let Some(tokens) = tokens {
+                *total = Some(total.unwrap_or(0).saturating_add(tokens));
+            }
+        }
+        self.retries.count += 1;
+        add(&mut self.retries.input_tokens, previous.input_tokens);
+        add(&mut self.retries.output_tokens, previous.output_tokens);
+        self.exhausted_output = false;
+    }
+}
+
 /// Probe a single model using streaming transport, capturing TTFT, total latency,
 /// token usage, tokens/sec, reply preview, returned model mismatch, repetition
 /// warnings, sanitized response headers, and automatic protocol/param retries.
 pub async fn probe_model(
     http: &reqwest::Client,
     req: &ProbeModelRequest,
+    cancel: watch::Receiver<bool>,
+) -> ProbeModelResult {
+    probe_model_in_slot(http, req, cancel, None).await
+}
+
+pub(super) async fn probe_model_in_slot(
+    http: &reqwest::Client,
+    req: &ProbeModelRequest,
     mut cancel: watch::Receiver<bool>,
+    slot: Option<ProbeSlot<'_>>,
 ) -> ProbeModelResult {
     let started = Instant::now();
     if let Err(err) = validate_http_url(&req.base_url) {
@@ -2086,8 +2071,22 @@ pub async fn probe_model(
     let (prompt, max_tokens) =
         probe_prompt_and_max_tokens(req.profile, req.custom_prompt.as_deref(), &req.language);
 
-    let fut = probe_model_inner(http, &base, req, &prompt, max_tokens, &mut cancel, started);
-    match tokio::time::timeout(PROBE_TOTAL_TIMEOUT, fut).await {
+    let mut attempts = ProbeAttempts {
+        slot,
+        started,
+        exhausted_output: false,
+        retries: ProbeRetryUsage::default(),
+    };
+    let fut = probe_model_inner(
+        http,
+        &base,
+        req,
+        &prompt,
+        max_tokens,
+        &mut cancel,
+        &mut attempts,
+    );
+    let mut result = match tokio::time::timeout(PROBE_TOTAL_TIMEOUT, fut).await {
         Ok(res) => res,
         Err(_) => failed_probe_result(
             &req.model_id,
@@ -2099,7 +2098,11 @@ pub async fn probe_model(
             None,
             BTreeMap::new(),
         ),
+    };
+    if attempts.retries.count > 0 {
+        result.retry_usage = Some(attempts.retries);
     }
+    result
 }
 
 async fn probe_model_inner(
@@ -2109,11 +2112,11 @@ async fn probe_model_inner(
     prompt: &str,
     max_tokens: u32,
     cancel: &mut watch::Receiver<bool>,
-    started: Instant,
+    attempts: &mut ProbeAttempts<'_>,
 ) -> ProbeModelResult {
     match req.protocol {
         ProtocolKind::OpenAiChat => {
-            probe_openai_chat_with_retries(http, base, req, prompt, max_tokens, cancel, started)
+            probe_openai_chat_with_retries(http, base, req, prompt, max_tokens, cancel, attempts)
                 .await
         }
         ProtocolKind::OpenAiResponses => {
@@ -2133,7 +2136,7 @@ async fn probe_model_inner(
                 }),
                 false,
                 cancel,
-                started,
+                attempts,
             )
             .await
         }
@@ -2154,12 +2157,12 @@ async fn probe_model_inner(
                 }),
                 false,
                 cancel,
-                started,
+                attempts,
             )
             .await
         }
         ProtocolKind::GeminiNative => {
-            probe_gemini_with_retries(http, base, req, prompt, max_tokens, cancel, started).await
+            probe_gemini_with_retries(http, base, req, prompt, max_tokens, cancel, attempts).await
         }
     }
 }
@@ -2184,7 +2187,7 @@ async fn probe_gemini_with_retries(
     prompt: &str,
     max_tokens: u32,
     cancel: &mut watch::Receiver<bool>,
-    started: Instant,
+    attempts: &mut ProbeAttempts<'_>,
 ) -> ProbeModelResult {
     // Gemini thinking models (2.5 / 3 / 4+) share `maxOutputTokens` between
     // internal `thoughtsTokenCount` and visible `candidatesTokenCount`.
@@ -2213,7 +2216,8 @@ async fn probe_gemini_with_retries(
     });
     let mut allow_query_key = false;
 
-    for _attempt in 0..3 {
+    let mut raised_budget = false;
+    loop {
         let res = execute_single_probe(
             http,
             base,
@@ -2225,7 +2229,7 @@ async fn probe_gemini_with_retries(
             body.clone(),
             allow_query_key,
             cancel,
-            started,
+            attempts,
         )
         .await;
 
@@ -2238,6 +2242,7 @@ async fn probe_gemini_with_retries(
             && matches!(res.http_status, Some(401 | 403))
             && req.secret.as_ref().is_some_and(|s| !s.is_empty())
         {
+            attempts.retry(&res);
             allow_query_key = true;
             continue;
         }
@@ -2257,58 +2262,22 @@ async fn probe_gemini_with_retries(
             {
                 cfg.remove("thinkingConfig");
             }
+            attempts.retry(&res);
             used_thinking_cfg = false;
             continue;
         }
 
-        // Retry 3: HTTP 200 where thinking still consumed all `maxOutputTokens`
-        // before emitting visible text -> omit `maxOutputTokens` so the model
-        // uses its full native output limit.
-        if res.http_status == Some(200)
-            && res.error_category == Some(ProbeErrorCategory::ParamOrProtocolMismatch)
-            && res
-                .error_detail
-                .as_deref()
-                .is_some_and(|d| d.contains("MAX_TOKENS"))
-            && body
-                .pointer("/generationConfig/maxOutputTokens")
-                .is_some()
-        {
-            if let Some(cfg) = body
-                .get_mut("generationConfig")
-                .and_then(Value::as_object_mut)
-            {
-                cfg.remove("maxOutputTokens");
-            }
-            if body
-                .get("generationConfig")
-                .and_then(Value::as_object)
-                .is_some_and(serde_json::Map::is_empty)
-            {
-                if let Some(obj) = body.as_object_mut() {
-                    obj.remove("generationConfig");
-                }
-            }
+        // Only an explicit budget finish reason permits one larger, still
+        // bounded attempt. STOP with nonzero thinking usage is not exhaustion.
+        if attempts.exhausted_output && !raised_budget {
+            body["generationConfig"]["maxOutputTokens"] = json!(gemini_max_tokens * 2);
+            attempts.retry(&res);
+            raised_budget = true;
             continue;
         }
 
         return res;
     }
-
-    execute_single_probe(
-        http,
-        base,
-        req.raw_url_mode,
-        req.secret.as_ref(),
-        req.client_identity.as_deref(),
-        ProtocolKind::GeminiNative,
-        &req.model_id,
-        body,
-        allow_query_key,
-        cancel,
-        started,
-    )
-    .await
 }
 
 async fn probe_openai_chat_with_retries(
@@ -2318,12 +2287,11 @@ async fn probe_openai_chat_with_retries(
     prompt: &str,
     max_tokens: u32,
     cancel: &mut watch::Receiver<bool>,
-    started: Instant,
+    attempts: &mut ProbeAttempts<'_>,
 ) -> ProbeModelResult {
     let mut use_max_completion_tokens = false;
     let mut include_stream_options = true;
 
-    let mut attempt = 0;
     loop {
         let mut payload = json!({
             "model": req.model_id,
@@ -2352,11 +2320,12 @@ async fn probe_openai_chat_with_retries(
             payload,
             false,
             cancel,
-            started,
+            attempts,
         )
         .await;
 
-        if res.status == ProbeModelStatus::Passed || *cancel.borrow() || attempt >= 2 {
+        if res.status == ProbeModelStatus::Passed || *cancel.borrow() || attempts.retries.count >= 2
+        {
             return res;
         }
 
@@ -2372,7 +2341,7 @@ async fn probe_openai_chat_with_retries(
             && rejects_max_tokens(&err_lower)
         {
             use_max_completion_tokens = true;
-            attempt += 1;
+            attempts.retry(&res);
             continue;
         }
 
@@ -2382,12 +2351,13 @@ async fn probe_openai_chat_with_retries(
             && err_lower.contains("stream_options")
         {
             include_stream_options = false;
-            attempt += 1;
+            attempts.retry(&res);
             continue;
         }
 
         // Auto-fallback: 400/404 hinting `/v1/responses` or non-chat model -> try OpenAiResponses once
         if matches!(res.http_status, Some(400 | 404)) && hints_responses_endpoint(&err_lower) {
+            attempts.retry(&res);
             let mut resp_res = execute_single_probe(
                 http,
                 base,
@@ -2404,7 +2374,7 @@ async fn probe_openai_chat_with_retries(
                 }),
                 false,
                 cancel,
-                started,
+                attempts,
             )
             .await;
             resp_res.suggested_protocol = Some(ProtocolKind::OpenAiResponses);
@@ -2436,9 +2406,10 @@ async fn execute_single_probe(
     payload: Value,
     gemini_query_key_fallback: bool,
     cancel: &mut watch::Receiver<bool>,
-    started: Instant,
+    attempts: &mut ProbeAttempts<'_>,
 ) -> ProbeModelResult {
-    if *cancel.borrow() {
+    let started = attempts.started;
+    if !attempts.ready(cancel).await {
         return failed_probe_result(
             model_id,
             protocol,
@@ -2604,103 +2575,33 @@ async fn execute_single_probe(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    // Consume streaming or buffered response up to MAX_STREAM_BUFFER_BYTES
     let mut acc = StreamAccumulator::new(protocol, started);
-    let mut stream = resp.bytes_stream();
-    let mut raw_total = 0usize;
-    let mut raw_buf = Vec::new();
-    let mut sse_line_buf = Vec::new();
-    let is_sse_header = content_type.contains("text/event-stream");
-
-    loop {
-        if *cancel.borrow() {
-            return failed_probe_result(
-                model_id,
-                protocol,
-                started,
-                Some(status_code),
-                ProbeErrorCategory::Cancelled,
-                "probe cancelled".into(),
-                None,
-                sanitized_headers,
-            );
-        }
-
-        let next_item = tokio::select! {
-            _ = cancel.changed() => {
-                if *cancel.borrow() {
-                    return failed_probe_result(
+    let raw_buf =
+        match read_chat_response(resp, &mut acc, secret, cancel, "probe cancelled", |_| {}).await {
+            Ok(body) => body,
+            Err((cat, message)) => {
+                return attach_exchange(
+                    failed_probe_result(
                         model_id,
                         protocol,
                         started,
                         Some(status_code),
-                        ProbeErrorCategory::Cancelled,
-                        "probe cancelled".into(),
+                        cat,
+                        message,
                         None,
                         sanitized_headers,
-                    );
-                }
-                continue;
-            }
-            item = stream.next() => item,
-        };
-
-        let Some(item) = next_item else {
-            break;
-        };
-
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                let cat = classify_reqwest_error(&e);
-                return failed_probe_result(
-                    model_id,
-                    protocol,
-                    started,
-                    Some(status_code),
-                    cat,
-                    format!("stream interrupted: {}", format_reqwest_error(e, secret)),
+                    ),
+                    sanitized_request_url,
+                    sanitized_request_headers,
+                    sanitized_request_body,
                     None,
-                    sanitized_headers,
                 );
             }
         };
-
-        let remaining = MAX_STREAM_BUFFER_BYTES.saturating_sub(raw_total);
-        if remaining == 0 {
-            break;
-        }
-        let slice = &chunk[..chunk.len().min(remaining)];
-        raw_total += slice.len();
-
-        // Keep initial raw bytes so we can fall back to buffered JSON or HTML detection
-        if raw_buf.len() < 64 * 1024 {
-            let take = (64 * 1024 - raw_buf.len()).min(slice.len());
-            raw_buf.extend_from_slice(&slice[..take]);
-        }
-
-        // Incremental SSE parsing
-        for &b in slice {
-            if b == b'\n' {
-                if let Ok(line) = std::str::from_utf8(&sse_line_buf) {
-                    acc.feed_sse_line(line);
-                }
-                sse_line_buf.clear();
-            } else if sse_line_buf.len() < 256 * 1024 {
-                sse_line_buf.push(b);
-            }
-        }
-    }
-
-    // Flush trailing SSE line
-    if !sse_line_buf.is_empty() {
-        if let Ok(line) = std::str::from_utf8(&sse_line_buf) {
-            acc.feed_sse_line(line);
-        }
-    }
-
+    let is_sse_header = content_type.contains("text/event-stream");
+    let preview = &raw_buf[..raw_buf.len().min(MAX_RESPONSE_PREVIEW_BYTES)];
     let sanitized_response_body =
-        (!raw_buf.is_empty()).then(|| scrub_secret(&String::from_utf8_lossy(&raw_buf), secret));
+        (!preview.is_empty()).then(|| scrub_secret(&String::from_utf8_lossy(preview), secret));
 
     // If no SSE events were parsed, try parsing as buffered JSON (some relays ignore stream:true)
     if !acc.saw_sse_data {
@@ -2811,10 +2712,22 @@ async fn execute_single_probe(
     let hit_max_tokens = acc.finish_reason.as_deref().is_some_and(|r| {
         r.eq_ignore_ascii_case("MAX_TOKENS")
             || r.eq_ignore_ascii_case("length")
-            || r.eq_ignore_ascii_case("max_tokens")
+            || r.eq_ignore_ascii_case("max_output_tokens")
     });
-    if combined_reply.is_empty() && (hit_max_tokens || acc.thoughts_tokens.unwrap_or(0) > 0) {
-        let detail = if let Some(th) = acc.thoughts_tokens.filter(|&n| n > 0) {
+    if acc.incomplete || combined_reply.is_empty() {
+        attempts.exhausted_output = hit_max_tokens && combined_reply.is_empty();
+        let detail = if !hit_max_tokens {
+            if acc.incomplete {
+                format!(
+                    "incomplete response: {}",
+                    acc.finish_reason.as_deref().unwrap_or("unknown reason")
+                )
+            } else {
+                "upstream returned empty response body".into()
+            }
+        } else if !combined_reply.is_empty() {
+            "incomplete response: output token budget exhausted".into()
+        } else if let Some(th) = acc.thoughts_tokens.filter(|&n| n > 0) {
             format!(
                 "model hit MAX_TOKENS before emitting visible text ({th} thinking tokens consumed output budget)"
             )
@@ -2827,7 +2740,11 @@ async fn execute_single_probe(
             protocol,
             started,
             Some(status_code),
-            ProbeErrorCategory::ParamOrProtocolMismatch,
+            if hit_max_tokens {
+                ProbeErrorCategory::ParamOrProtocolMismatch
+            } else {
+                ProbeErrorCategory::UpstreamError
+            },
             detail,
             None,
             sanitized_headers,
@@ -2840,28 +2757,6 @@ async fn execute_single_probe(
         res.model_mismatch = model_mismatch;
         return attach_exchange(
             res,
-            sanitized_request_url,
-            sanitized_request_headers,
-            sanitized_request_body,
-            sanitized_response_body,
-        );
-    }
-
-    // No text, no reasoning, no billed output tokens: the "model" said nothing.
-    // A stream of just a role chunk and `[DONE]` used to pass because *some*
-    // SSE data had arrived; that is exactly what a dead relay looks like.
-    if combined_reply.is_empty() && acc.output_tokens.unwrap_or(0) == 0 {
-        return attach_exchange(
-            failed_probe_result(
-                model_id,
-                protocol,
-                started,
-                Some(status_code),
-                ProbeErrorCategory::UpstreamError,
-                "upstream returned empty response body".into(),
-                None,
-                sanitized_headers,
-            ),
             sanitized_request_url,
             sanitized_request_headers,
             sanitized_request_body,
@@ -2912,6 +2807,7 @@ async fn execute_single_probe(
             error_category: Some(soft_block_cat),
             error_detail: Some(concise_detail),
             suggested_protocol: None,
+            retry_usage: None,
             active_probes: Vec::new(),
             response_headers: sanitized_headers,
             request_url: Some(sanitized_request_url),
@@ -2953,6 +2849,7 @@ async fn execute_single_probe(
         error_category: None,
         error_detail: None,
         suggested_protocol: None,
+        retry_usage: None,
         active_probes: Vec::new(),
         response_headers: sanitized_headers,
         request_url: Some(sanitized_request_url),
@@ -3051,6 +2948,7 @@ pub(crate) fn failed_probe_result(
         error_category: Some(error_category),
         error_detail: Some(error_detail),
         suggested_protocol,
+        retry_usage: None,
         active_probes: Vec::new(),
         response_headers,
         request_url: None,
@@ -3456,6 +3354,86 @@ pub(crate) fn detect_repetition(text: &str) -> bool {
     false
 }
 
+const MAX_RESPONSE_PREVIEW_BYTES: usize = 64 * 1024;
+
+/// Decode SSE as it arrives. Keep the full bounded body for relays that
+/// ignore stream:true, but only retain a preview once SSE is confirmed.
+async fn read_chat_response(
+    resp: reqwest::Response,
+    acc: &mut StreamAccumulator,
+    secret: Option<&SecretString>,
+    cancel: &mut watch::Receiver<bool>,
+    cancelled: &'static str,
+    mut on_event: impl FnMut(ChatStreamEvent),
+) -> std::result::Result<Vec<u8>, (ProbeErrorCategory, String)> {
+    let mut stream = resp.bytes_stream();
+    let mut raw = Vec::new();
+    let mut received = 0;
+    let mut line_start = 0;
+
+    let mut feed = |line: &[u8], acc: &mut StreamAccumulator| {
+        if let Ok(line) = std::str::from_utf8(line) {
+            if let Some((text, reasoning, ttft_ms)) = acc.feed_sse_line(line) {
+                on_event(ChatStreamEvent::Delta {
+                    text,
+                    reasoning,
+                    ttft_ms,
+                });
+            }
+        } else if line.starts_with(b"data:") {
+            acc.saw_sse_data = true;
+            acc.stream_error
+                .get_or_insert_with(|| "incomplete or invalid UTF-8 in SSE data".into());
+        }
+    };
+
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = cancel.wait_for(|stopped| *stopped) => {
+                return Err((ProbeErrorCategory::Cancelled, cancelled.into()));
+            }
+            item = stream.next() => item,
+        };
+        let Some(item) = next else { break };
+        let chunk = item.map_err(|err| {
+            (
+                classify_reqwest_error(&err),
+                format!("stream interrupted: {}", format_reqwest_error(err, secret)),
+            )
+        })?;
+
+        if chunk.len() > MAX_STREAM_BUFFER_BYTES - received {
+            return Err((
+                ProbeErrorCategory::UpstreamError,
+                format!(
+                    "response body exceeded maximum size limit ({MAX_STREAM_BUFFER_BYTES} bytes)"
+                ),
+            ));
+        }
+        received += chunk.len();
+        let offset = raw.len();
+        raw.extend_from_slice(&chunk);
+        for (i, &byte) in chunk.iter().enumerate() {
+            if byte == b'\n' {
+                let end = offset + i;
+                feed(&raw[line_start..end], acc);
+                line_start = end + 1;
+            }
+        }
+        // Preserve a partial line across chunks, even if it is larger than
+        // the archived preview. No separate per-line truncation.
+        if acc.saw_sse_data && line_start > MAX_RESPONSE_PREVIEW_BYTES {
+            raw.drain(MAX_RESPONSE_PREVIEW_BYTES..line_start);
+            line_start = MAX_RESPONSE_PREVIEW_BYTES;
+        }
+    }
+    if line_start < raw.len() {
+        feed(&raw[line_start..], acc);
+    }
+    Ok(raw)
+}
+
 struct StreamAccumulator {
     protocol: ProtocolKind,
     started: Instant,
@@ -3470,6 +3448,7 @@ struct StreamAccumulator {
     cache_read_tokens: Option<u64>,
     cache_creation_tokens: Option<u64>,
     finish_reason: Option<String>,
+    incomplete: bool,
     saw_sse_data: bool,
     stream_error: Option<String>,
 }
@@ -3490,6 +3469,7 @@ impl StreamAccumulator {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             finish_reason: None,
+            incomplete: false,
             saw_sse_data: false,
             stream_error: None,
         }
@@ -3511,7 +3491,16 @@ impl StreamAccumulator {
         if payload.is_empty() || payload == "[DONE]" {
             return None;
         }
-        let val: Value = serde_json::from_str(payload).ok()?;
+        let val: Value = match serde_json::from_str(payload) {
+            Ok(val) => val,
+            Err(err) if err.is_eof() && payload.starts_with(['{', '[']) => {
+                self.saw_sse_data = true;
+                self.stream_error
+                    .get_or_insert_with(|| "truncated SSE JSON event".into());
+                return None;
+            }
+            Err(_) => return None,
+        };
         self.saw_sse_data = true;
         self.ingest_event_value(&val)
     }
@@ -3650,6 +3639,10 @@ impl StreamAccumulator {
                     self.returned_model = Some(m.to_string());
                 }
                 let ev_type = val.get("type").and_then(Value::as_str).unwrap_or("");
+                self.incomplete |= ev_type == "response.incomplete"
+                    || val.get("status").and_then(Value::as_str) == Some("incomplete")
+                    || val.pointer("/response/status").and_then(Value::as_str)
+                        == Some("incomplete");
                 match ev_type {
                     "response.output_text.delta" => {
                         if let Some(d) = val.get("delta").and_then(Value::as_str) {
@@ -4019,95 +4012,26 @@ pub async fn chat_stream<F>(
         .to_ascii_lowercase();
 
     let mut acc = StreamAccumulator::new(req.protocol, started);
-    let mut stream = resp.bytes_stream();
-    let mut raw_total = 0usize;
-    let mut raw_buf = Vec::new();
-    let mut line_buf = Vec::new();
-
-    loop {
-        if *cancel.borrow() {
+    let raw_buf = match read_chat_response(
+        resp,
+        &mut acc,
+        req.secret.as_ref(),
+        &mut cancel,
+        "chat cancelled",
+        &mut on_event,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err((error_category, message)) => {
             on_event(ChatStreamEvent::Error {
-                error_category: ProbeErrorCategory::Cancelled,
-                message: "chat cancelled".into(),
+                error_category,
+                message,
                 http_status: Some(status_code),
             });
             return;
         }
-
-        let item = tokio::select! {
-            _ = cancel.changed() => {
-                if *cancel.borrow() {
-                    on_event(ChatStreamEvent::Error {
-                        error_category: ProbeErrorCategory::Cancelled,
-                        message: "chat cancelled".into(),
-                        http_status: Some(status_code),
-                    });
-                    return;
-                }
-                continue;
-            }
-            c = stream.next() => c,
-        };
-
-        let Some(item) = item else {
-            break;
-        };
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                on_event(ChatStreamEvent::Error {
-                    error_category: classify_reqwest_error(&e),
-                    message: format!(
-                        "stream interrupted: {}",
-                        format_reqwest_error(e, req.secret.as_ref())
-                    ),
-                    http_status: Some(status_code),
-                });
-                return;
-            }
-        };
-
-        let remaining = MAX_STREAM_BUFFER_BYTES.saturating_sub(raw_total);
-        if remaining == 0 {
-            break;
-        }
-        let slice = &chunk[..chunk.len().min(remaining)];
-        raw_total += slice.len();
-
-        if raw_buf.len() < 64 * 1024 {
-            let take = (64 * 1024 - raw_buf.len()).min(slice.len());
-            raw_buf.extend_from_slice(&slice[..take]);
-        }
-
-        for &b in slice {
-            if b == b'\n' {
-                if let Ok(line) = std::str::from_utf8(&line_buf) {
-                    if let Some((text, reasoning, ttft_ms)) = acc.feed_sse_line(line) {
-                        on_event(ChatStreamEvent::Delta {
-                            text,
-                            reasoning,
-                            ttft_ms,
-                        });
-                    }
-                }
-                line_buf.clear();
-            } else if line_buf.len() < 256 * 1024 {
-                line_buf.push(b);
-            }
-        }
-    }
-
-    if !line_buf.is_empty() {
-        if let Ok(line) = std::str::from_utf8(&line_buf) {
-            if let Some((text, reasoning, ttft_ms)) = acc.feed_sse_line(line) {
-                on_event(ChatStreamEvent::Delta {
-                    text,
-                    reasoning,
-                    ttft_ms,
-                });
-            }
-        }
-    }
+    };
 
     if !acc.saw_sse_data {
         let raw_text = String::from_utf8_lossy(&raw_buf);
@@ -4139,13 +4063,17 @@ pub async fn chat_stream<F>(
         return;
     }
 
-    if acc.text.trim().is_empty()
-        && acc.reasoning.trim().is_empty()
-        && acc.output_tokens.unwrap_or(0) == 0
-    {
+    if acc.incomplete || (acc.text.trim().is_empty() && acc.reasoning.trim().is_empty()) {
         on_event(ChatStreamEvent::Error {
             error_category: ProbeErrorCategory::UpstreamError,
-            message: "upstream returned an empty reply".into(),
+            message: if acc.incomplete {
+                format!(
+                    "incomplete response: {}",
+                    acc.finish_reason.as_deref().unwrap_or("unknown reason")
+                )
+            } else {
+                "upstream returned an empty reply".into()
+            },
             http_status: Some(status_code),
         });
         return;
@@ -4193,7 +4121,7 @@ pub async fn chat_stream<F>(
 
 /// Rewrite an OpenAI Chat payload after a 400 that names a parameter the
 /// model refuses. Returns whether anything changed (and so a resend helps).
-fn adapt_openai_chat_params(payload: &mut Value, err_lower: &str) -> bool {
+pub(super) fn adapt_openai_chat_params(payload: &mut Value, err_lower: &str) -> bool {
     let Some(obj) = payload.as_object_mut() else {
         return false;
     };

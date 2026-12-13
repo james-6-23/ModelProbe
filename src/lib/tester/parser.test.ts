@@ -64,7 +64,9 @@ describe('maskApiKey & URL helpers', () => {
 
   it('recognizes non-sk custom-prefixed and bare high-entropy key tokens safely', () => {
     expect(
-      looksLikeApiKeyToken('AQ.Ab8RN6BareGeminiFixtureKey1234567890abcdefghijk'),
+      looksLikeApiKeyToken(
+        'AQ.Ab8RN6BareGeminiFixtureKey1234567890abcdefghijk',
+      ),
     ).toBe(true);
     expect(looksLikeApiKeyToken('AQ.short')).toBe(false);
     expect(

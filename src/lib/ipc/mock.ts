@@ -969,10 +969,14 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
       try {
         for (let i = 0; i < total; i += 1) {
           const modelId = input.models[i]!;
+          const protocol =
+            input.modelProtocols && Object.hasOwn(input.modelProtocols, modelId)
+              ? input.modelProtocols[modelId]!
+              : input.protocol;
           if (runState.cancelled) {
             const cancelledRes: ProbeModelResult = {
               modelId,
-              protocol: input.protocol,
+              protocol,
               status: 'failed',
               ttftMs: null,
               totalMs: 0,
@@ -1019,7 +1023,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           }
 
           const shouldFailResponsesMismatch =
-            modelId === 'codex-auto-review' && input.protocol === 'openaiChat';
+            modelId === 'codex-auto-review' && protocol === 'openaiChat';
 
           let result: ProbeModelResult;
           if (isMockTtsModelId(modelId)) {
@@ -1027,7 +1031,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/audio/speech`;
             result = {
               modelId,
-              protocol: input.protocol,
+              protocol,
               status: 'passed',
               ttftMs: 280,
               totalMs: 410,
@@ -1069,7 +1073,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
             const endpointUrl = `${cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`}/images/generations`;
             result = {
               modelId,
-              protocol: input.protocol,
+              protocol,
               status: 'passed',
               ttftMs: 1120,
               totalMs: 1450,
@@ -1119,7 +1123,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           } else if (shouldFailResponsesMismatch) {
             result = {
               modelId,
-              protocol: input.protocol,
+              protocol,
               status: 'failed',
               ttftMs: null,
               totalMs: 268,
@@ -1198,8 +1202,8 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
                         ? '我是 Gemini 2.5 Pro，由 Google 训练的多模态大语言模型。'
                         : 'I am Gemini 2.5 Pro, a multimodal model trained by Google.'
                       : isZh
-                        ? `我是 ${modelId}，已通过 ${input.protocol} 接口正常响应。`
-                        : `I am ${modelId}, responding normally over ${input.protocol}.`;
+                        ? `我是 ${modelId}，已通过 ${protocol} 接口正常响应。`
+                        : `I am ${modelId}, responding normally over ${protocol}.`;
 
             const activeProbes: ActiveProbeOutcome[] =
               input.profile === 'deep'
@@ -1249,7 +1253,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
 
             result = {
               modelId,
-              protocol: input.protocol,
+              protocol,
               status: 'passed',
               ttftMs,
               totalMs,
@@ -1268,13 +1272,13 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
               activeProbes,
               responseHeaders,
               requestUrl:
-                input.protocol === 'anthropicMessages'
+                protocol === 'anthropicMessages'
                   ? `POST ${input.baseUrl.replace(/\/+$/, '')}/v1/messages`
-                  : input.protocol === 'openaiResponses'
+                  : protocol === 'openaiResponses'
                     ? `POST ${input.baseUrl.replace(/\/+$/, '')}/v1/responses`
                     : `POST ${input.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`,
               requestHeaders:
-                input.protocol === 'anthropicMessages'
+                protocol === 'anthropicMessages'
                   ? {
                       'content-type': 'application/json',
                       accept: 'text/event-stream, application/json',
@@ -1287,7 +1291,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
                       authorization: 'Bearer sk-mock...1234',
                     },
               requestBody: JSON.stringify(
-                input.protocol === 'anthropicMessages'
+                protocol === 'anthropicMessages'
                   ? {
                       model: modelId,
                       max_tokens: 128,
@@ -1314,7 +1318,7 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
                 2,
               ),
               responseBody:
-                input.protocol === 'anthropicMessages'
+                protocol === 'anthropicMessages'
                   ? JSON.stringify(
                       {
                         id: `msg_${runId}_${i}`,
@@ -1859,11 +1863,15 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
 
     async testerHistoryModelRecords(input): Promise<ModelRecordPage> {
       await lag();
-      const matching = testerHistory.filter((run) => runMatches(run, input));
+      const runFilters = { ...input, protocol: null };
+      const matching = testerHistory.filter((run) =>
+        runMatches(run, runFilters),
+      );
       const exactModel = input.model?.trim() ?? '';
       const records: ModelProbeRecord[] = [];
       for (const run of matching) {
-        for (const result of resultsForRun(run)) {
+        for (const [position, result] of resultsForRun(run).entries()) {
+          if (input.protocol && result.protocol !== input.protocol) continue;
           if (exactModel && result.modelId !== exactModel) continue;
           if (
             input.errorCategory &&
@@ -1873,10 +1881,11 @@ export function createMockIpc(options: MockOptions = {}): IpcApi {
           }
           records.push({
             runId: run.id,
+            position,
             host: run.host,
             baseUrl: run.baseUrl,
             vendorHint: run.vendorHint,
-            protocol: run.protocol,
+            protocol: result.protocol,
             createdAt: run.createdAt,
             result: {
               ...result,

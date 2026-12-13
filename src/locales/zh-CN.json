@@ -251,6 +251,7 @@
     "protocol": {
       "aria": "接口协议切换",
       "auto": "Auto",
+      "perModel": "按模型",
       "openaiChat": "OpenAI Chat",
       "openaiResponses": "Responses",
       "anthropicMessages": "Messages",
@@ -440,6 +441,7 @@
       "returnedModel": "实际返回模型",
       "latency": "延迟",
       "tokens": "Token 与吞吐",
+      "retryUsage": "此前尝试（{{count}} 次）",
       "testRequest": "测试请求",
       "fullReply": "完整回复",
       "errorDetail": "错误详情",

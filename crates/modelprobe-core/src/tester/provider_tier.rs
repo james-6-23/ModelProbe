@@ -780,6 +780,7 @@ mod tests {
             error_category: None,
             error_detail: None,
             suggested_protocol: None,
+            retry_usage: None,
             active_probes: Vec::new(),
             response_headers: headers
                 .iter()

@@ -3,16 +3,18 @@
 //! capped at 5s), immediate stream cancellation via `watch::Receiver<bool>`,
 //! and per-model progress callbacks (`CONTRACT.md` §3.4.2 & §3.4.3).
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tokio::sync::{watch, Mutex, Semaphore};
+use futures::{stream, StreamExt};
+use tokio::sync::{watch, Semaphore, SemaphorePermit};
+use tokio::time::Instant;
 
-use super::active_probes::run_active_probes;
+use super::active_probes::run_active_probes_with_throttle;
 use super::capabilities::{is_image_gen_name, is_tts_name};
-use super::protocols::{probe_model, ProbeModelRequest};
+use super::protocols::{probe_model_in_slot, ProbeModelRequest};
 use super::{
     CapabilityKey, ProbeErrorCategory, ProbeModelResult, ProbeModelStatus, ProbeProfile,
     ProtocolKind, SecretString, TesterProbePhase, TesterProbeProgress,
@@ -59,267 +61,209 @@ pub async fn run_probe_batch(
     cancel: watch::Receiver<bool>,
     observer: Arc<dyn ProbeProgressObserver>,
 ) -> Vec<ProbeModelResult> {
+    run_probe_batch_with_protocols(http, options, HashMap::new(), cancel, observer).await
+}
+
+/// As in [`run_probe_batch`], with per-model routing for automatic protocol
+/// selection. Unlisted models use `options.protocol`.
+pub async fn run_probe_batch_with_protocols(
+    http: &reqwest::Client,
+    options: BatchProbeOptions,
+    model_protocols: HashMap<String, ProtocolKind>,
+    cancel: watch::Receiver<bool>,
+    observer: Arc<dyn ProbeProgressObserver>,
+) -> Vec<ProbeModelResult> {
     let total = options.models.len();
-    if total == 0 {
-        return Vec::new();
-    }
-
     let concurrency = options.concurrency.clamp(MIN_CONCURRENCY, MAX_CONCURRENCY);
-    let semaphore = Arc::new(Semaphore::new(concurrency));
-    let serial_gate = Arc::new(Mutex::new(()));
-    let throttled = Arc::new(AtomicBool::new(false));
-    let rate_limit_hits = Arc::new(AtomicUsize::new(0));
-    let backoff_until = Arc::new(Mutex::new(None::<Instant>));
-    let completed = Arc::new(AtomicUsize::new(0));
+    let throttle = ProbeThrottle::new(concurrency);
+    let completed = AtomicUsize::new(0);
 
-    let shared_opts = Arc::new(options);
-    let mut handles = Vec::with_capacity(total);
-
-    for (idx, model_id) in shared_opts.models.iter().cloned().enumerate() {
-        let http = http.clone();
-        let opts = shared_opts.clone();
+    // Only materialise up to `concurrency` model futures. Dropping the batch
+    // drops the requests too, without leaving detached Tokio tasks running.
+    let probe = async |idx: usize| {
+        let model_id = &options.models[idx];
+        let protocol = model_protocols
+            .get(model_id)
+            .copied()
+            .unwrap_or(options.protocol);
         let mut cancel_rx = cancel.clone();
-        let observer = observer.clone();
-        let semaphore = semaphore.clone();
-        let serial_gate = serial_gate.clone();
-        let throttled = throttled.clone();
-        let rate_limit_hits = rate_limit_hits.clone();
-        let backoff_until = backoff_until.clone();
-        let completed = completed.clone();
+        let Some(permit) = throttle.acquire(&mut cancel_rx).await else {
+            return (idx, cancelled_result(model_id, protocol));
+        };
 
-        handles.push(tokio::spawn(async move {
-            // Acquire bounded concurrency permit (interruptible by cancel)
-            let _permit = if *cancel_rx.borrow() {
-                let res = cancelled_result(&model_id, opts.protocol);
-                let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                observer.on_progress(TesterProbeProgress {
-                    run_id: opts.run_id.clone(),
-                    model_id: model_id.clone(),
-                    phase: TesterProbePhase::Done,
-                    completed: done.min(total),
-                    total,
-                    result: Some(res.clone()),
-                });
-                return (idx, res);
-            } else {
-                tokio::select! {
-                    _ = cancel_rx.changed() => {
-                        if *cancel_rx.borrow() {
-                            let res = cancelled_result(&model_id, opts.protocol);
-                            let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                            observer.on_progress(TesterProbeProgress {
-                                run_id: opts.run_id.clone(),
-                                model_id: model_id.clone(),
-                                phase: TesterProbePhase::Done,
-                                completed: done.min(total),
-                                total,
-                                result: Some(res.clone()),
-                            });
-                            return (idx, res);
-                        }
-                        match semaphore.acquire_owned().await {
-                            Ok(p) => p,
-                            Err(_) => return (idx, cancelled_result(&model_id, opts.protocol)),
-                        }
-                    }
-                    permit = semaphore.clone().acquire_owned() => {
-                        match permit {
-                            Ok(p) => p,
-                            Err(_) => return (idx, cancelled_result(&model_id, opts.protocol)),
-                        }
-                    }
-                }
-            };
+        observer.on_progress(TesterProbeProgress {
+            run_id: options.run_id.clone(),
+            model_id: model_id.clone(),
+            phase: TesterProbePhase::Running,
+            completed: completed.load(Ordering::Relaxed),
+            total,
+            result: None,
+        });
 
-            // Respect shared Retry-After backoff window (capped at 5s), interruptible by cancel
-            let wait_for = {
-                let guard = backoff_until.lock().await;
-                guard.and_then(|deadline| deadline.checked_duration_since(Instant::now()))
-            };
-            if let Some(dur) = wait_for {
-                tokio::select! {
-                    _ = cancel_rx.changed() => {
-                        if *cancel_rx.borrow() {
-                            let res = cancelled_result(&model_id, opts.protocol);
-                            let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                            observer.on_progress(TesterProbeProgress {
-                                run_id: opts.run_id.clone(),
-                                model_id: model_id.clone(),
-                                phase: TesterProbePhase::Done,
-                                completed: done.min(total),
-                                total,
-                                result: Some(res.clone()),
-                            });
-                            return (idx, res);
-                        }
-                    }
-                    _ = tokio::time::sleep(dur) => {}
-                }
-            }
-
-            // Adaptive 429 throttle: checked AFTER any initial backoff sleep so tasks
-            // that woke up after the 2nd 429 also serialize strictly (concurrency -> 1).
-            let _serial_guard = if throttled.load(Ordering::Acquire) {
-                let guard = tokio::select! {
-                    _ = cancel_rx.changed() => {
-                        if *cancel_rx.borrow() {
-                            let res = cancelled_result(&model_id, opts.protocol);
-                            let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                            observer.on_progress(TesterProbeProgress {
-                                run_id: opts.run_id.clone(),
-                                model_id: model_id.clone(),
-                                phase: TesterProbePhase::Done,
-                                completed: done.min(total),
-                                total,
-                                result: Some(res.clone()),
-                            });
-                            return (idx, res);
-                        }
-                        serial_gate.lock().await
-                    }
-                    guard = serial_gate.lock() => guard,
-                };
-                // Re-check backoff_until in case the preceding serialized probe hit 429 too.
-                let post_wait = {
-                    let b = backoff_until.lock().await;
-                    b.and_then(|deadline| deadline.checked_duration_since(Instant::now()))
-                };
-                if let Some(dur) = post_wait {
-                    tokio::select! {
-                        _ = cancel_rx.changed() => {
-                            if *cancel_rx.borrow() {
-                                let res = cancelled_result(&model_id, opts.protocol);
-                                let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                                observer.on_progress(TesterProbeProgress {
-                                    run_id: opts.run_id.clone(),
-                                    model_id: model_id.clone(),
-                                    phase: TesterProbePhase::Done,
-                                    completed: done.min(total),
-                                    total,
-                                    result: Some(res.clone()),
-                                });
-                                return (idx, res);
-                            }
-                        }
-                        _ = tokio::time::sleep(dur) => {}
-                    }
-                }
-                Some(guard)
-            } else {
-                None
-            };
-
-            if *cancel_rx.borrow() {
-                let res = cancelled_result(&model_id, opts.protocol);
-                let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-                observer.on_progress(TesterProbeProgress {
-                    run_id: opts.run_id.clone(),
-                    model_id: model_id.clone(),
-                    phase: TesterProbePhase::Done,
-                    completed: done.min(total),
-                    total,
-                    result: Some(res.clone()),
-                });
-                return (idx, res);
-            }
-
-            observer.on_progress(TesterProbeProgress {
-                run_id: opts.run_id.clone(),
-                model_id: model_id.clone(),
-                phase: TesterProbePhase::Running,
-                completed: completed.load(Ordering::Acquire).min(total),
-                total,
-                result: None,
-            });
-
-            let probe_req = ProbeModelRequest {
-                base_url: opts.base_url.clone(),
-                raw_url_mode: opts.raw_url_mode,
-                secret: opts.secret.clone(),
-                protocol: opts.protocol,
-                model_id: model_id.clone(),
-                profile: opts.profile,
-                custom_prompt: opts.custom_prompt.clone(),
-                language: opts.language.clone(),
-                client_identity: opts.client_identity.clone(),
-            };
-
-            let mut result = probe_model(&http, &probe_req, cancel_rx.clone()).await;
-
-            // Update adaptive 429 throttle if upstream rate-limited this probe
-            if result.http_status == Some(429)
-                || result.error_category == Some(ProbeErrorCategory::RateLimited)
-            {
-                let hits = rate_limit_hits.fetch_add(1, Ordering::AcqRel) + 1;
-                if hits >= 2 {
-                    throttled.store(true, Ordering::Release);
-                }
-                let retry_after_secs = result
+        let req = ProbeModelRequest {
+            base_url: options.base_url.clone(),
+            raw_url_mode: options.raw_url_mode,
+            secret: options.secret.clone(),
+            protocol,
+            model_id: model_id.clone(),
+            profile: options.profile,
+            custom_prompt: options.custom_prompt.clone(),
+            language: options.language.clone(),
+            client_identity: options.client_identity.clone(),
+        };
+        let mut result = probe_model_in_slot(http, &req, cancel_rx.clone(), Some(permit)).await;
+        if result.http_status == Some(429)
+            || result.error_category == Some(ProbeErrorCategory::RateLimited)
+        {
+            throttle.rate_limited(
+                result
                     .response_headers
                     .get("retry-after")
-                    .and_then(|v| v.trim().parse::<u64>().ok())
-                    .map(|s| s.min(MAX_RETRY_AFTER_SECS))
-                    .unwrap_or(if hits >= 2 { 1 } else { 0 });
-                if retry_after_secs > 0 {
-                    let deadline = Instant::now() + Duration::from_secs(retry_after_secs);
-                    let mut guard = backoff_until.lock().await;
-                    match *guard {
-                        Some(existing) if existing >= deadline => {}
-                        _ => *guard = Some(deadline),
-                    }
-                }
-            }
-
-            // Tier-2 active capability probes (chat models only, when primary probe passed)
-            if result.status == ProbeModelStatus::Passed
-                && !opts.active_capabilities.is_empty()
-                && !is_image_gen_name(&model_id)
-                && !is_tts_name(&model_id)
-                && !*cancel_rx.borrow()
-            {
-                let active_outcomes = run_active_probes(
-                    &http,
-                    &opts.base_url,
-                    opts.raw_url_mode,
-                    opts.secret.as_ref(),
-                    opts.client_identity.as_deref(),
-                    result.protocol,
-                    &model_id,
-                    &opts.active_capabilities,
-                    cancel_rx.clone(),
-                )
-                .await;
-                result.active_probes = active_outcomes;
-            }
-
-            let done = completed.fetch_add(1, Ordering::AcqRel) + 1;
-            observer.on_progress(TesterProbeProgress {
-                run_id: opts.run_id.clone(),
+                    .map(String::as_str),
+            );
+        }
+        if result.status == ProbeModelStatus::Passed
+            && !options.active_capabilities.is_empty()
+            && !is_image_gen_name(model_id)
+            && !is_tts_name(model_id)
+        {
+            result.active_probes = run_active_probes_with_throttle(
+                http,
+                &options.base_url,
+                options.raw_url_mode,
+                options.secret.as_ref(),
+                options.client_identity.as_deref(),
+                result.protocol,
                 model_id,
-                phase: TesterProbePhase::Done,
-                completed: done.min(total),
-                total,
-                result: Some(result.clone()),
-            });
+                &options.active_capabilities,
+                cancel_rx.clone(),
+                &throttle,
+            )
+            .await;
+            if *cancel_rx.borrow() {
+                result.status = ProbeModelStatus::Failed;
+                result.error_category = Some(ProbeErrorCategory::Cancelled);
+                result.error_detail = Some("capability probing cancelled".into());
+            }
+        }
+        (idx, result)
+    };
 
-            (idx, result)
-        }));
+    let mut pending = stream::iter(0..total)
+        .map(probe)
+        .buffer_unordered(concurrency);
+    let mut ordered = vec![None; total];
+    while let Some((idx, result)) = pending.next().await {
+        observer.on_progress(TesterProbeProgress {
+            run_id: options.run_id.clone(),
+            model_id: result.model_id.clone(),
+            phase: TesterProbePhase::Done,
+            completed: completed.fetch_add(1, Ordering::Relaxed) + 1,
+            total,
+            result: Some(result.clone()),
+        });
+        ordered[idx] = Some(result);
     }
+    ordered.into_iter().map(Option::unwrap).collect()
+}
 
-    let mut ordered: Vec<Option<ProbeModelResult>> = vec![None; total];
-    for handle in handles {
-        if let Ok((idx, res)) = handle.await {
-            ordered[idx] = Some(res);
+#[derive(Clone, Copy)]
+struct Backoff {
+    hits: usize,
+    until: Instant,
+}
+
+/// One gate per batch, shared by primary requests and active probes. Taking
+/// every permit after the second 429 drains any in-flight parallel requests
+/// before resuming serially. Initial queueing is excluded from probe timings.
+pub(super) struct ProbeThrottle {
+    slots: Semaphore,
+    capacity: u32,
+    backoff: Mutex<Backoff>,
+}
+
+/// A retry must release its own permit before queueing again. In particular,
+/// serial mode needs every permit and cannot drain while one is retained.
+pub(super) struct ProbeSlot<'a> {
+    throttle: &'a ProbeThrottle,
+    _permit: SemaphorePermit<'a>,
+}
+
+impl<'a> ProbeSlot<'a> {
+    pub(super) async fn reacquire(self, cancel: &mut watch::Receiver<bool>) -> Option<Self> {
+        let throttle = self.throttle;
+        drop(self);
+        throttle.acquire(cancel).await
+    }
+}
+
+impl ProbeThrottle {
+    pub(super) fn new(concurrency: usize) -> Self {
+        Self {
+            slots: Semaphore::new(concurrency),
+            capacity: concurrency as u32,
+            backoff: Mutex::new(Backoff {
+                hits: 0,
+                until: Instant::now(),
+            }),
         }
     }
 
-    ordered
-        .into_iter()
-        .enumerate()
-        .map(|(i, item)| {
-            item.unwrap_or_else(|| cancelled_result(&shared_opts.models[i], shared_opts.protocol))
-        })
-        .collect()
+    pub(super) fn rate_limited(&self, retry_after: Option<&str>) {
+        let delay = retry_after.and_then(retry_after_delay);
+        let mut backoff = self.backoff.lock().unwrap_or_else(|e| e.into_inner());
+        backoff.hits += 1;
+        let delay = delay.unwrap_or_else(|| Duration::from_secs(u64::from(backoff.hits >= 2)));
+        backoff.until = backoff.until.max(Instant::now() + delay);
+    }
+
+    pub(super) async fn acquire(
+        &self,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Option<ProbeSlot<'_>> {
+        tokio::select! {
+            biased;
+            _ = cancel.wait_for(|cancelled| *cancelled) => None,
+            permit = self.wait_for_turn() => Some(ProbeSlot { throttle: self, _permit: permit }),
+        }
+    }
+
+    async fn wait_for_turn(&self) -> SemaphorePermit<'_> {
+        let mut count = 1;
+        loop {
+            let permit = self
+                .slots
+                .acquire_many(count)
+                .await
+                .expect("batch gate never closes");
+            let backoff = *self.backoff.lock().unwrap_or_else(|e| e.into_inner());
+            let needed = if backoff.hits >= 2 { self.capacity } else { 1 };
+            if count == needed && backoff.until <= Instant::now() {
+                return permit;
+            }
+            drop(permit);
+            count = needed;
+            if backoff.until > Instant::now() {
+                tokio::time::sleep_until(backoff.until).await;
+            }
+            // Another 429 may have extended the deadline or switched the
+            // batch to serial execution while we waited.
+        }
+    }
+}
+
+fn retry_after_delay(value: &str) -> Option<Duration> {
+    let value = value.trim();
+    let delay = match value.parse::<u64>() {
+        Ok(secs) => Duration::from_secs(secs),
+        Err(_) => {
+            let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+            (date.to_utc() - chrono::Utc::now())
+                .to_std()
+                .unwrap_or_default()
+        }
+    };
+    Some(delay.min(Duration::from_secs(MAX_RETRY_AFTER_SECS)))
 }
 
 fn cancelled_result(model_id: &str, protocol: ProtocolKind) -> ProbeModelResult {
@@ -343,11 +287,33 @@ fn cancelled_result(model_id: &str, protocol: ProtocolKind) -> ProbeModelResult 
         error_category: Some(ProbeErrorCategory::Cancelled),
         error_detail: Some("probe cancelled".into()),
         suggested_protocol: None,
+        retry_usage: None,
         active_probes: Vec::new(),
         response_headers: BTreeMap::new(),
         request_url: None,
         request_headers: BTreeMap::new(),
         request_body: None,
         response_body: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_accepts_http_dates_and_caps_waits() {
+        let cap = Duration::from_secs(MAX_RETRY_AFTER_SECS);
+        let future = (chrono::Utc::now() + chrono::Duration::minutes(5))
+            .format("%a, %d %b %Y %T GMT")
+            .to_string();
+        assert_eq!(retry_after_delay(" 1 "), Some(Duration::from_secs(1)));
+        assert_eq!(retry_after_delay("900"), Some(cap));
+        assert_eq!(retry_after_delay(&future), Some(cap));
+        assert_eq!(
+            retry_after_delay("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after_delay("unknown"), None);
     }
 }

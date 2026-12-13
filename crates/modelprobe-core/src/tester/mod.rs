@@ -12,7 +12,7 @@ pub mod protocols;
 pub mod provider_tier;
 pub mod runner;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::str::FromStr;
 
@@ -37,9 +37,9 @@ pub use parser::{
 };
 pub use protocols::{
     build_catalog_http_client, build_tester_http_client, build_tester_http_client_with_proxy,
-    chat_stream, detect_endpoint, probe_model, scrub_proxy_url, test_proxy_connectivity,
-    validate_proxy_config, ChatStreamRequest, DetectEndpointRequest, ProbeModelRequest,
-    ProxyTestOutcome,
+    chat_stream, detect_endpoint, discover_endpoint, probe_model, scrub_proxy_url,
+    test_proxy_connectivity, validate_proxy_config, ChatStreamRequest, DetectEndpointRequest,
+    ProbeModelRequest, ProxyTestOutcome,
 };
 pub use provider_tier::{
     format_u64_commas, infer_anthropic_tier_from_result, infer_openai_tier_from_result,
@@ -48,7 +48,8 @@ pub use provider_tier::{
     ProviderTierKind, ProviderTierWarning, TierProvider,
 };
 pub use runner::{
-    run_probe_batch, BatchProbeOptions, NoopProbeProgressObserver, ProbeProgressObserver,
+    run_probe_batch, run_probe_batch_with_protocols, BatchProbeOptions, NoopProbeProgressObserver,
+    ProbeProgressObserver,
 };
 
 /// Wrapper for API keys in memory whose `Debug` and `Display` implementations
@@ -432,6 +433,18 @@ pub struct DetectedEndpoint {
     pub warnings: Vec<String>,
 }
 
+impl DetectedEndpoint {
+    /// In Auto, keep the endpoint default whenever the model accepts it.
+    /// Only a model's own advertised alternatives can override the default.
+    pub fn model_protocol_overrides(&self) -> HashMap<String, ProtocolKind> {
+        self.models
+            .iter()
+            .filter(|m| !m.supported_protocols.contains(&self.preferred_protocol))
+            .filter_map(|m| Some((m.id.clone(), *m.supported_protocols.first()?)))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveProbeOutcome {
@@ -446,6 +459,16 @@ pub struct ActiveProbeOutcome {
 pub enum ProbeModelStatus {
     Passed,
     Failed,
+}
+
+/// Earlier primary attempts only. Missing usage stays unknown, never inferred
+/// from the final reply or from the separate active capability probes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeRetryUsage {
+    pub count: u32,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -478,6 +501,8 @@ pub struct ProbeModelResult {
     pub error_category: Option<ProbeErrorCategory>,
     pub error_detail: Option<String>,
     pub suggested_protocol: Option<ProtocolKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_usage: Option<ProbeRetryUsage>,
     pub active_probes: Vec<ActiveProbeOutcome>,
     pub response_headers: BTreeMap<String, String>,
     #[serde(default)]
@@ -656,6 +681,8 @@ pub struct ErrorCategoryCount {
 #[serde(rename_all = "camelCase")]
 pub struct ModelProbeRecord {
     pub run_id: String,
+    /// Stable row key within a run, including repeated probes of the same ID.
+    pub position: usize,
     pub host: String,
     pub base_url: String,
     pub vendor_hint: Option<String>,

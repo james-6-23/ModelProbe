@@ -189,6 +189,12 @@ export interface ProbeModelResult {
   cacheReadTokens?: number | null;
   /** Tokens billed at the cache-write rate (Anthropic cache creation). */
   cacheCreationTokens?: number | null;
+  /** Earlier primary attempts only. The final attempt's counts stay separate. */
+  retryUsage?: {
+    count: number;
+    inputTokens: number | null;
+    outputTokens: number | null;
+  };
   tokensPerSec: number | null;
   replyPreview: string | null;
   fullReply: string | null;
@@ -320,6 +326,7 @@ export interface ProbeHistoryPage {
  */
 export interface ModelProbeRecord {
   runId: string;
+  position: number;
   host: string;
   baseUrl: string;
   vendorHint: string | null;
@@ -394,6 +401,8 @@ export type TesterParseInputArgs = {
 };
 
 export type TesterDetectEndpointArgs = {
+  /** Optional Tauri channel. Without it the response includes the balance. */
+  onBalance?: (endpoint: DetectedEndpoint, balance: BalanceSnapshot) => void;
   baseUrl: string;
   rawUrlMode: boolean;
   auth: EndpointAuth;
@@ -409,6 +418,8 @@ export type TesterProbeModelsArgs = {
   rawUrlMode: boolean;
   auth: EndpointAuth;
   protocol: ProtocolKind;
+  /** Auto mode only. Models absent from this map use the batch protocol. */
+  modelProtocols?: Record<string, ProtocolKind>;
   models: string[];
   profile: ProbeProfile;
   customPrompt: string | null;

@@ -97,6 +97,23 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE probe_runs ADD COLUMN client_identity TEXT;
     "#,
+    // v3 — a covering index for history. Virtual columns leave large exchange
+    // rows untouched, and an older writer still populates the index. Guard
+    // malformed legacy JSON so one unreadable result cannot prevent startup.
+    r#"
+    ALTER TABLE probe_run_models ADD COLUMN result_protocol TEXT AS
+        (CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.protocol') END);
+    ALTER TABLE probe_run_models ADD COLUMN error_category TEXT AS
+        (CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.errorCategory') END);
+    ALTER TABLE probe_run_models ADD COLUMN error_detail TEXT AS
+        (CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.errorDetail') END);
+    ALTER TABLE probe_run_models ADD COLUMN returned_model TEXT AS
+        (CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.returnedModel') END);
+    ALTER TABLE probe_run_models ADD COLUMN http_status TEXT AS
+        (CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.httpStatus') END);
+    CREATE INDEX idx_probe_run_models_summary ON probe_run_models
+        (run_id, position, result_protocol, model_id, error_category, error_detail, returned_model, http_status);
+    "#,
 ];
 
 /// Create the database file as 0600 *before* SQLite opens it, so there is no
@@ -741,6 +758,47 @@ mod tests {
                 "{foreign} must not receive the preset key"
             );
         }
+    }
+
+    #[test]
+    fn history_index_upgrades_v2_without_rewriting_or_rejecting_old_rows() {
+        let dir = tempdir();
+        let path = dir.join("upgrade.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..2] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            r#"PRAGMA user_version=2;
+            INSERT INTO probe_runs (id,host,base_url,protocol,models_total,models_passed,models_failed,summary_json,created_at)
+            VALUES ('old','old.example','https://old.example','openaiChat',2,0,2,'{}','2025-01-01T00:00:00.000000000Z'),
+                   ('bad','bad.example','https://bad.example','openaiChat',0,0,0,'broken','2025-01-02T00:00:00.000000000Z');
+            INSERT INTO probe_run_models(run_id,position,model_id,status,result_json)
+            VALUES ('old',0,'a','failed','{"modelId":"a","status":"failed","protocol":"openaiResponses","totalMs":1,"modelMismatch":false,"repetitionWarning":false,"activeProbes":[],"responseHeaders":{},"httpStatus":429,"errorCategory":"rateLimited","errorDetail":"quota reached","returnedModel":"remote-test"}'),
+                   ('old',1,'b','failed','incomplete');"#,
+        ).unwrap();
+        drop(conn);
+
+        let store = Store::open(&path).unwrap();
+        let query = crate::tester::ProbeHistoryQuery {
+            search: Some("429 remote-test quota rateLimited".into()),
+            ..Default::default()
+        };
+        let runs = store.query_probe_runs(&query).unwrap();
+        assert_eq!(runs.total, 1);
+        assert_eq!(runs.available_error_categories[0].runs, 1);
+        let ledger = store.query_model_records(&Default::default()).unwrap();
+        assert_eq!(ledger.total, 1);
+        assert_eq!(ledger.records[0].protocol, ProtocolKind::OpenAiResponses);
+        let raw: String = store
+            .reader()
+            .query_row(
+                "SELECT result_json FROM probe_run_models WHERE run_id='old' AND position=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw, "incomplete");
     }
 
     #[test]

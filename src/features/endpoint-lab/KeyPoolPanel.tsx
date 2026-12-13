@@ -58,6 +58,8 @@ import {
   parseEndpointInput,
 } from '@/lib/tester/parser';
 import { copyFullKeyViaBackend } from '@/lib/tester/clientSnippets';
+import { modelProtocolOverrides } from '@/lib/tester/protocols';
+import { newProbeRunId } from '@/lib/tester/runId';
 import {
   benchmarkPickerCandidates,
   pickBenchmarkModel,
@@ -115,6 +117,7 @@ interface KeyPoolPanelProps {
   baseUrl: string;
   rawUrlMode: boolean;
   protocol: ProtocolKind;
+  autoProtocol: boolean;
   vendorHint: string | null;
   clientIdentity?: string | null;
   apiKeys: string[];
@@ -242,6 +245,7 @@ export function KeyPoolPanel({
   baseUrl,
   rawUrlMode,
   protocol,
+  autoProtocol,
   vendorHint,
   clientIdentity,
   apiKeys,
@@ -273,7 +277,19 @@ export function KeyPoolPanel({
     done: number;
     total: number;
   } | null>(null);
-  const abortRef = useRef(false);
+  // The set also identifies this batch. Restarting cannot reactivate old workers.
+  const batchRef = useRef<Set<string> | null>(null);
+  const cancelBatch = useCallback(() => {
+    const batch = batchRef.current;
+    batchRef.current = null;
+    if (!batch) return;
+    for (const runId of batch) {
+      void getIpc()
+        .testerCancelProbe({ runId })
+        .catch(() => {});
+    }
+  }, []);
+  useEffect(() => cancelBatch, [cancelBatch]);
 
   // Auto-openappend box if user clicked `+Keys` when there's only 0 or 1 key
   useEffect(() => {
@@ -358,7 +374,7 @@ export function KeyPoolPanel({
   }, [availableModels, benchmarkModel]);
 
   const probeSingleKey = useCallback(
-    async (key: string): Promise<KeyProbeEntry> => {
+    async (key: string, batch: Set<string>): Promise<KeyProbeEntry | null> => {
       const started = performance.now();
       const ipc = getIpc();
       const langCode: Language = i18n.language.startsWith('zh')
@@ -410,8 +426,11 @@ export function KeyPoolPanel({
           clientIdentity: effectiveClientIdentity,
         });
 
+        if (batchRef.current !== batch) return null;
         const resolvedBaseUrl = det.normalizedBaseUrl || baseUrl;
-        const resolvedProtocol = det.preferredProtocol ?? protocol;
+        const resolvedProtocol = autoProtocol
+          ? det.preferredProtocol
+          : protocol;
         const resolvedVendor = det.vendorHint ?? vendorHint;
 
         // Check if balance explicitly reports 0 remaining quota
@@ -527,26 +546,34 @@ export function KeyPoolPanel({
                 availableModels.find((m) => !m.skipBatchByDefault)?.id ??
                 FALLBACK_PING_MODEL[resolvedProtocol]);
 
-        const probeOut = await ipc.testerProbeModels({
-          baseUrl: resolvedBaseUrl,
-          rawUrlMode: det.rawUrlMode,
-          auth: { kind: 'ephemeral', apiKey: key },
-          protocol: resolvedProtocol,
-          models: [targetModel],
-          profile: probeProfile,
-          customPrompt:
-            probeProfile !== 'ping' && customPrompt.trim()
-              ? customPrompt.trim()
-              : null,
-          concurrency: 1,
-          language: langCode,
-          activeCapabilities: probeProfile === 'deep' ? deepCapabilities : [],
-          clientIdentity: effectiveClientIdentity,
-          presetId: null,
-          vendorHint: resolvedVendor,
-          balance: det.balance,
-          saveHistory: true,
-        });
+        const runId = newProbeRunId();
+        batch.add(runId);
+        const probeOut = await ipc
+          .testerProbeModels({
+            runId,
+            baseUrl: resolvedBaseUrl,
+            rawUrlMode: det.rawUrlMode,
+            auth: { kind: 'ephemeral', apiKey: key },
+            protocol: autoProtocol
+              ? (modelProtocolOverrides(det).get(targetModel) ??
+                resolvedProtocol)
+              : protocol,
+            models: [targetModel],
+            profile: probeProfile,
+            customPrompt:
+              probeProfile !== 'ping' && customPrompt.trim()
+                ? customPrompt.trim()
+                : null,
+            concurrency: 1,
+            language: langCode,
+            activeCapabilities: probeProfile === 'deep' ? deepCapabilities : [],
+            clientIdentity: effectiveClientIdentity,
+            presetId: null,
+            vendorHint: resolvedVendor,
+            balance: det.balance,
+            saveHistory: true,
+          })
+          .finally(() => batch.delete(runId));
 
         const first = probeOut.results[0] ?? null;
         const providerTier = first
@@ -589,6 +616,7 @@ export function KeyPoolPanel({
           historyId: probeOut.historyId,
         };
       } catch (err) {
+        if (batchRef.current !== batch) return null;
         const msg = err instanceof Error ? err.message : String(err);
         const cls = classifyFailure(null, null, msg);
         const latencyMs = Math.round(performance.now() - started);
@@ -624,6 +652,7 @@ export function KeyPoolPanel({
       }
     },
     [
+      autoProtocol,
       availableModels,
       baseUrl,
       benchmarkModel,
@@ -641,8 +670,9 @@ export function KeyPoolPanel({
   );
 
   const runPoolProbe = async (targetKeys: string[]) => {
-    if (!baseUrl.trim() || targetKeys.length === 0 || running) return;
-    abortRef.current = false;
+    if (!baseUrl.trim() || targetKeys.length === 0 || batchRef.current) return;
+    const batch = new Set<string>();
+    batchRef.current = batch;
     setRunning(true);
     setProgress({ done: 0, total: targetKeys.length });
     setEntries((prev) => {
@@ -669,15 +699,16 @@ export function KeyPoolPanel({
     const recordedIds: string[] = [];
 
     const workerLoop = async () => {
-      while (!abortRef.current) {
+      while (batchRef.current === batch) {
         const idx = cursor++;
         if (idx >= targetKeys.length) break;
         const key = targetKeys[idx]!;
-        const res = await probeSingleKey(key);
+        const res = await probeSingleKey(key, batch);
+        if (!res) break;
         if (res.historyId) {
           recordedIds.push(res.historyId);
         }
-        if (abortRef.current) break;
+        if (batchRef.current !== batch) break;
         completed += 1;
         setEntries((prev) => ({ ...prev, [key]: res }));
         setProgress({ done: completed, total: targetKeys.length });
@@ -685,6 +716,11 @@ export function KeyPoolPanel({
     };
 
     await Promise.all(Array.from({ length: workers }, () => workerLoop()));
+    if (batchRef.current !== batch) {
+      if (recordedIds.length > 0) void invalidateHistory();
+      return;
+    }
+    batchRef.current = null;
     setRunning(false);
     setProgress(null);
 
@@ -703,7 +739,14 @@ export function KeyPoolPanel({
   };
 
   const handleStop = () => {
-    abortRef.current = true;
+    cancelBatch();
+    setEntries((prev) => {
+      const next = { ...prev };
+      for (const [key, entry] of Object.entries(prev)) {
+        if (entry.status === 'testing') delete next[key];
+      }
+      return next;
+    });
     setRunning(false);
     setProgress(null);
   };
