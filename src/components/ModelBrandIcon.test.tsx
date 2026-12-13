@@ -1,8 +1,16 @@
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { matchModelIcon, ModelBrandIcon } from './ModelBrandIcon';
 
 describe('matchModelIcon', () => {
+  it('preserves Lobe titles and priority for overlapping model names', () => {
+    expect(matchModelIcon('glm-4v-plus')?.id).toBe('glm-v');
+    expect(matchModelIcon('glm-4.7')?.id).toBe('z-ai');
+    expect(matchModelIcon('gemini-3-pro-image-preview')?.id).toBe('nanobanana');
+    expect(matchModelIcon('gemini-3-pro')?.id).toBe('gemini');
+    expect(matchModelIcon('anthropic/claude-sonnet-4-5')?.id).toBe('claude');
+  });
+
   it('matches GLM / Z.ai / ChatGLM / GLM-V model families', () => {
     expect(matchModelIcon('glm-4.7')).not.toBeNull();
     expect(matchModelIcon('glm-4.5-air')).not.toBeNull();
@@ -60,6 +68,27 @@ describe('matchModelIcon', () => {
 });
 
 describe('ModelBrandIcon', () => {
+  it('renders common marks immediately while a large SVG loads in place', async () => {
+    const { container } = render(
+      <>
+        <ModelBrandIcon modelId="gpt-4o" size={16} />
+        <ModelBrandIcon modelId="dolphin-2.9" size={16} />
+      </>,
+    );
+    expect(
+      container.querySelector('[data-model-icon="openai"] svg title'),
+    ).toHaveTextContent('OpenAI');
+    const large = container.querySelector('[data-model-icon="dolphin"]')!;
+    expect(large.querySelector('svg.lucide-cpu')).toHaveAttribute(
+      'width',
+      '16',
+    );
+    await waitFor(() =>
+      expect(large.querySelector('svg title')).toHaveTextContent('Dolphin'),
+    );
+    expect(large.querySelector('svg')).toHaveAttribute('width', '16');
+  });
+
   it('renders an SVG brand icon for GLM models', () => {
     const { container } = render(
       <ModelBrandIcon modelId="glm-4.7" size={14} />,

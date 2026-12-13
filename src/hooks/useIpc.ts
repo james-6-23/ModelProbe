@@ -5,6 +5,7 @@
  */
 
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -13,7 +14,6 @@ import {
 } from '@tanstack/react-query';
 import { getIpc } from '@/lib/ipc';
 import type {
-  ModelRecordPage,
   ProbeHistoryPage,
   ProbeHistoryQuery,
   ProbeRunDetail,
@@ -26,6 +26,8 @@ export const queryKeys = {
   probeHistoryAll: ['probeHistory'] as const,
   probeHistory: (query: ProbeHistoryQuery) =>
     ['probeHistory', 'page', query] as const,
+  probeHistoryPages: (query: ProbeHistoryQuery) =>
+    ['probeHistory', 'pages', query] as const,
   /** Per-model ledger for the history "model view". */
   modelRecords: (query: ProbeHistoryQuery) =>
     ['probeHistory', 'modelRecords', query] as const,
@@ -71,13 +73,36 @@ export function useProbeHistory(
   });
 }
 
-/** The per-model verification ledger (history "model view"). */
+/** Infinite lists use separate cache keys from the single settings summary. */
+export function useProbeHistoryPages(query: ProbeHistoryQuery) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.probeHistoryPages(query),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      getIpc().testerHistoryQuery({ ...query, offset: pageParam }),
+    getNextPageParam: (last, _pages, offset) => {
+      const next = offset + last.items.length;
+      return next > offset && next < last.total ? next : undefined;
+    },
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** The per-model ledger has its own page boundaries and is queried on demand. */
 export function useModelProbeRecords(
   query: ProbeHistoryQuery,
-): UseQueryResult<ModelRecordPage> {
-  return useQuery({
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
     queryKey: queryKeys.modelRecords(query),
-    queryFn: () => getIpc().testerHistoryModelRecords(query),
+    enabled,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      getIpc().testerHistoryModelRecords({ ...query, offset: pageParam }),
+    getNextPageParam: (last, _pages, offset) => {
+      const next = offset + last.records.length;
+      return next > offset && next < last.total ? next : undefined;
+    },
     placeholderData: (prev) => prev,
   });
 }

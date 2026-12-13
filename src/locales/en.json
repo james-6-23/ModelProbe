@@ -251,6 +251,7 @@
     "protocol": {
       "aria": "Endpoint protocol",
       "auto": "Auto",
+      "perModel": "Per model",
       "openaiChat": "OpenAI Chat",
       "openaiResponses": "Responses",
       "anthropicMessages": "Messages",
@@ -440,6 +441,7 @@
       "returnedModel": "Returned model",
       "latency": "Latency",
       "tokens": "Tokens & speed",
+      "retryUsage": "Prior attempts ({{count}})",
       "testRequest": "Test request",
       "fullReply": "Full reply",
       "errorDetail": "Error detail",

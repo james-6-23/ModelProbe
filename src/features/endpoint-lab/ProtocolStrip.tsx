@@ -1,6 +1,6 @@
-import Claude from '@lobehub/icons/es/Claude';
-import Gemini from '@lobehub/icons/es/Gemini';
-import OpenAI from '@lobehub/icons/es/OpenAI';
+import Claude from '@lobehub/icons/es/Claude/components/Color';
+import Gemini from '@lobehub/icons/es/Gemini/components/Color';
+import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono';
 import { Sparkles, Zap } from 'lucide-react';
 import {
   Tooltip,
@@ -22,6 +22,7 @@ import {
 
 interface ProtocolStripProps {
   selected: ProtocolSelection;
+  perModel?: boolean;
   effectiveProtocol: ProtocolKind;
   detections: ProtocolDetection[];
   onSelect: (next: ProtocolSelection) => void;
@@ -35,9 +36,9 @@ function ProtocolIcon({ protocol }: { protocol: ProtocolKind }) {
     case 'openaiResponses':
       return <OpenAI size={13} />;
     case 'anthropicMessages':
-      return <Claude.Color size={13} />;
+      return <Claude size={13} />;
     case 'geminiNative':
-      return <Gemini.Color size={13} />;
+      return <Gemini size={13} />;
   }
 }
 
@@ -77,6 +78,7 @@ function endpointPathTail(url: string): string {
 
 export function ProtocolStrip({
   selected,
+  perModel,
   effectiveProtocol,
   detections,
   onSelect,
@@ -108,7 +110,9 @@ export function ProtocolStrip({
           <span>{t('lab.protocol.auto')}</span>
           {selected === 'auto' && (
             <span className="rounded bg-primary/15 px-1.5 py-px font-mono text-[10px] font-medium text-primary">
-              {t(protocolShortLabelKey(effectiveProtocol))}
+              {perModel
+                ? t('lab.protocol.perModel')
+                : t(protocolShortLabelKey(effectiveProtocol))}
             </span>
           )}
         </button>

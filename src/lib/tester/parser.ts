@@ -192,7 +192,7 @@ const KEY_LINE_LABELS = new Set([
 ]);
 
 const WRAPPED_KEY_LINE_RE =
-  /^(?:.*?(?:key|api[_-]?key|token|secret|密钥|令牌)\s*:\s*|.*?\b)?(?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]*$/i;
+  /^(?:.*?(?:key|api[_-]?key|token|secret|密钥|令牌)\s*:\s*|.*?\b)?(?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|AQ\.|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]*$/i;
 
 const WRAPPED_LABELED_CUSTOM_KEY_RE =
   /^(?:.*?(?:key|api[_-]?key|token|secret|密钥|令牌)\s*:\s*)([a-z][a-z0-9]{1,11}[_-][A-Za-z0-9._-]{0,12})$/i;
@@ -212,7 +212,7 @@ const HEADER_OR_ENV_KEY_PATTERNS: readonly RegExp[] = [
 ];
 
 const STANDALONE_KEY_RE =
-  /(^|[^A-Za-z0-9_-])((?:sk-[A-Za-z0-9._-]{12,})|(?:AIza[A-Za-z0-9_-]{20,})|(?:nvapi-[A-Za-z0-9_-]{16,})|(?:xai-[A-Za-z0-9_-]{16,})|(?:gsk_[A-Za-z0-9]{16,})|(?:hf_[A-Za-z0-9]{16,}))(?=$|[^A-Za-z0-9._-])/g;
+  /(^|[^A-Za-z0-9_-])((?:sk-[A-Za-z0-9._-]{12,})|(?:AIza[A-Za-z0-9_-]{20,})|(?:AQ\.[A-Za-z0-9_-]{20,})|(?:nvapi-[A-Za-z0-9_-]{16,})|(?:xai-[A-Za-z0-9_-]{16,})|(?:gsk_[A-Za-z0-9]{16,})|(?:hf_[A-Za-z0-9]{16,}))(?=$|[^A-Za-z0-9._-])/g;
 
 const PREFIXED_CUSTOM_KEY_RE =
   /^([A-Za-z][A-Za-z0-9]{1,11})(?:[_-](?:v\d+|live|test|prod|dev|api|key|proj|org|svc|pub|sec))?[_-]([A-Za-z0-9._-]{16,})$/;
@@ -525,6 +525,7 @@ export function looksLikeApiKeyToken(
   if (!cleaned || isPlaceholderKey(cleaned)) return false;
   if (/^sk-[A-Za-z0-9._-]{12,}$/.test(cleaned)) return true;
   if (/^AIza[A-Za-z0-9_-]{20,}$/.test(cleaned)) return true;
+  if (/^AQ\.[A-Za-z0-9_-]{20,}$/.test(cleaned)) return true;
   if (/^(?:nvapi-|xai-)[A-Za-z0-9_-]{16,}$/.test(cleaned)) return true;
   if (/^(?:gsk_|hf_)[A-Za-z0-9]{16,}$/.test(cleaned)) return true;
   if (looksLikePrefixedHighEntropyKey(cleaned)) return true;
@@ -575,7 +576,7 @@ function preprocessLines(raw: string): string[] {
           CONTINUATION_TOKEN_RE.test(candidate) &&
           !candidate.includes(':') &&
           !/^https?:\/\//i.test(candidate) &&
-          !/^(?:sk-|AIza|gsk_|xai-|nvapi-|hf_)/i.test(candidate) &&
+          !/^(?:sk-|AIza|AQ\.|gsk_|xai-|nvapi-|hf_)/i.test(candidate) &&
           !looksLikePrefixedHighEntropyKey(candidate) &&
           !(isCustomWrapped && looksLikeModelPrefix(candidate))
         ) {
@@ -662,7 +663,7 @@ function extractApiKeys(lines: string[], hasUrl: boolean): string[] {
     const labeled = extractLabeledKeyFromLine(line);
     if (labeled) pushKey(labeled);
 
-    // 3) Standalone known-prefix tokens (`sk-`, `AIza`, `nvapi-`, `xai-`, `gsk_`, `hf_`)
+    // 3) Standalone known-prefix tokens (`sk-`, `AIza`, `AQ.`, `nvapi-`, `xai-`, `gsk_`, `hf_`)
     STANDALONE_KEY_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = STANDALONE_KEY_RE.exec(line)) !== null) {
@@ -788,7 +789,7 @@ function inferProtocolFallback(
   if (
     lowerText.includes('x-goog-api-key') ||
     /\b(?:gemini|google)_api_key\b/i.test(text) ||
-    apiKeys.some((k) => k.startsWith('AIza')) ||
+    apiKeys.some((k) => k.startsWith('AIza') || k.startsWith('AQ.')) ||
     lowerUrl.includes('generativelanguage.googleapis.com')
   ) {
     return 'geminiNative';
@@ -998,7 +999,7 @@ export function detectMaskedKeyTokens(rawText: string): string[] {
 
   // 1) Prefix-recognizable tokens containing ellipsis, bullets, or asterisks
   const prefixMaskedRe =
-    /\b((?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]{0,32}(?:…|\.{2,}|\*{2,}|•{2,})[A-Za-z0-9._*-]{0,24})/g;
+    /\b((?:sk-(?:ant-|proj-|svcacct-|or-v1-)?|AIza|AQ\.|gsk_|xai-|nvapi-|hf_)[A-Za-z0-9._-]{0,32}(?:…|\.{2,}|\*{2,}|•{2,})[A-Za-z0-9._*-]{0,24})/g;
   let m: RegExpExecArray | null;
   while ((m = prefixMaskedRe.exec(rawText)) !== null) {
     const tok = stripOuterQuotesAndPunct(m[1] ?? '');

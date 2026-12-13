@@ -154,7 +154,7 @@ modelprobe test http://127.0.0.1:11434/v1
 | `<URL>` | *(required)* | Base URL (append `#` to disable automatic `/v1/...` path joining) |
 | `[KEY]` | `MODELPROBE_KEY` | Optional API key (omit for keyless local endpoints) |
 | `--models` | all chat models | Comma-separated model IDs to test |
-| `--protocol` | `auto` | `auto` · `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
+| `--protocol` | `auto` | Auto uses the protocols advertised for each model and defaults to the endpoint preference when unspecified. Choose a starting protocol for the entire batch with `openai-chat` · `openai-responses` · `anthropic` · `gemini` |
 | `--profile` | `identity` | `identity` · `ping` · `deep` · `custom` (pair with `--custom-prompt`) |
 | `--custom-prompt` | — | Custom prompt text when `--profile custom` is selected |
 | `--concurrency` | `3` | Bounded concurrent probes (`1..=8`) |

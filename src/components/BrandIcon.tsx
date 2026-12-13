@@ -1,42 +1,42 @@
-import AiHubMix from '@lobehub/icons/es/AiHubMix';
-import Antigravity from '@lobehub/icons/es/Antigravity';
-import Azure from '@lobehub/icons/es/Azure';
-import Bedrock from '@lobehub/icons/es/Bedrock';
-import Cerebras from '@lobehub/icons/es/Cerebras';
-import Claude from '@lobehub/icons/es/Claude';
-import Cloudflare from '@lobehub/icons/es/Cloudflare';
-import Cohere from '@lobehub/icons/es/Cohere';
-import DeepSeek from '@lobehub/icons/es/DeepSeek';
-import Fireworks from '@lobehub/icons/es/Fireworks';
-import Gemini from '@lobehub/icons/es/Gemini';
-import Grok from '@lobehub/icons/es/Grok';
-import Groq from '@lobehub/icons/es/Groq';
-import HuggingFace from '@lobehub/icons/es/HuggingFace';
-import Hunyuan from '@lobehub/icons/es/Hunyuan';
-import LmStudio from '@lobehub/icons/es/LmStudio';
-import LongCat from '@lobehub/icons/es/LongCat';
-import Minimax from '@lobehub/icons/es/Minimax';
-import Mistral from '@lobehub/icons/es/Mistral';
-import Moonshot from '@lobehub/icons/es/Moonshot';
-import NewAPI from '@lobehub/icons/es/NewAPI';
-import Nvidia from '@lobehub/icons/es/Nvidia';
-import Ollama from '@lobehub/icons/es/Ollama';
-import OpenAI from '@lobehub/icons/es/OpenAI';
-import OpenCode from '@lobehub/icons/es/OpenCode';
-import OpenRouter from '@lobehub/icons/es/OpenRouter';
-import Perplexity from '@lobehub/icons/es/Perplexity';
-import PPIO from '@lobehub/icons/es/PPIO';
-import Qwen from '@lobehub/icons/es/Qwen';
-import SiliconCloud from '@lobehub/icons/es/SiliconCloud';
-import Stepfun from '@lobehub/icons/es/Stepfun';
-import Together from '@lobehub/icons/es/Together';
-import VertexAI from '@lobehub/icons/es/VertexAI';
-import Vllm from '@lobehub/icons/es/Vllm';
-import Volcengine from '@lobehub/icons/es/Volcengine';
-import XiaomiMiMo from '@lobehub/icons/es/XiaomiMiMo';
-import ZAI from '@lobehub/icons/es/ZAI';
-import ZenMux from '@lobehub/icons/es/ZenMux';
-import Zhipu from '@lobehub/icons/es/Zhipu';
+import AiHubMix from '@lobehub/icons/es/AiHubMix/components/Color';
+import Antigravity from '@lobehub/icons/es/Antigravity/components/Color';
+import Azure from '@lobehub/icons/es/Azure/components/Color';
+import Bedrock from '@lobehub/icons/es/Bedrock/components/Color';
+import Cerebras from '@lobehub/icons/es/Cerebras/components/Color';
+import Claude from '@lobehub/icons/es/Claude/components/Color';
+import Cloudflare from '@lobehub/icons/es/Cloudflare/components/Color';
+import Cohere from '@lobehub/icons/es/Cohere/components/Color';
+import DeepSeek from '@lobehub/icons/es/DeepSeek/components/Color';
+import Fireworks from '@lobehub/icons/es/Fireworks/components/Color';
+import Gemini from '@lobehub/icons/es/Gemini/components/Color';
+import Grok from '@lobehub/icons/es/Grok/components/Mono';
+import Groq from '@lobehub/icons/es/Groq/components/Mono';
+import HuggingFace from '@lobehub/icons/es/HuggingFace/components/Color';
+import Hunyuan from '@lobehub/icons/es/Hunyuan/components/Color';
+import LmStudio from '@lobehub/icons/es/LmStudio/components/Mono';
+import LongCat from '@lobehub/icons/es/LongCat/components/Color';
+import Minimax from '@lobehub/icons/es/Minimax/components/Color';
+import Mistral from '@lobehub/icons/es/Mistral/components/Color';
+import Moonshot from '@lobehub/icons/es/Moonshot/components/Mono';
+import NewAPI from '@lobehub/icons/es/NewAPI/components/Color';
+import Nvidia from '@lobehub/icons/es/Nvidia/components/Color';
+import Ollama from '@lobehub/icons/es/Ollama/components/Mono';
+import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono';
+import OpenCode from '@lobehub/icons/es/OpenCode/components/Mono';
+import OpenRouter from '@lobehub/icons/es/OpenRouter/components/Mono';
+import Perplexity from '@lobehub/icons/es/Perplexity/components/Color';
+import PPIO from '@lobehub/icons/es/PPIO/components/Color';
+import Qwen from '@lobehub/icons/es/Qwen/components/Color';
+import SiliconCloud from '@lobehub/icons/es/SiliconCloud/components/Color';
+import Stepfun from '@lobehub/icons/es/Stepfun/components/Mono';
+import Together from '@lobehub/icons/es/Together/components/Color';
+import VertexAI from '@lobehub/icons/es/VertexAI/components/Color';
+import Vllm from '@lobehub/icons/es/Vllm/components/Color';
+import Volcengine from '@lobehub/icons/es/Volcengine/components/Color';
+import XiaomiMiMo from '@lobehub/icons/es/XiaomiMiMo/components/Mono';
+import ZAI from '@lobehub/icons/es/ZAI/components/Mono';
+import ZenMux from '@lobehub/icons/es/ZenMux/components/Mono';
+import Zhipu from '@lobehub/icons/es/Zhipu/components/Color';
 import type { ProviderIconId } from '@/lib/tester/providerCatalog';
 import { cn } from '@/lib/utils';
 
@@ -176,6 +176,51 @@ export function matchVendorIconId(
   return null;
 }
 
+const BRAND_MARKS = {
+  openai: OpenAI,
+  claude: Claude,
+  gemini: Gemini,
+  openrouter: OpenRouter,
+  deepseek: DeepSeek,
+  grok: Grok,
+  groq: Groq,
+  nvidia: Nvidia,
+  minimax: Minimax,
+  cerebras: Cerebras,
+  zai: ZAI,
+  opencode: OpenCode,
+  siliconflow: SiliconCloud,
+  newapi: NewAPI,
+  qwen: Qwen,
+  mistral: Mistral,
+  huggingface: HuggingFace,
+  moonshot: Moonshot,
+  zhipu: Zhipu,
+  ollama: Ollama,
+  antigravity: Antigravity,
+  longcat: LongCat,
+  volcengine: Volcengine,
+  together: Together,
+  fireworks: Fireworks,
+  perplexity: Perplexity,
+  cohere: Cohere,
+  vertex: VertexAI,
+  bedrock: Bedrock,
+  azure: Azure,
+  cloudflare: Cloudflare,
+  lmstudio: LmStudio,
+  vllm: Vllm,
+  zenmux: ZenMux,
+  aihubmix: AiHubMix,
+  ppio: PPIO,
+  hunyuan: Hunyuan,
+  stepfun: Stepfun,
+  xiaomi: XiaomiMiMo,
+} satisfies Record<
+  BrandIconId,
+  React.ComponentType<{ size?: number | string }>
+>;
+
 export function BrandIcon({
   icon,
   size = 15,
@@ -185,7 +230,8 @@ export function BrandIcon({
   size?: number;
   className?: string;
 }) {
-  const wrap = (node: React.ReactNode) => (
+  const Mark = BRAND_MARKS[icon];
+  return (
     <span
       aria-hidden="true"
       data-brand-icon={icon}
@@ -194,88 +240,7 @@ export function BrandIcon({
         className,
       )}
     >
-      {node}
+      <Mark size={size} />
     </span>
   );
-
-  switch (icon) {
-    case 'openai':
-      return wrap(<OpenAI size={size} />);
-    case 'claude':
-      return wrap(<Claude.Color size={size} />);
-    case 'gemini':
-      return wrap(<Gemini.Color size={size} />);
-    case 'openrouter':
-      return wrap(<OpenRouter size={size} />);
-    case 'deepseek':
-      return wrap(<DeepSeek.Color size={size} />);
-    case 'grok':
-      return wrap(<Grok size={size} />);
-    case 'groq':
-      return wrap(<Groq size={size} />);
-    case 'nvidia':
-      return wrap(<Nvidia.Color size={size} />);
-    case 'minimax':
-      return wrap(<Minimax.Color size={size} />);
-    case 'cerebras':
-      return wrap(<Cerebras.Color size={size} />);
-    case 'zai':
-      return wrap(<ZAI size={size} />);
-    case 'opencode':
-      return wrap(<OpenCode size={size} />);
-    case 'siliconflow':
-      return wrap(<SiliconCloud.Color size={size} />);
-    case 'newapi':
-      return wrap(<NewAPI.Color size={size} />);
-    case 'qwen':
-      return wrap(<Qwen.Color size={size} />);
-    case 'mistral':
-      return wrap(<Mistral.Color size={size} />);
-    case 'huggingface':
-      return wrap(<HuggingFace.Color size={size} />);
-    case 'moonshot':
-      return wrap(<Moonshot size={size} />);
-    case 'zhipu':
-      return wrap(<Zhipu.Color size={size} />);
-    case 'ollama':
-      return wrap(<Ollama size={size} />);
-    case 'antigravity':
-      return wrap(<Antigravity.Color size={size} />);
-    case 'longcat':
-      return wrap(<LongCat.Color size={size} />);
-    case 'volcengine':
-      return wrap(<Volcengine.Color size={size} />);
-    case 'together':
-      return wrap(<Together.Color size={size} />);
-    case 'fireworks':
-      return wrap(<Fireworks.Color size={size} />);
-    case 'perplexity':
-      return wrap(<Perplexity.Color size={size} />);
-    case 'cohere':
-      return wrap(<Cohere.Color size={size} />);
-    case 'vertex':
-      return wrap(<VertexAI.Color size={size} />);
-    case 'bedrock':
-      return wrap(<Bedrock.Color size={size} />);
-    case 'azure':
-      return wrap(<Azure.Color size={size} />);
-    case 'cloudflare':
-      return wrap(<Cloudflare.Color size={size} />);
-    case 'lmstudio':
-      return wrap(<LmStudio size={size} />);
-    case 'vllm':
-      return wrap(<Vllm.Color size={size} />);
-    case 'zenmux':
-      return wrap(<ZenMux size={size} />);
-    case 'aihubmix':
-      return wrap(<AiHubMix.Color size={size} />);
-    case 'ppio':
-      return wrap(<PPIO.Color size={size} />);
-    case 'hunyuan':
-      return wrap(<Hunyuan.Color size={size} />);
-    case 'stepfun':
-      return wrap(<Stepfun size={size} />);
-    case 'xiaomi':
-      return wrap(<XiaomiMiMo size={size} />);
-  }
 }

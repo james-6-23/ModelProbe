@@ -150,13 +150,13 @@ fn search_clause(search: &str) -> (Option<String>, Vec<SqlValue>) {
                   OR IFNULL(client_identity, '') LIKE ? ESCAPE '\\'
                   OR EXISTS (SELECT 1 FROM endpoint_presets p
                              WHERE p.id = probe_runs.preset_id AND p.label LIKE ? ESCAPE '\\')
-                  OR EXISTS (SELECT 1 FROM probe_run_models m
+                  OR EXISTS (SELECT 1 FROM probe_run_models m INDEXED BY idx_probe_run_models_summary
                              WHERE m.run_id = probe_runs.id
                                AND (m.model_id LIKE ? ESCAPE '\\'
-                                    OR IFNULL(json_extract(m.result_json, '$.returnedModel'), '') LIKE ? ESCAPE '\\'
-                                    OR IFNULL(json_extract(m.result_json, '$.errorDetail'), '') LIKE ? ESCAPE '\\'
-                                    OR IFNULL(json_extract(m.result_json, '$.errorCategory'), '') LIKE ? ESCAPE '\\'
-                                    OR CAST(json_extract(m.result_json, '$.httpStatus') AS TEXT) = ?))
+                                    OR IFNULL(m.returned_model, '') LIKE ? ESCAPE '\\'
+                                    OR IFNULL(m.error_detail, '') LIKE ? ESCAPE '\\'
+                                    OR IFNULL(m.error_category, '') LIKE ? ESCAPE '\\'
+                                    OR m.http_status = ?))
                   OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
                       AND summary_json LIKE ? ESCAPE '\\'))",
             );
@@ -176,9 +176,7 @@ fn search_clause(search: &str) -> (Option<String>, Vec<SqlValue>) {
     }
 }
 
-/// Run-level WHERE clauses plus bind args, shared by the run page query and
-/// the model-ledger query (both filter on unqualified `probe_runs` columns,
-/// so the ledger joins `probe_runs` without an alias).
+/// Run-level WHERE clauses plus bind args for the run and model views.
 fn history_filter_clauses(query: &ProbeHistoryQuery) -> (String, Vec<SqlValue>) {
     let mut clauses: Vec<String> = Vec::new();
     let mut args: Vec<SqlValue> = Vec::new();
@@ -209,9 +207,9 @@ fn history_filter_clauses(query: &ProbeHistoryQuery) -> (String, Vec<SqlValue>) 
     }
     if let Some(category) = query.error_category.as_ref().and_then(wire_str) {
         clauses.push(
-            "(EXISTS (SELECT 1 FROM probe_run_models m
+            "(EXISTS (SELECT 1 FROM probe_run_models m INDEXED BY idx_probe_run_models_summary
                       WHERE m.run_id = probe_runs.id
-                        AND json_extract(m.result_json, '$.errorCategory') = ?)
+                        AND m.error_category = ?)
               OR (NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
                   AND summary_json LIKE ? ESCAPE '\\'))"
                 .into(),
@@ -262,28 +260,46 @@ fn slim_ledger_result(mut result: ProbeModelResult) -> ProbeModelResult {
     result
 }
 
+fn run_page(
+    conn: &rusqlite::Connection,
+    where_sql: &str,
+    mut args: Vec<SqlValue>,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<ProbeRunSummary>> {
+    args.push(SqlValue::Integer(limit.clamp(1, MAX_PAGE_SIZE) as i64));
+    args.push(SqlValue::Integer(offset.min(i64::MAX as usize) as i64));
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RUN_COLUMNS} FROM probe_runs {where_sql}
+         ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    ))?;
+    let rows = stmt.query_map(params_from_iter(args.iter()), row_to_probe_run)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 impl Store {
-    /// List recent Endpoint Lab probe runs, newest first.
+    /// Lab and tray only need recent runs, without archive-wide statistics.
     pub fn list_probe_runs(&self, limit: Option<usize>) -> Result<Vec<ProbeRunSummary>> {
-        Ok(self
-            .query_probe_runs(&ProbeHistoryQuery {
-                limit: Some(limit.unwrap_or(DEFAULT_PAGE_SIZE)),
-                ..ProbeHistoryQuery::default()
-            })?
-            .items)
+        run_page(
+            &self.reader(),
+            "",
+            vec![],
+            limit.unwrap_or(DEFAULT_PAGE_SIZE),
+            0,
+        )
     }
 
     /// Filtered, paged history plus aggregate totals for the whole filter.
     pub fn query_probe_runs(&self, query: &ProbeHistoryQuery) -> Result<ProbeHistoryPage> {
         let (where_sql, args) = history_filter_clauses(query);
-        let limit = query
-            .limit
-            .unwrap_or(DEFAULT_PAGE_SIZE)
-            .clamp(1, MAX_PAGE_SIZE);
+        let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
         let offset = query.offset.unwrap_or(0);
 
-        let conn = self.reader();
-        let stats = conn.query_row(
+        // Keep the count, page and filter options on a single WAL snapshot
+        // even if a background probe finishes between the reads.
+        let mut conn = self.reader();
+        let snapshot = conn.transaction()?;
+        let stats = snapshot.query_row(
             &format!(
                 "SELECT COUNT(*), IFNULL(SUM(models_total), 0), IFNULL(SUM(models_passed), 0),
                         IFNULL(SUM(models_failed), 0), IFNULL(SUM(models_mismatch), 0)
@@ -302,20 +318,14 @@ impl Store {
             },
         )?;
 
-        let mut page_args = args.clone();
-        page_args.push(SqlValue::Integer(limit as i64));
-        page_args.push(SqlValue::Integer(offset as i64));
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {RUN_COLUMNS} FROM probe_runs {where_sql}
-             ORDER BY created_at DESC, id DESC
-             LIMIT ? OFFSET ?"
-        ))?;
-        let items = stmt
-            .query_map(params_from_iter(page_args.iter()), row_to_probe_run)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-
-        let available_models = collect_available_history_models(&conn)?;
-        let available_error_categories = collect_error_category_counts(&conn)?;
+        let items = if offset < stats.runs {
+            run_page(&snapshot, &where_sql, args, limit, offset)?
+        } else {
+            vec![]
+        };
+        let available_models = collect_available_history_models(&snapshot)?;
+        let available_error_categories = collect_error_category_counts(&snapshot)?;
+        snapshot.commit()?;
 
         Ok(ProbeHistoryPage {
             items,
@@ -331,133 +341,101 @@ impl Store {
     /// run list uses. Runs without `probe_run_models` rows (pre-v11) fall
     /// back to their compact `summary_json`.
     pub fn query_model_records(&self, query: &ProbeHistoryQuery) -> Result<ModelRecordPage> {
-        let (where_sql, args) = history_filter_clauses(query);
+        // A mixed run can contain several actual protocols. Apply these three
+        // predicates to the same model row, not separate run-level EXISTS tests.
+        let (where_sql, mut args) = history_filter_clauses(&ProbeHistoryQuery {
+            protocol: None,
+            model: None,
+            error_category: None,
+            ..query.clone()
+        });
+        let mut filters = vec!["result_protocol IS NOT NULL"];
+        if let Some(model) = query
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            filters.push("model_id = ?");
+            args.push(SqlValue::Text(model.to_owned()));
+        }
+        if let Some(category) = query.error_category.as_ref().and_then(wire_str) {
+            filters.push("error_category = ?");
+            args.push(SqlValue::Text(category));
+        }
+        if let Some(protocol) = query.protocol {
+            filters.push("result_protocol = ?");
+            args.push(SqlValue::Text(protocol.as_wire_str().to_owned()));
+        }
+        let model_filter = filters.join(" AND ");
         let limit = query
             .limit
             .unwrap_or(DEFAULT_PAGE_SIZE)
             .clamp(1, MAX_PAGE_SIZE);
-        let offset = query.offset.unwrap_or(0);
+        let offset = query.offset.unwrap_or(0).min(i64::MAX as usize);
+        args.push(SqlValue::Integer(limit as i64));
+        args.push(SqlValue::Integer(offset as i64));
+
+        // Evaluate the (potentially expensive) free-text match once per run.
+        // Only lightweight keys enter the sort. Fetch heavy exchange JSON for
+        // the requested page, keeping totals even when the offset is past EOF.
         let conn = self.reader();
-
-        let model_filter = query
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let mut records: Vec<ModelProbeRecord> = Vec::new();
-
-        // Runs that carry per-model rows: filter the model at row level.
-        let mut ledger_args = args.clone();
-        let mut model_clause = String::new();
-        if let Some(model) = model_filter {
-            ledger_args.push(SqlValue::Text(model.to_owned()));
-            model_clause.push_str(" AND m.model_id = ?");
-        }
-        if let Some(category) = query.error_category.as_ref().and_then(wire_str) {
-            ledger_args.push(SqlValue::Text(category));
-            model_clause.push_str(" AND json_extract(m.result_json, '$.errorCategory') = ?");
-        }
         let mut stmt = conn.prepare(&format!(
-            "SELECT probe_runs.id, probe_runs.host, probe_runs.base_url, probe_runs.vendor_hint,
-                    probe_runs.protocol, probe_runs.created_at, m.result_json
-             FROM probe_run_models m JOIN probe_runs ON probe_runs.id = m.run_id
-             {where_sql}{model_clause}
-             ORDER BY probe_runs.created_at DESC, probe_runs.id DESC, m.position ASC"
+            "WITH runs AS MATERIALIZED (
+                SELECT id, created_at FROM probe_runs {where_sql}
+             ), entries AS (
+                SELECT r.id, r.created_at, m.position, m.model_id, m.error_category, m.result_protocol
+                FROM runs r
+                CROSS JOIN probe_run_models m INDEXED BY idx_probe_run_models_summary
+                WHERE m.run_id = r.id
+                UNION ALL
+                SELECT r.id, r.created_at, j.key, json_extract(j.value, '$.modelId'),
+                       json_extract(j.value, '$.errorCategory'), json_extract(j.value, '$.protocol')
+                FROM runs r JOIN probe_runs p ON p.id = r.id
+                CROSS JOIN json_each(CASE WHEN json_valid(p.summary_json) THEN p.summary_json END, '$.results') j
+                WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = r.id)
+                  AND j.type = 'object' AND typeof(j.key) = 'integer'
+             ), matches AS MATERIALIZED (
+                SELECT id, created_at, position FROM entries WHERE {model_filter}
+             ), page AS (
+                SELECT * FROM matches ORDER BY created_at DESC, id DESC, position LIMIT ? OFFSET ?
+             )
+             SELECT counts.total, page.id, p.host, p.base_url, p.vendor_hint, page.created_at,
+                    m.result_json, CASE WHEN m.run_id IS NULL AND page.id IS NOT NULL
+                       THEN json_extract(p.summary_json, '$.results[' || page.position || ']') END,
+                    page.position
+             FROM (SELECT COUNT(*) AS total FROM matches) counts
+             LEFT JOIN page ON true
+             LEFT JOIN probe_runs p ON p.id = page.id
+             LEFT JOIN probe_run_models m ON m.run_id = page.id AND m.position = page.position
+             ORDER BY page.created_at DESC, page.id DESC, page.position"
         ))?;
-        for row in stmt.query_map(params_from_iter(ledger_args.iter()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-            ))
-        })? {
-            let (run_id, host, base_url, vendor_hint, protocol_raw, created_at, result_json) = row?;
-            let protocol = ProtocolKind::from_str(&protocol_raw).map_err(Error::Config)?;
-            let Ok(result) = serde_json::from_str::<ProbeModelResult>(&result_json) else {
-                continue;
+        let mut rows = stmt.query(params_from_iter(args.iter()))?;
+        let mut total = 0;
+        let mut records = Vec::with_capacity(limit);
+        while let Some(row) = rows.next()? {
+            total = row.get(0)?;
+            let Some(run_id) = row.get::<_, Option<String>>(1)? else {
+                break;
             };
+            let parsed = match row.get::<_, Option<String>>(6)? {
+                Some(raw) => serde_json::from_str::<ProbeModelResult>(&raw),
+                None => serde_json::from_str::<LegacyModelSummary>(&row.get::<_, String>(7)?)
+                    .map(ProbeModelResult::from),
+            };
+            let Ok(result) = parsed else { continue };
             records.push(ModelProbeRecord {
                 run_id,
-                host,
-                base_url,
-                vendor_hint,
-                protocol,
-                created_at: decode_ts(&created_at)?,
+                position: row.get(8)?,
+                host: row.get(2)?,
+                base_url: row.get(3)?,
+                vendor_hint: row.get(4)?,
+                protocol: result.protocol,
+                created_at: decode_ts(&row.get::<_, String>(5)?)?,
                 result: slim_ledger_result(result),
             });
         }
-
-        // Pre-v11 runs only carry the compact summary_json.
-        let legacy_where = if where_sql.is_empty() {
-            "WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)"
-                .to_string()
-        } else {
-            format!(
-                "WHERE NOT EXISTS (SELECT 1 FROM probe_run_models m WHERE m.run_id = probe_runs.id)
-                 AND {}",
-                &where_sql["WHERE ".len()..]
-            )
-        };
-        let mut legacy_stmt = conn.prepare(&format!(
-            "SELECT probe_runs.id, probe_runs.host, probe_runs.base_url, probe_runs.vendor_hint,
-                    probe_runs.protocol, probe_runs.created_at, probe_runs.summary_json
-             FROM probe_runs
-             {legacy_where}
-             ORDER BY probe_runs.created_at DESC, probe_runs.id DESC"
-        ))?;
-        for row in legacy_stmt.query_map(params_from_iter(args.iter()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-            ))
-        })? {
-            let (run_id, host, base_url, vendor_hint, protocol_raw, created_at, summary_json) =
-                row?;
-            let protocol = ProtocolKind::from_str(&protocol_raw).map_err(Error::Config)?;
-            let created = decode_ts(&created_at)?;
-            for result in legacy_results_from_summary(&summary_json) {
-                if model_filter.is_some_and(|m| result.model_id != m)
-                    || query
-                        .error_category
-                        .is_some_and(|c| result.error_category != Some(c))
-                {
-                    continue;
-                }
-                records.push(ModelProbeRecord {
-                    run_id: run_id.clone(),
-                    host: host.clone(),
-                    base_url: base_url.clone(),
-                    vendor_hint: vendor_hint.clone(),
-                    protocol,
-                    created_at: created,
-                    result: slim_ledger_result(result),
-                });
-            }
-        }
-
-        // Stable sort: newest run first; within a run keep probe order.
-        records.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| b.run_id.cmp(&a.run_id))
-        });
-
-        let total = records.len();
-        let page: Vec<ModelProbeRecord> = records.into_iter().skip(offset).take(limit).collect();
-        Ok(ModelRecordPage {
-            records: page,
-            total,
-        })
+        Ok(ModelRecordPage { records, total })
     }
 
     /// One run with every recorded per-model result. Pre-v11 runs fall back
@@ -764,8 +742,8 @@ struct LegacySummaryDoc {
 /// Runs per error category across all history, most frequent first.
 fn collect_error_category_counts(conn: &rusqlite::Connection) -> Result<Vec<ErrorCategoryCount>> {
     let mut stmt = conn.prepare(
-        "SELECT json_extract(result_json, '$.errorCategory') AS c, COUNT(DISTINCT run_id)
-         FROM probe_run_models
+        "SELECT error_category AS c, COUNT(DISTINCT run_id)
+         FROM probe_run_models INDEXED BY idx_probe_run_models_summary
          WHERE c IS NOT NULL
          GROUP BY c
          ORDER BY 2 DESC, 1 ASC",
@@ -838,7 +816,13 @@ fn legacy_results_from_summary(summary_json: &str) -> Vec<ProbeModelResult> {
     };
     doc.results
         .into_iter()
-        .map(|m| ProbeModelResult {
+        .map(ProbeModelResult::from)
+        .collect()
+}
+
+impl From<LegacyModelSummary> for ProbeModelResult {
+    fn from(m: LegacyModelSummary) -> Self {
+        Self {
             model_id: m.model_id,
             protocol: m.protocol,
             status: m.status,
@@ -858,14 +842,15 @@ fn legacy_results_from_summary(summary_json: &str) -> Vec<ProbeModelResult> {
             error_category: m.error_category,
             error_detail: None,
             suggested_protocol: None,
+            retry_usage: None,
             active_probes: Vec::new(),
             response_headers: BTreeMap::new(),
             request_url: None,
             request_headers: BTreeMap::new(),
             request_body: None,
             response_body: None,
-        })
-        .collect()
+        }
+    }
 }
 
 fn row_to_probe_run(row: &Row<'_>) -> rusqlite::Result<ProbeRunSummary> {
@@ -955,6 +940,7 @@ mod tests {
             error_category: (!passed).then_some(ProbeErrorCategory::AuthInvalid),
             error_detail: (!passed).then(|| "invalid key".into()),
             suggested_protocol: None,
+            retry_usage: None,
             active_probes: vec![ActiveProbeOutcome {
                 capability: CapabilityKey::Tools,
                 passed,
@@ -1056,6 +1042,103 @@ mod tests {
             .unwrap();
         assert_eq!(paged.total, 3);
         assert_eq!(paged.records.len(), 2);
+    }
+
+    #[test]
+    fn history_pages_cross_the_500_row_boundary_in_both_views() {
+        let store = Store::open_in_memory().unwrap();
+        for i in 0..501 {
+            store
+                .insert_probe_run(run_input(
+                    "page.example",
+                    vec![result(&format!("model-{i}"), true, None)],
+                ))
+                .unwrap();
+        }
+        let mut ids = std::collections::HashSet::new();
+        for offset in (0..=500).step_by(50) {
+            let query = ProbeHistoryQuery {
+                offset: Some(offset),
+                limit: Some(50),
+                ..Default::default()
+            };
+            let runs = store.query_probe_runs(&query).unwrap();
+            let ledger = store.query_model_records(&query).unwrap();
+            assert_eq!((runs.total, ledger.total), (501, 501));
+            assert_eq!(runs.items.len(), (501 - offset).min(50));
+            assert_eq!(ledger.records.len(), runs.items.len());
+            for (run, record) in runs.items.iter().zip(ledger.records) {
+                assert_eq!(run.id, record.run_id);
+                assert!(ids.insert(record.run_id), "overlapping pages");
+            }
+        }
+        assert_eq!(ids.len(), 501);
+        assert_eq!(store.list_probe_runs(Some(8)).unwrap().len(), 8);
+        assert_eq!(
+            store.list_probe_runs(Some(999)).unwrap().len(),
+            MAX_PAGE_SIZE
+        );
+    }
+
+    #[test]
+    fn ledger_merges_legacy_and_mixed_protocol_rows_before_paging() {
+        let store = Store::open_in_memory().unwrap();
+        let mut alternate = result("alternate", false, None);
+        alternate.protocol = ProtocolKind::AnthropicMessages;
+        let recent = store
+            .insert_probe_run(run_input(
+                "mixed.example",
+                vec![result("chat", true, None), alternate],
+            ))
+            .unwrap();
+        let old = store.insert_probe_run(InsertProbeRunInput {
+            summary_json: serde_json::json!({"results": [
+                {"modelId": "legacy", "protocol": "anthropicMessages", "status": "failed", "errorCategory": "authInvalid"},
+                {"modelId": "second", "protocol": "openaiChat", "status": "passed"}
+            ]}).to_string(),
+            ..InsertProbeRunInput::basic("old.example", "https://old.example", ProtocolKind::OpenAiChat)
+        }).unwrap();
+        // Make chronology explicit, independent of timer precision or UUID ordering.
+        store
+            .lock()
+            .execute(
+                "UPDATE probe_runs SET created_at='2000-01-01T00:00:00.000000000Z' WHERE id=?",
+                [&old.id],
+            )
+            .unwrap();
+        let page = store
+            .query_model_records(&ProbeHistoryQuery {
+                offset: Some(1),
+                limit: Some(2),
+                search: Some("example".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.total, 4);
+        assert_eq!(page.records[0].run_id, recent.id);
+        assert_eq!(page.records[0].position, 1);
+        assert_eq!(page.records[0].result.model_id, "alternate");
+        assert_eq!(page.records[1].run_id, old.id);
+        assert_eq!(page.records[1].position, 0);
+        assert_eq!(page.records[1].result.model_id, "legacy");
+
+        let mut query = ProbeHistoryQuery {
+            protocol: Some(ProtocolKind::AnthropicMessages),
+            error_category: Some(ProbeErrorCategory::AuthInvalid),
+            ..Default::default()
+        };
+        let filtered = store.query_model_records(&query).unwrap();
+        assert_eq!(filtered.total, 2);
+        assert!(filtered
+            .records
+            .iter()
+            .all(|r| r.protocol == ProtocolKind::AnthropicMessages));
+        assert_eq!(store.query_probe_runs(&query).unwrap().total, 0);
+        query.model = Some("legacy".into());
+        query.offset = Some(1);
+        let past_end = store.query_model_records(&query).unwrap();
+        assert_eq!(past_end.total, 1);
+        assert!(past_end.records.is_empty());
     }
 
     #[test]

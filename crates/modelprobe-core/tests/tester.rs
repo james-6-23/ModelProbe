@@ -19,13 +19,13 @@ use bytes::Bytes;
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
 use modelprobe_core::tester::active_probes::RED_16X16_PNG_BASE64;
 use modelprobe_core::tester::{
-    build_tester_http_client, chat_stream, detect_endpoint, generate_image, generate_speech,
-    mask_api_key, parse_endpoint_input, probe_model, run_active_probes, run_probe_batch,
-    BatchProbeOptions, CapabilityKey, ChatMessage, ChatRole, ChatStreamEvent, ChatStreamRequest,
-    DetectEndpointRequest, EndpointAuth, GenerateImageRequest, GenerateSpeechRequest,
-    ParsedEndpointInput, ProbeErrorCategory, ProbeModelRequest, ProbeModelStatus, ProbeProfile,
-    ProbeProgressObserver, ProtocolDetectionStatus, ProtocolKind, SecretString, TesterProbePhase,
-    TesterProbeProgress, TtsOutputFormat,
+    build_tester_http_client, chat_stream, detect_endpoint, discover_endpoint, generate_image,
+    generate_speech, mask_api_key, parse_endpoint_input, probe_model, run_active_probes,
+    run_probe_batch, BatchProbeOptions, CapabilityKey, ChatMessage, ChatRole, ChatStreamEvent,
+    ChatStreamRequest, DetectEndpointRequest, EndpointAuth, GenerateImageRequest,
+    GenerateSpeechRequest, ParsedEndpointInput, ProbeErrorCategory, ProbeModelRequest,
+    ProbeModelStatus, ProbeProfile, ProbeProgressObserver, ProtocolDetectionStatus, ProtocolKind,
+    SecretString, TesterProbePhase, TesterProbeProgress, TtsOutputFormat,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -73,7 +73,7 @@ fn all_14_golden_parser_fixtures_pass() {
     ))
     .expect("read tester_parser_fixtures.json");
     let fixtures: Vec<Fixture> = serde_json::from_str(&raw).expect("parse fixture json");
-    assert_eq!(fixtures.len(), 23);
+    assert_eq!(fixtures.len(), 24);
 
     for f in fixtures {
         let actual = parse_endpoint_input(&f.input);
@@ -289,6 +289,7 @@ async fn openai_chat_404_auto_fallbacks_to_responses_and_sets_suggested_protocol
     assert_eq!(res.protocol, ProtocolKind::OpenAiResponses);
     assert_eq!(res.suggested_protocol, Some(ProtocolKind::OpenAiResponses));
     assert_eq!(res.full_reply.as_deref(), Some("Hello from Responses API"));
+    assert_eq!(res.retry_usage.as_ref().unwrap().count, 1);
     assert_eq!(res.input_tokens, Some(10));
     assert_eq!(res.output_tokens, Some(8));
     assert!(!res.model_mismatch);
@@ -2064,4 +2065,296 @@ async fn probes_and_generates_images_and_tts_across_openai_and_gemini() {
     assert_eq!(gem_speech.mime_type, "audio/wav");
     assert_eq!(gem_speech.voice_used, "Kore");
     assert!(gem_speech.data_uri.starts_with("data:audio/wav;base64,"));
+}
+
+#[tokio::test]
+async fn gemini_thinking_probe_uses_generous_budget_retries_and_classifies_max_tokens() {
+    use std::sync::{Arc, Mutex};
+
+    let seen_bodies: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen_bodies);
+
+    let app = Router::new().route(
+        "/v1beta/models/{model_action}",
+        post(move |axum::extract::Path(model_action): axum::extract::Path<String>, body: String| {
+            let seen = Arc::clone(&seen_clone);
+            async move {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&body).unwrap_or_else(|_| serde_json::json!({}));
+                seen.lock().unwrap().push(parsed.clone());
+
+                if model_action.starts_with("gemini-4-hydrogen") {
+                    // 1) Simulate a proxy rejecting thinkingLevel with 400 -> must retry without thinkingConfig
+                    if parsed.pointer("/generationConfig/thinkingConfig").is_some() {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            [(header::CONTENT_TYPE, "application/json")],
+                            r#"{"error":{"code":400,"message":"Unknown name \"thinkingLevel\" in thinkingConfig"}}"#
+                                .to_string(),
+                        );
+                    }
+                    // 2) Exhaust the initial output limit.
+                    if parsed.pointer("/generationConfig/maxOutputTokens") == Some(&json!(4096)) {
+                        return (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "text/event-stream")],
+                            "data: {\"modelVersion\":\"gemini-4-hydrogen\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"thoughtsTokenCount\":4096,\"totalTokenCount\":4116}}\n\n".to_string(),
+                        );
+                    }
+                    // 3) Succeeds with an increased, finite limit
+                    return (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"modelVersion\":\"gemini-4-hydrogen\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"9.9 更大。\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":8,\"thoughtsTokenCount\":120,\"totalTokenCount\":148}}\n\n".to_string(),
+                    );
+                }
+
+                // Always return MAX_TOKENS with empty text to verify accurate error classification
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    "data: {\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":18,\"thoughtsTokenCount\":256,\"totalTokenCount\":274}}\n\n".to_string(),
+                )
+            }
+        }),
+    );
+
+    let base = spawn_mock(app).await;
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    // Case 1: Gemini 4 thinking probe retries past thinkingConfig 400 and MAX_TOKENS 200 to pass
+    let ok_res = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: Some(SecretString::new(
+                "AQ.Ab8RN6TestFixtureKey1234567890abcdefghijk",
+            )),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-4-hydrogen".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(ok_res.status, ProbeModelStatus::Passed);
+    assert_eq!(ok_res.returned_model.as_deref(), Some("gemini-4-hydrogen"));
+    assert_eq!(ok_res.input_tokens, Some(20));
+    assert_eq!(ok_res.output_tokens, Some(128)); // 8 candidates + 120 thoughts
+    assert!(
+        ok_res
+            .reply_preview
+            .as_deref()
+            .unwrap_or("")
+            .contains("9.9"),
+        "expected reply preview, got {:?}",
+        ok_res.reply_preview
+    );
+    {
+        let bodies = seen_bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert_eq!(
+            bodies[0].pointer("/generationConfig/maxOutputTokens"),
+            Some(&serde_json::json!(4096))
+        );
+        assert_eq!(
+            bodies[0].pointer("/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&serde_json::json!("LOW"))
+        );
+        assert!(bodies[1]
+            .pointer("/generationConfig/thinkingConfig")
+            .is_none());
+        assert_eq!(
+            bodies[2].pointer("/generationConfig/maxOutputTokens"),
+            Some(&json!(8192))
+        );
+        let previous = ok_res.retry_usage.as_ref().unwrap();
+        assert_eq!(previous.count, 2);
+        assert_eq!(previous.input_tokens, Some(20));
+        assert_eq!(previous.output_tokens, Some(4096));
+    }
+
+    // Case 2: Persistent MAX_TOKENS empty text is classified as ParamOrProtocolMismatch, NOT UpstreamError
+    let fail_res = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new(
+                "AQ.Ab8RN6TestFixtureKey1234567890abcdefghijk",
+            )),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-4-neon".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel,
+    )
+    .await;
+    assert_eq!(fail_res.status, ProbeModelStatus::Failed);
+    assert_eq!(fail_res.http_status, Some(200));
+    assert_eq!(
+        fail_res.error_category,
+        Some(ProbeErrorCategory::ParamOrProtocolMismatch)
+    );
+    assert_eq!(fail_res.input_tokens, Some(18));
+    assert_eq!(fail_res.output_tokens, Some(256));
+    assert_eq!(fail_res.retry_usage.as_ref().unwrap().count, 1);
+    assert_eq!(fail_res.retry_usage.unwrap().output_tokens, Some(256));
+    assert_eq!(seen_bodies.lock().unwrap().len(), 5);
+    assert_eq!(fail_res.returned_model.as_deref(), Some("gemini-4-neon"));
+    assert!(
+        fail_res
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("MAX_TOKENS"),
+        "expected MAX_TOKENS detail, got {:?}",
+        fail_res.error_detail
+    );
+}
+
+#[tokio::test]
+async fn discovery_does_not_wait_for_billing_and_uses_final_protocol_as_fallback() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let base = spawn_mock(
+        Router::new()
+            .route(
+                "/v1/models",
+                get(|| async {
+                    Json(json!({"data":[
+                        {"id":"responses", "supported_endpoint_types":["openai-response"]},
+                        {"id":"unspecified"},
+                        {"id":"messages", "supported_endpoint_types":["anthropic"]}
+                    ]}))
+                }),
+            )
+            .route(
+                "/v1/dashboard/billing/subscription",
+                get(move || {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    async { Json(json!({"hard_limit_usd":5.0})) }
+                }),
+            )
+            .route(
+                "/v1/dashboard/billing/usage",
+                get(|| async { Json(json!({"total_usage":200.0})) }),
+            ),
+    )
+    .await;
+    let (detected, balance) = discover_endpoint(
+        &build_tester_http_client().unwrap(),
+        DetectEndpointRequest {
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new("local-fixture")),
+            protocol_hint: None,
+            vendor_hint: None,
+            candidate_models: vec![],
+            client_identity: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(detected.preferred_protocol, ProtocolKind::OpenAiResponses);
+    assert_eq!(
+        detected.model_protocol_overrides(),
+        HashMap::from([("messages".to_string(), ProtocolKind::AnthropicMessages)])
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert!(detected.balance.is_none());
+    assert_eq!(balance.await.unwrap().remaining_usd, Some(3.0));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn stop_with_thoughts_is_not_a_budget_retry_and_incomplete_is_not_a_pass() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let base = spawn_mock(Router::new()
+        .route("/v1beta/models/{model_action}",post(move || {
+            counter.fetch_add(1,Ordering::SeqCst);
+            async { Json(json!({"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}],"usageMetadata":{"thoughtsTokenCount":15}})) }
+        }))
+        .route("/v1/responses",post(|| async {
+            sse_response(vec![r#"data: {"type":"response.output_text.delta","delta":"partial"}
+
+"#, r#"data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":16}}}
+
+"#])
+        }))
+    ).await;
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+    let mut req = ProbeModelRequest {
+        base_url: base,
+        raw_url_mode: false,
+        secret: None,
+        protocol: ProtocolKind::GeminiNative,
+        model_id: "gemini-3-pro".into(),
+        profile: ProbeProfile::Ping,
+        custom_prompt: None,
+        language: "en".into(),
+        client_identity: None,
+    };
+    let stopped = probe_model(&http, &req, cancel.clone()).await;
+    assert_eq!(stopped.status, ProbeModelStatus::Failed);
+    assert_eq!(stopped.output_tokens, Some(15));
+    assert!(stopped.retry_usage.is_none());
+    assert!(!stopped.error_detail.unwrap().contains("MAX_TOKENS"));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    req.protocol = ProtocolKind::OpenAiResponses;
+    req.model_id = "responses".into();
+    let incomplete = probe_model(&http, &req, cancel).await;
+    assert_eq!(incomplete.status, ProbeModelStatus::Failed);
+    assert!(incomplete.error_detail.unwrap().contains("incomplete"));
+    assert_eq!(incomplete.output_tokens, Some(16));
+}
+
+#[tokio::test]
+async fn responses_discovery_reuses_the_chat_directory_and_honours_fallback_metadata() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = hits.clone();
+    let base = spawn_mock(Router::new()
+        .route("/v1/models", get(move |headers: HeaderMap| {
+            count.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if headers.contains_key("anthropic-version") {
+                    Json(json!({"data":[{"id":"native-only","supported_endpoint_types":["gemini"]}]})).into_response()
+                } else {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+            }
+        }))
+        .route("/v1beta/models", get(||async {StatusCode::NOT_FOUND}))
+    ).await;
+    let endpoint = detect_endpoint(
+        &build_tester_http_client().unwrap(),
+        DetectEndpointRequest {
+            base_url: base,
+            raw_url_mode: false,
+            secret: None,
+            protocol_hint: Some(ProtocolKind::OpenAiResponses),
+            vendor_hint: None,
+            candidate_models: vec![],
+            client_identity: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert_eq!(endpoint.preferred_protocol, ProtocolKind::GeminiNative);
+    assert!(endpoint
+        .protocols
+        .iter()
+        .any(|p| p.protocol == ProtocolKind::GeminiNative
+            && p.status == ProtocolDetectionStatus::Verified));
 }

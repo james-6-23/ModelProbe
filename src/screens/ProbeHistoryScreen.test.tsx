@@ -77,6 +77,47 @@ describe('ProbeHistoryScreen', () => {
     ).toBeInTheDocument();
   });
 
+  it('paginates runs and model records separately and only loads the ledger on demand', async () => {
+    // Use a small simulated backend page cap so the test exercises the real
+    // offset calculations without rendering hundreds of rows in jsdom.
+    const getRuns = ipc.testerHistoryQuery.bind(ipc);
+    const getRecords = ipc.testerHistoryModelRecords.bind(ipc);
+    const runs = vi
+      .spyOn(ipc, 'testerHistoryQuery')
+      .mockImplementation((input) => getRuns({ ...input, limit: 2 }));
+    const records = vi
+      .spyOn(ipc, 'testerHistoryModelRecords')
+      .mockImplementation((input) => getRecords({ ...input, limit: 2 }));
+    renderScreen(createWorkbenchStore({ screen: 'history' }));
+    const list = await screen.findByRole('listbox', {
+      name: 'Verification runs',
+    });
+    expect(within(list).getAllByRole('option')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more (2/3)' }));
+    await waitFor(() =>
+      expect(within(list).getAllByRole('option')).toHaveLength(3),
+    );
+    expect(runs.mock.calls.map(([q]) => [q.offset, q.limit])).toEqual([
+      [0, 50],
+      [2, 50],
+    ]);
+    expect(records).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model view' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Load more \(2\// }),
+    );
+    await screen.findByText('claude-sonnet-4-5', { selector: 'code' });
+    expect(records.mock.calls.map(([q]) => [q.offset, q.limit])).toEqual([
+      [0, 50],
+      [2, 50],
+    ]);
+    expect(runs).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(records).toHaveBeenCalledTimes(4));
+    expect(records.mock.calls.slice(2).map(([q]) => q.offset)).toEqual([0, 2]);
+  });
+
   it('shows tested models and failure reasons right in the run list', async () => {
     renderScreen(createWorkbenchStore({ screen: 'history' }));
     const list = await screen.findByRole('listbox', {

@@ -139,7 +139,17 @@ function resolveTestedOrder(opts: EndpointReportOptions): string[] {
   return ordered;
 }
 
+function reportProtocols(opts: EndpointReportOptions) {
+  const protocols = new Set(Object.values(opts.results).map((r) => r.protocol));
+  if (!protocols.size) protocols.add(opts.protocol);
+  return {
+    label: Array.from(protocols, protocolDisplayName).join(' / '),
+    mixed: protocols.size > 1,
+  };
+}
+
 function formatTelegramReport(opts: EndpointReportOptions): string {
+  const protocols = reportProtocols(opts);
   const isEn = opts.language === 'en';
   const lines: string[] = [];
   const keyText = resolveKeyDisplay(opts);
@@ -163,9 +173,7 @@ function formatTelegramReport(opts: EndpointReportOptions): string {
   if (keyText) {
     lines.push(`Key: ${keyText}`);
   }
-  lines.push(
-    `${isEn ? 'Protocol' : '协议'}: ${protocolDisplayName(opts.protocol)}`,
-  );
+  lines.push(`${isEn ? 'Protocol' : '协议'}: ${protocols.label}`);
   if (providerTier) {
     lines.push(
       `${formatProviderTierTitle(providerTier.provider, lang)}: ${formatProviderTierReportLine(providerTier, lang)}`,
@@ -191,7 +199,10 @@ function formatTelegramReport(opts: EndpointReportOptions): string {
             ? ` (returned: ${res.returnedModel})`
             : ` (实际返回: ${res.returnedModel})`
           : '';
-      lines.push(`${icon} ${modelId} (${timing}${tps})${mismatch}`);
+      const route = protocols.mixed
+        ? ` · ${protocolDisplayName(res.protocol)}`
+        : '';
+      lines.push(`${icon} ${modelId} (${timing}${tps}${route})${mismatch}`);
     }
 
     const withReplies = testedIds.filter((id) => {
@@ -242,6 +253,7 @@ function escapeMdCell(value: string): string {
 }
 
 function formatMarkdownReport(opts: EndpointReportOptions): string {
+  const protocols = reportProtocols(opts);
   const isEn = opts.language === 'en';
   const lines: string[] = [];
   const keyText = resolveKeyDisplay(opts);
@@ -265,9 +277,7 @@ function formatMarkdownReport(opts: EndpointReportOptions): string {
   if (keyText) {
     lines.push(`- **Key**: \`${keyText}\``);
   }
-  lines.push(
-    `- **${isEn ? 'Protocol' : '协议'}**: ${protocolDisplayName(opts.protocol)}`,
-  );
+  lines.push(`- **${isEn ? 'Protocol' : '协议'}**: ${protocols.label}`);
   if (providerTier) {
     lines.push(
       `- **${formatProviderTierTitle(providerTier.provider, lang)}**: ${formatProviderTierReportLine(providerTier, lang)}`,
@@ -288,7 +298,9 @@ function formatMarkdownReport(opts: EndpointReportOptions): string {
 
   listModels.forEach((model, idx) => {
     const res = opts.results[model.id];
-    const statusCell = res ? (res.status === 'passed' ? '✅' : '❌') : '—';
+    let statusCell = res ? (res.status === 'passed' ? '✅' : '❌') : '—';
+    if (res && protocols.mixed)
+      statusCell += ` · ${protocolDisplayName(res.protocol)}`;
     const ttftCell =
       res && res.ttftMs !== null ? formatLatency(res.ttftMs) : '—';
     const totalCell = res ? formatLatency(res.totalMs) : '—';

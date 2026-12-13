@@ -56,6 +56,12 @@ import {
   type BuiltinProviderPreset,
 } from '@/lib/tester/providerCatalog';
 import { buildCopyReportPayload, type ReportFormat } from '@/lib/tester/report';
+import { newProbeRunId } from '@/lib/tester/runId';
+import {
+  batchProtocols,
+  hasMixedProtocols,
+  modelProtocolOverrides,
+} from '@/lib/tester/protocols';
 import { useWorkbench, useWorkbenchActions } from '@/stores/workbenchStore';
 import { KeyPoolPanel } from '@/features/endpoint-lab/KeyPoolPanel';
 import { LabActionBar } from '@/features/endpoint-lab/LabActionBar';
@@ -87,13 +93,6 @@ function isEditableElement(target: EventTarget | null): boolean {
     tag === 'SELECT' ||
     target.isContentEditable
   );
-}
-
-/** Matches the backend's accepted client run-id shape: `[A-Za-z0-9-]{1,64}`. */
-export function newProbeRunId(): string {
-  const c = globalThis.crypto;
-  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
-  return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 function currentLanguage(lng: string): Language {
@@ -356,6 +355,13 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     protocolSelection === 'auto'
       ? (detected?.preferredProtocol ?? 'openaiChat')
       : protocolSelection;
+  const autoProtocols = useMemo(
+    () =>
+      protocolSelection === 'auto' && detected
+        ? modelProtocolOverrides(detected)
+        : undefined,
+    [detected, protocolSelection],
+  );
 
   const buildAuth = useCallback(
     (overrideKey?: string, overridePresetId?: string | null): EndpointAuth => {
@@ -668,6 +674,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         rawUrlMode?: boolean;
         auth?: EndpointAuth;
         protocol?: ProtocolKind;
+        discovered?: DetectedEndpoint;
         presetId?: string | null;
         vendorHint?: string | null;
         balance?: BalanceSnapshot | null;
@@ -684,7 +691,16 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       if (!targetUrl) return null;
       const targetRaw = overrides?.rawUrlMode ?? rawUrlMode;
       const targetAuth = overrides?.auth ?? buildAuth();
-      const targetProtocol = overrides?.protocol ?? effectiveProtocol;
+      // Auto-test may run before the new discovery reaches React state.
+      const routes = overrides?.protocol
+        ? { protocol: overrides.protocol }
+        : overrides?.discovered
+          ? batchProtocols(
+              modelIds,
+              overrides.discovered.preferredProtocol,
+              modelProtocolOverrides(overrides.discovered),
+            )
+          : batchProtocols(modelIds, effectiveProtocol, autoProtocols);
       const targetPresetId =
         overrides?.presetId !== undefined ? overrides.presetId : presetId;
       const targetVendor =
@@ -704,7 +720,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
           baseUrl: targetUrl,
           rawUrlMode: targetRaw,
           auth: targetAuth,
-          protocol: targetProtocol,
+          ...routes,
           models: modelIds,
           profile: targetProfile,
           customPrompt:
@@ -786,6 +802,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       rawUrlMode,
       buildAuth,
       effectiveProtocol,
+      autoProtocols,
+      clientIdentity,
       presetId,
       vendorHint,
       profile,
@@ -826,6 +844,12 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       setTestedOrder([]);
       try {
         const res = await getIpc().testerDetectEndpoint({
+          onBalance: (endpoint, balance) => {
+            if (seq !== detectSeqRef.current) return;
+            setDetected((current) =>
+              current === endpoint ? { ...current, balance } : current,
+            );
+          },
           baseUrl: trimmedUrl,
           rawUrlMode: opts.rawUrlMode,
           auth: opts.auth,
@@ -868,7 +892,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
             baseUrl: res.normalizedBaseUrl,
             rawUrlMode: res.rawUrlMode,
             auth: opts.auth,
-            protocol: opts.protocolHint ?? res.preferredProtocol,
+            discovered: res,
             presetId: opts.presetId ?? null,
             vendorHint: res.vendorHint ?? opts.vendorHint,
             balance: res.balance,
@@ -882,7 +906,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         if (seq === detectSeqRef.current) setDetecting(false);
       }
     },
-    [cancelActiveRun, runProbeForModels],
+    [cancelActiveRun, clientIdentity, runProbeForModels],
   );
 
   const applyParsedInput = useCallback(
@@ -916,7 +940,8 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       setPresetKeyMasked(null);
       setHistoryRunId(null);
       setHistoryRunKeyMasked(null);
-      setProtocolSelection(parsed.protocolHint ?? 'auto');
+      // A pasted hint seeds discovery. Only a manual selection pins the batch.
+      setProtocolSelection('auto');
 
       if (opts?.hadExplicitUrl === false && parsed.vendorHint) {
         toast.info(
@@ -1109,7 +1134,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
 
   const handleLoadPreset = (
     preset: EndpointPresetSummary,
-    fromRun?: { protocol: ProtocolKind; models: string[] },
+    fromRun?: { protocol: ProtocolKind; models: string[]; mixed: boolean },
   ) => {
     setBaseUrl(preset.baseUrl);
     setRawUrlMode(preset.rawUrlMode);
@@ -1123,7 +1148,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     setHistoryRunId(null);
     setHistoryRunKeyMasked(null);
     const protocolHint = fromRun?.protocol ?? preset.protocolHint;
-    setProtocolSelection(protocolHint ?? 'auto');
+    setProtocolSelection(fromRun?.mixed ? 'auto' : (protocolHint ?? 'auto'));
 
     const auth: EndpointAuth = preset.hasKey
       ? { kind: 'preset', presetId: preset.id }
@@ -1153,6 +1178,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     run: ProbeRunSummary,
     models: string[] = [],
   ) => {
+    const mixed = hasMixedProtocols(run.summaryJson);
     if (run.profile) setProfile(run.profile);
     if (run.profile === 'custom' && run.customPrompt) {
       setCustomPrompt(run.customPrompt);
@@ -1190,7 +1216,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       }
     }
     if (linkedPreset && (linkedPreset.hasKey || !run.hasKey)) {
-      handleLoadPreset(linkedPreset, { protocol: run.protocol, models });
+      handleLoadPreset(linkedPreset, { protocol: run.protocol, models, mixed });
       return;
     }
 
@@ -1220,7 +1246,11 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
     }
 
     if (fallbackPreset) {
-      handleLoadPreset(fallbackPreset, { protocol: run.protocol, models });
+      handleLoadPreset(fallbackPreset, {
+        protocol: run.protocol,
+        models,
+        mixed,
+      });
       return;
     }
 
@@ -1244,7 +1274,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         ? (activeHistoryAuthRun.keyMasked ?? run.keyMasked ?? '•••')
         : null,
     );
-    setProtocolSelection(run.protocol);
+    setProtocolSelection(mixed ? 'auto' : run.protocol);
     if (!activeHistoryAuthRun && run.keyMasked) {
       toast.info(t('lab.toast.historyKeyNeeded', { key: run.keyMasked }), {
         id: 'lab-history-key-needed',
@@ -1275,8 +1305,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         label,
         baseUrl: baseUrl.trim(),
         rawUrlMode,
-        protocolHint:
-          protocolSelection === 'auto' ? effectiveProtocol : protocolSelection,
+        protocolHint: protocolSelection === 'auto' ? null : protocolSelection,
         vendorHint,
         auth: buildAuth(),
       });
@@ -1398,7 +1427,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
       {
         baseUrl: baseUrl || detected?.normalizedBaseUrl || '',
         rawUrlMode,
-        protocol: effectiveProtocol,
+        protocol: autoProtocols?.get(firstModel) ?? effectiveProtocol,
         apiKey: plainKey || null,
         keyMasked: plainKey ? maskApiKey(plainKey) : storedKeyMasked,
         modelId: firstModel,
@@ -1830,6 +1859,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
               baseUrl={baseUrl || detected?.normalizedBaseUrl || ''}
               rawUrlMode={rawUrlMode}
               protocol={effectiveProtocol}
+              autoProtocol={protocolSelection === 'auto'}
               vendorHint={vendorHint || detected?.vendorHint || null}
               clientIdentity={clientIdentity}
               apiKeys={apiKeys}
@@ -1884,6 +1914,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
               <>
                 <ProtocolStrip
                   selected={protocolSelection}
+                  perModel={Boolean(autoProtocols?.size)}
                   effectiveProtocol={effectiveProtocol}
                   detections={detected.protocols}
                   onSelect={setProtocolSelection}
@@ -1893,6 +1924,7 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
 
                 <ModelList
                   models={models}
+                  autoProtocols={autoProtocols}
                   manualModelIds={manualModelIds}
                   results={results}
                   runningModels={runningModels}
@@ -2081,7 +2113,9 @@ export function EndpointLabScreen({ isActive = true }: EndpointLabScreenProps) {
         baseUrl={baseUrl || detected?.normalizedBaseUrl || ''}
         vendorHint={vendorHint || detected?.vendorHint || null}
         rawUrlMode={rawUrlMode}
-        protocol={effectiveProtocol}
+        protocol={
+          autoProtocols?.get(inspectedModelId ?? '') ?? effectiveProtocol
+        }
         auth={buildAuth()}
         ephemeralApiKey={activeKey.trim() || null}
         keyMasked={

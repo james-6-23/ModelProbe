@@ -106,6 +106,35 @@ describe('mock ipc', () => {
       expect(page.total).toBe(page.items.length);
     });
 
+    it('filters the ledger by the actual protocol of each model in a mixed run', async () => {
+      const sample = (await ipc.testerHistoryModelRecords({})).records[0]!
+        .result;
+      await ipc.testerRecordProbeRun({
+        baseUrl: 'https://mixed.example/v1',
+        rawUrlMode: false,
+        auth: { kind: 'none' },
+        protocol: 'openaiChat',
+        presetId: null,
+        vendorHint: null,
+        profile: 'ping',
+        language: 'en',
+        clientIdentity: null,
+        results: [
+          { ...sample, modelId: 'chat', protocol: 'openaiChat' },
+          { ...sample, modelId: 'alternate', protocol: 'anthropicMessages' },
+        ],
+      });
+      const rows = await ipc.testerHistoryModelRecords({
+        search: 'mixed.example',
+        protocol: 'anthropicMessages',
+      });
+      expect(rows.total).toBe(1);
+      expect(rows.records[0]).toMatchObject({
+        protocol: 'anthropicMessages',
+        result: { modelId: 'alternate' },
+      });
+    });
+
     it('pins a run and keeps it when clearing unpinned history', async () => {
       const { items } = await ipc.testerHistoryQuery({ limit: 50 });
       const target = items[0]!;

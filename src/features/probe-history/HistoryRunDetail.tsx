@@ -634,6 +634,16 @@ function ResultRowDetail({
             )}
           </span>
         </MetaItem>
+        {result.retryUsage && (
+          <MetaItem
+            label={t('lab.drawer.retryUsage', {
+              count: result.retryUsage.count,
+            })}
+          >
+            {fmtTokens(result.retryUsage.inputTokens)} in /{' '}
+            {fmtTokens(result.retryUsage.outputTokens)} out
+          </MetaItem>
+        )}
         <MetaItem label={t('history.detail.protocolUsed')}>
           {t(protocolShortLabelKey(result.protocol))}
           {result.suggestedProtocol &&

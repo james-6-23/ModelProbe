@@ -200,6 +200,46 @@ describe('EndpointLabScreen', () => {
     ]);
   });
 
+  it('routes a mixed selection in one automatic batch and reports each actual protocol', async () => {
+    const user = userEvent.setup();
+    const probe = vi.spyOn(ipc, 'testerProbeModels');
+    const report = vi.spyOn(ipc, 'testerCopyReport');
+    renderLab();
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Clipboard endpoint detected/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: /Select model gpt-6-astra/i,
+      }),
+    );
+    await user.click(
+      screen.getByRole('checkbox', { name: /Select model codex-auto-review/i }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: /Test Selected \(2\)/i }),
+    );
+    await screen.findByText(/responding normally over openaiResponses/i);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls[0]![0]).toMatchObject({
+      protocol: 'openaiChat',
+      modelProtocols: { 'codex-auto-review': 'openaiResponses' },
+      models: ['gpt-6-astra', 'codex-auto-review'],
+    });
+    const { historyId } = await probe.mock.results[0]!.value;
+    const detail = await ipc.testerHistoryGet({ id: historyId! });
+    expect(detail?.results.map((r) => r.protocol)).toEqual([
+      'openaiChat',
+      'openaiResponses',
+    ]);
+    await user.click(screen.getByRole('button', { name: /Copy Report/i }));
+    expect(report.mock.calls[0]![0].reportMasked).toContain(
+      'OpenAI Chat / OpenAI Responses',
+    );
+  });
+
   it('shows protocol recovery button on Responses-only model and retries with Responses', async () => {
     const user = userEvent.setup();
     const probeSpy = vi.spyOn(ipc, 'testerProbeModels');
@@ -215,6 +255,7 @@ describe('EndpointLabScreen', () => {
     expect(await screen.findByText('codex-auto-review')).toBeInTheDocument();
 
     // Filter to codex-auto-review (auto-expands matching prefix group) and test it under OpenAI Chat
+    await user.click(screen.getByRole('tab', { name: /OpenAI Chat/i }));
     const searchInput = screen.getByPlaceholderText(/Filter models/i);
     await user.type(searchInput, 'codex-auto-review');
     expect(await screen.findByText('codex-auto-review')).toBeInTheDocument();
@@ -222,6 +263,7 @@ describe('EndpointLabScreen', () => {
     await user.click(screen.getByRole('button', { name: /^Test$/i }));
 
     // Expect failure diagnosis + 1-click "Retry with Responses" button
+    expect(probeSpy.mock.calls[0]![0].modelProtocols).toBeUndefined();
     const retryBtn = await screen.findByRole('button', {
       name: /Retry with Responses/i,
     });
@@ -600,6 +642,88 @@ describe('EndpointLabScreen', () => {
       );
       expect(await screen.findByText('gpt-6-astra')).toBeInTheDocument();
     }
+
+    it('discards late billing replies after switching discoveries', async () => {
+      const user = userEvent.setup();
+      const original = ipc.testerDetectEndpoint.bind(ipc);
+      const detect = vi
+        .spyOn(ipc, 'testerDetectEndpoint')
+        .mockImplementation(async (input) => ({
+          ...(await original(input)),
+          balance: null,
+        }));
+      renderLab();
+      await detectFromClipboard(user);
+      await user.click(screen.getByRole('button', { name: /^Detect$/i }));
+      await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+      const balance = {
+        source: 'fixture',
+        currency: 'USD',
+        totalUsd: 42,
+        usedUsd: 0,
+        remainingUsd: 42,
+        rawText: '$42.00',
+      };
+      const old = await detect.mock.results[0]!.value;
+      const current = await detect.mock.results[1]!.value;
+      act(() => detect.mock.calls[0]![0].onBalance!(old, balance));
+      expect(screen.queryByText('$42.00 / $42.00')).toBeNull();
+      act(() => detect.mock.calls[1]![0].onBalance!(current, balance));
+      expect(await screen.findByText('$42.00 / $42.00')).toBeInTheDocument();
+    });
+
+    it('stops pool discovery before ping and cancels only the replacement batch already in flight', async () => {
+      const user = userEvent.setup();
+      const ctl = controllable(ipc);
+      const cancel = vi.spyOn(ctl.wrapped, 'testerCancelProbe');
+      __setIpcForTests(ctl.wrapped);
+      renderLab();
+      const input = await screen.findByPlaceholderText(
+        /Paste chat snippet, URL \+ Key/i,
+      );
+      await user.type(
+        input,
+        'https://example.test/v1\nsk-testFixtureA00000000000000000001111\nsk-testFixtureB00000000000000000002222',
+      );
+      await user.click(screen.getByRole('button', { name: /Parse & Detect/i }));
+      await screen.findByRole('button', { name: 'gpt-6-astra' });
+      ctl.setHoldDetect(true);
+      const start = () =>
+        user.click(
+          screen.getByRole('button', { name: /Test All Keys \(2\)/i }),
+        );
+      const stop = () =>
+        user.click(screen.getByRole('button', { name: /Stop \(0\/2\)/i }));
+      await start();
+      expect(ctl.detectCalls).toHaveLength(2);
+      await stop();
+      await start();
+      expect(ctl.detectCalls).toHaveLength(4);
+      const det = await ipc.testerDetectEndpoint(ctl.detectCalls[0]!.input);
+      await act(async () => {
+        for (const call of ctl.detectCalls.slice(0, 2)) call.resolve(det);
+      });
+      expect(ctl.probeCalls).toHaveLength(0);
+      await act(async () => {
+        for (const call of ctl.detectCalls.slice(2)) call.resolve(det);
+      });
+      expect(ctl.probeCalls).toHaveLength(2);
+      await stop();
+      expect(cancel).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        for (const call of ctl.probeCalls) {
+          expect(cancel).toHaveBeenCalledWith({ runId: call.input.runId });
+          call.resolve({
+            runId: call.input.runId!,
+            results: [],
+            historyId: null,
+          });
+        }
+      });
+      expect(
+        screen.getByRole('button', { name: /Test All Keys \(2\)/i }),
+      ).toBeEnabled();
+    });
 
     it('generates a runId up front and ignores progress events from any other run', async () => {
       const user = userEvent.setup();

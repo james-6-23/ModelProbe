@@ -1,9 +1,9 @@
-import { memo, type ComponentType, type CSSProperties } from 'react';
-import Antigravity from '@lobehub/icons/es/Antigravity';
-import Grok from '@lobehub/icons/es/Grok';
-import OpenAI from '@lobehub/icons/es/OpenAI';
-import ZAI from '@lobehub/icons/es/ZAI';
-import Zhipu from '@lobehub/icons/es/Zhipu';
+import { memo, Suspense, type ComponentType, type CSSProperties } from 'react';
+import Antigravity from '@lobehub/icons/es/Antigravity/components/Color';
+import Grok from '@lobehub/icons/es/Grok/components/Mono';
+import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono';
+import ZAI from '@lobehub/icons/es/ZAI/components/Mono';
+import Zhipu from '@lobehub/icons/es/Zhipu/components/Color';
 import { modelMappings } from '@lobehub/icons/es/features/modelConfig';
 import { Cpu } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -140,7 +140,9 @@ export const ModelBrandIcon = memo(function ModelBrandIcon({
         className,
       )}
     >
-      <RenderIcon size={size} />
+      <Suspense fallback={<Cpu size={size} />}>
+        <RenderIcon size={size} />
+      </Suspense>
     </span>
   );
 });

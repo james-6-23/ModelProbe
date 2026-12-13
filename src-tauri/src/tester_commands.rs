@@ -9,18 +9,18 @@ use std::sync::{Arc, Mutex};
 
 use modelprobe_core::store::{InsertProbeRunInput, SaveEndpointPresetInput, Store};
 use modelprobe_core::tester::{
-    chat_stream, detect_endpoint, extract_host, generate_image, generate_speech,
-    parse_endpoint_input, run_probe_batch, BalanceSnapshot, BatchProbeOptions, CapabilityKey,
-    CatalogModel, ChatMessage, ChatStreamEvent, ChatStreamRequest, DetectEndpointRequest,
-    DetectedEndpoint, EndpointAuth, EndpointPresetSummary, GenerateImageRequest,
-    GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult, ModelRecordPage,
-    ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput, ProbeErrorCategory,
-    ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus, ProbeProfile,
-    ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
+    chat_stream, discover_endpoint, extract_host, generate_image, generate_speech,
+    parse_endpoint_input, run_probe_batch_with_protocols, BalanceSnapshot, BatchProbeOptions,
+    CapabilityKey, CatalogModel, ChatMessage, ChatStreamEvent, ChatStreamRequest,
+    DetectEndpointRequest, DetectedEndpoint, EndpointAuth, EndpointPresetSummary,
+    GenerateImageRequest, GenerateImageResult, GenerateSpeechRequest, GenerateSpeechResult,
+    ModelRecordPage, ModelsCatalogMeta, ModelsCatalogRecommendations, ParsedEndpointInput,
+    ProbeErrorCategory, ProbeHistoryPage, ProbeHistoryQuery, ProbeModelResult, ProbeModelStatus,
+    ProbeProfile, ProbeRunDetail, ProbeRunSummary, ProtocolKind, ReasoningEffort, SecretString,
     TesterClipboardPeek, TesterProbeModelsResult, TtsOutputFormat,
 };
 use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, State};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -198,6 +198,8 @@ pub struct TesterProbeModelsInput {
     pub raw_url_mode: bool,
     pub auth: EndpointAuth,
     pub protocol: ProtocolKind,
+    #[serde(default)]
+    pub model_protocols: HashMap<String, ProtocolKind>,
     pub models: Vec<String>,
     pub profile: ProbeProfile,
     #[serde(default)]
@@ -493,14 +495,17 @@ pub fn tester_parse_input(input: TesterParseInputInput) -> Result<ParsedEndpoint
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn tester_detect_endpoint(
+    webview: tauri::Webview,
     shared: State<'_, Arc<Shared>>,
     input: TesterDetectEndpointInput,
+    on_balance: Option<JavaScriptChannelId>,
 ) -> Result<DetectedEndpoint, String> {
+    let on_balance = on_balance.map(|id| id.channel_on::<_, Option<BalanceSnapshot>>(webview));
     let s = shared.inner().clone();
     let secret = resolve_auth(&s, input.auth, &input.base_url).await?;
 
     let http = s.tester_http();
-    detect_endpoint(
+    let (mut endpoint, balance) = discover_endpoint(
         &http,
         DetectEndpointRequest {
             base_url: input.base_url,
@@ -513,7 +518,16 @@ pub async fn tester_detect_endpoint(
         },
     )
     .await
-    .map_err(|e| ui(&s, e))
+    .map_err(|e| ui(&s, e))?;
+    if let Some(channel) = on_balance {
+        tauri::async_runtime::spawn(async move {
+            let _ = channel.send(balance.await);
+        });
+    } else {
+        // Key-pool checks use the balance to classify exhausted keys.
+        endpoint.balance = balance.await;
+    }
+    Ok(endpoint)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -556,7 +570,7 @@ pub async fn tester_probe_models(
     let started = std::time::Instant::now();
 
     let http = s.tester_http();
-    let results = run_probe_batch(
+    let results = run_probe_batch_with_protocols(
         &http,
         BatchProbeOptions {
             run_id: run_id.clone(),
@@ -572,6 +586,7 @@ pub async fn tester_probe_models(
             active_capabilities: input.active_capabilities.clone(),
             client_identity: client_identity.clone(),
         },
+        input.model_protocols,
         cancel_rx,
         EmitTesterProbeProgressObserver::new(app),
     )

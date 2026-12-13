@@ -1832,6 +1832,19 @@ export function ModelInspectorDrawer({
                     )}
                   </span>
                 </div>
+                {probeResult.retryUsage && (
+                  <div className="flex items-center justify-between px-3 py-2">
+                    <span className="text-muted-foreground">
+                      {t('lab.drawer.retryUsage', {
+                        count: probeResult.retryUsage.count,
+                      })}
+                    </span>
+                    <span className="tabular font-mono text-[11.5px]">
+                      {probeResult.retryUsage.inputTokens ?? '—'} in /{' '}
+                      {probeResult.retryUsage.outputTokens ?? '—'} out
+                    </span>
+                  </div>
+                )}
                 {(() => {
                   const tierInfo = inferProviderTierFromResult(probeResult, {
                     baseUrl,

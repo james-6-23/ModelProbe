@@ -1,10 +1,10 @@
-import ClaudeCode from '@lobehub/icons/es/ClaudeCode';
-import Codex from '@lobehub/icons/es/Codex';
-import DeepSeek from '@lobehub/icons/es/DeepSeek';
-import Magpie from '@lobehub/icons/es/Magpie';
-import OpenCode from '@lobehub/icons/es/OpenCode';
-import Pi from '@lobehub/icons/es/Pi';
-import ZAI from '@lobehub/icons/es/ZAI';
+import ClaudeCode from '@lobehub/icons/es/ClaudeCode/components/Mono';
+import Codex from '@lobehub/icons/es/Codex/components/Mono';
+import DeepSeek from '@lobehub/icons/es/DeepSeek/components/Mono';
+import Magpie from '@lobehub/icons/es/Magpie/components/Mono';
+import OpenCode from '@lobehub/icons/es/OpenCode/components/Mono';
+import Pi from '@lobehub/icons/es/Pi/components/Mono';
+import ZAI from '@lobehub/icons/es/ZAI/components/Mono';
 import { Option } from 'lucide-react';
 import { useId, type ComponentType } from 'react';
 import { BrandLogo } from './BrandLogo';
