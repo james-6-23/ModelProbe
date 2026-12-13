@@ -1187,7 +1187,7 @@ fn infer_static_protocol(base_url: &str, secret: Option<&SecretString>) -> Optio
         if raw.starts_with("sk-ant-") {
             return Some(ProtocolKind::AnthropicMessages);
         }
-        if raw.starts_with("AIza") {
+        if raw.starts_with("AIza") || raw.starts_with("AQ.") {
             return Some(ProtocolKind::GeminiNative);
         }
     }
@@ -2159,46 +2159,156 @@ async fn probe_model_inner(
             .await
         }
         ProtocolKind::GeminiNative => {
-            let body = json!({
-                "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
-                "generationConfig": { "maxOutputTokens": max_tokens },
-            });
-            let first = execute_single_probe(
-                http,
-                base,
-                req.raw_url_mode,
-                req.secret.as_ref(),
-                req.client_identity.as_deref(),
-                ProtocolKind::GeminiNative,
-                &req.model_id,
-                body.clone(),
-                false,
-                cancel,
-                started,
-            )
-            .await;
-            if matches!(first.http_status, Some(401 | 403))
-                && req.secret.as_ref().is_some_and(|s| !s.is_empty())
-                && !*cancel.borrow()
-            {
-                return execute_single_probe(
-                    http,
-                    base,
-                    req.raw_url_mode,
-                    req.secret.as_ref(),
-                    req.client_identity.as_deref(),
-                    ProtocolKind::GeminiNative,
-                    &req.model_id,
-                    body,
-                    true,
-                    cancel,
-                    started,
-                )
-                .await;
-            }
-            first
+            probe_gemini_with_retries(http, base, req, prompt, max_tokens, cancel, started).await
         }
     }
+}
+
+/// Returns `true` for Gemini 3+ models (`gemini-3*`, `gemini-4*`, …) which
+/// configure reasoning depth via `thinkingConfig.thinkingLevel` rather than
+/// Gemini 2.5's `thinkingBudget`.
+fn uses_gemini_thinking_level(model_id: &str) -> bool {
+    let lower = model_id.to_ascii_lowercase();
+    let Some(pos) = lower.find("gemini-") else {
+        return false;
+    };
+    let rest = &lower[pos + "gemini-".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u32>().is_ok_and(|major| major >= 3)
+}
+
+async fn probe_gemini_with_retries(
+    http: &reqwest::Client,
+    base: &str,
+    req: &ProbeModelRequest,
+    prompt: &str,
+    max_tokens: u32,
+    cancel: &mut watch::Receiver<bool>,
+    started: Instant,
+) -> ProbeModelResult {
+    // Gemini thinking models (2.5 / 3 / 4+) share `maxOutputTokens` between
+    // internal `thoughtsTokenCount` and visible `candidatesTokenCount`.
+    // A small probe cap (16 / 256) causes the model to exhaust the budget
+    // during thinking and return HTTP 200 with empty text + `finishReason: MAX_TOKENS`.
+    // Non-thinking Gemini models still stop immediately at `STOP`, so raising
+    // the ceiling has no cost/latency penalty for them.
+    let gemini_max_tokens = max_tokens.max(4096);
+    let mut gen_cfg = json!({ "maxOutputTokens": gemini_max_tokens });
+    let mut used_thinking_cfg = false;
+    // For fast Ping/Identity probes on Gemini 3+ models, cap reasoning depth to
+    // `LOW` (supported across both Flash and Pro variants, unlike `MINIMAL`) to
+    // keep latency low and avoid burning thousands of thought tokens.
+    if matches!(req.profile, ProbeProfile::Ping | ProbeProfile::Identity)
+        && uses_gemini_thinking_level(&req.model_id)
+        && !is_image_gen_name(&req.model_id)
+        && !is_tts_name(&req.model_id)
+    {
+        gen_cfg["thinkingConfig"] = json!({ "thinkingLevel": "LOW" });
+        used_thinking_cfg = true;
+    }
+
+    let mut body = json!({
+        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+        "generationConfig": gen_cfg,
+    });
+    let mut allow_query_key = false;
+
+    for _attempt in 0..3 {
+        let res = execute_single_probe(
+            http,
+            base,
+            req.raw_url_mode,
+            req.secret.as_ref(),
+            req.client_identity.as_deref(),
+            ProtocolKind::GeminiNative,
+            &req.model_id,
+            body.clone(),
+            allow_query_key,
+            cancel,
+            started,
+        )
+        .await;
+
+        if res.status == ProbeModelStatus::Passed || *cancel.borrow() {
+            return res;
+        }
+
+        // Retry 1: 401/403 with header auth -> fallback to `?key=` query param
+        if !allow_query_key
+            && matches!(res.http_status, Some(401 | 403))
+            && req.secret.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            allow_query_key = true;
+            continue;
+        }
+
+        // Retry 2: 400 complaining about `thinkingConfig` / `thinkingLevel`
+        // (e.g. third-party relay or non-thinking variant) -> strip `thinkingConfig`
+        if used_thinking_cfg
+            && res.http_status == Some(400)
+            && res
+                .error_detail
+                .as_deref()
+                .is_some_and(|d| d.to_ascii_lowercase().contains("thinking"))
+        {
+            if let Some(cfg) = body
+                .get_mut("generationConfig")
+                .and_then(Value::as_object_mut)
+            {
+                cfg.remove("thinkingConfig");
+            }
+            used_thinking_cfg = false;
+            continue;
+        }
+
+        // Retry 3: HTTP 200 where thinking still consumed all `maxOutputTokens`
+        // before emitting visible text -> omit `maxOutputTokens` so the model
+        // uses its full native output limit.
+        if res.http_status == Some(200)
+            && res.error_category == Some(ProbeErrorCategory::ParamOrProtocolMismatch)
+            && res
+                .error_detail
+                .as_deref()
+                .is_some_and(|d| d.contains("MAX_TOKENS"))
+            && body
+                .pointer("/generationConfig/maxOutputTokens")
+                .is_some()
+        {
+            if let Some(cfg) = body
+                .get_mut("generationConfig")
+                .and_then(Value::as_object_mut)
+            {
+                cfg.remove("maxOutputTokens");
+            }
+            if body
+                .get("generationConfig")
+                .and_then(Value::as_object)
+                .is_some_and(serde_json::Map::is_empty)
+            {
+                if let Some(obj) = body.as_object_mut() {
+                    obj.remove("generationConfig");
+                }
+            }
+            continue;
+        }
+
+        return res;
+    }
+
+    execute_single_probe(
+        http,
+        base,
+        req.raw_url_mode,
+        req.secret.as_ref(),
+        req.client_identity.as_deref(),
+        ProtocolKind::GeminiNative,
+        &req.model_id,
+        body,
+        allow_query_key,
+        cancel,
+        started,
+    )
+    .await
 }
 
 async fn probe_openai_chat_with_retries(
@@ -2689,6 +2799,54 @@ async fn execute_single_probe(
         String::new()
     };
 
+    let model_mismatch = acc
+        .returned_model
+        .as_deref()
+        .is_some_and(|ret| is_model_mismatch(model_id, ret));
+
+    // Thinking models (Gemini 2.5/3/4+, o-series, etc.) share `maxOutputTokens`
+    // between hidden thoughts and visible text. If the model exhausted its
+    // output budget before writing any visible text, surface that exact cause
+    // rather than misclassifying HTTP 200 as an upstream 5xx empty response.
+    let hit_max_tokens = acc.finish_reason.as_deref().is_some_and(|r| {
+        r.eq_ignore_ascii_case("MAX_TOKENS")
+            || r.eq_ignore_ascii_case("length")
+            || r.eq_ignore_ascii_case("max_tokens")
+    });
+    if combined_reply.is_empty() && (hit_max_tokens || acc.thoughts_tokens.unwrap_or(0) > 0) {
+        let detail = if let Some(th) = acc.thoughts_tokens.filter(|&n| n > 0) {
+            format!(
+                "model hit MAX_TOKENS before emitting visible text ({th} thinking tokens consumed output budget)"
+            )
+        } else {
+            "model hit MAX_TOKENS before emitting visible text (output token budget exhausted)"
+                .into()
+        };
+        let mut res = failed_probe_result(
+            model_id,
+            protocol,
+            started,
+            Some(status_code),
+            ProbeErrorCategory::ParamOrProtocolMismatch,
+            detail,
+            None,
+            sanitized_headers,
+        );
+        res.input_tokens = acc.input_tokens;
+        res.output_tokens = acc.output_tokens;
+        res.cache_read_tokens = acc.cache_read_tokens;
+        res.cache_creation_tokens = acc.cache_creation_tokens;
+        res.returned_model = acc.returned_model;
+        res.model_mismatch = model_mismatch;
+        return attach_exchange(
+            res,
+            sanitized_request_url,
+            sanitized_request_headers,
+            sanitized_request_body,
+            sanitized_response_body,
+        );
+    }
+
     // No text, no reasoning, no billed output tokens: the "model" said nothing.
     // A stream of just a role chunk and `[DONE]` used to pass because *some*
     // SSE data had arrived; that is exactly what a dead relay looks like.
@@ -2710,11 +2868,6 @@ async fn execute_single_probe(
             sanitized_response_body,
         );
     }
-
-    let model_mismatch = acc
-        .returned_model
-        .as_deref()
-        .is_some_and(|ret| is_model_mismatch(model_id, ret));
 
     // Catch HTTP 200 synthetic gateway soft-blocks (e.g. `model: "notice"`,
     // `id: "chatcmpl-freeblock000"`, or client-whitelist banners returned as
@@ -3313,8 +3466,10 @@ struct StreamAccumulator {
     returned_id: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    thoughts_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
     cache_creation_tokens: Option<u64>,
+    finish_reason: Option<String>,
     saw_sse_data: bool,
     stream_error: Option<String>,
 }
@@ -3331,8 +3486,10 @@ impl StreamAccumulator {
             returned_id: None,
             input_tokens: None,
             output_tokens: None,
+            thoughts_tokens: None,
             cache_read_tokens: None,
             cache_creation_tokens: None,
+            finish_reason: None,
             saw_sse_data: false,
             stream_error: None,
         }
@@ -3411,6 +3568,13 @@ impl StreamAccumulator {
                 }
                 if let Some(choices) = val.get("choices").and_then(Value::as_array) {
                     if let Some(first) = choices.first() {
+                        if let Some(fr) = first
+                            .get("finish_reason")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            self.finish_reason = Some(fr.to_string());
+                        }
                         // Streaming delta
                         if let Some(delta) = first.get("delta") {
                             if let Some(c) = delta.get("content").and_then(Value::as_str) {
@@ -3461,6 +3625,12 @@ impl StreamAccumulator {
                         .and_then(Value::as_u64)
                     {
                         self.output_tokens = Some(c);
+                    }
+                    if let Some(rt) = usage
+                        .pointer("/completion_tokens_details/reasoning_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.thoughts_tokens = Some(rt);
                     }
                 }
             }
@@ -3549,6 +3719,20 @@ impl StreamAccumulator {
                     {
                         self.output_tokens = Some(c);
                     }
+                    if let Some(rt) = usage
+                        .pointer("/output_tokens_details/reasoning_tokens")
+                        .and_then(Value::as_u64)
+                    {
+                        self.thoughts_tokens = Some(rt);
+                    }
+                }
+                if let Some(reason) = val
+                    .pointer("/response/incomplete_details/reason")
+                    .or_else(|| val.pointer("/incomplete_details/reason"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.finish_reason = Some(reason.to_string());
                 }
             }
             ProtocolKind::AnthropicMessages => {
@@ -3599,6 +3783,14 @@ impl StreamAccumulator {
                         }
                     }
                 }
+                if let Some(sr) = val
+                    .pointer("/delta/stop_reason")
+                    .or_else(|| val.get("stop_reason"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.finish_reason = Some(sr.to_string());
+                }
                 if let Some(usage) = val.pointer("/message/usage").or_else(|| val.get("usage")) {
                     let base_in = usage.get("input_tokens").and_then(Value::as_u64);
                     let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
@@ -3630,6 +3822,13 @@ impl StreamAccumulator {
                     if let Some(m) = item.get("modelVersion").and_then(Value::as_str) {
                         self.returned_model = Some(m.to_string());
                     }
+                    if let Some(fr) = item
+                        .pointer("/candidates/0/finishReason")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        self.finish_reason = Some(fr.to_string());
+                    }
                     if let Some(parts) = item
                         .pointer("/candidates/0/content/parts")
                         .and_then(Value::as_array)
@@ -3648,8 +3847,20 @@ impl StreamAccumulator {
                         if let Some(p) = usage.get("promptTokenCount").and_then(Value::as_u64) {
                             self.input_tokens = Some(p);
                         }
-                        if let Some(c) = usage.get("candidatesTokenCount").and_then(Value::as_u64) {
-                            self.output_tokens = Some(c);
+                        let cand = usage.get("candidatesTokenCount").and_then(Value::as_u64);
+                        let thoughts = usage.get("thoughtsTokenCount").and_then(Value::as_u64);
+                        if let Some(th) = thoughts {
+                            self.thoughts_tokens = Some(th);
+                        }
+                        // Gemini reports `thoughtsTokenCount` separately from
+                        // `candidatesTokenCount`. Sum them when thoughts are
+                        // present so output tokens reflect full billed output,
+                        // matching OpenAI and Anthropic accounting.
+                        match (cand, thoughts) {
+                            (Some(c), Some(t)) => self.output_tokens = Some(c + t),
+                            (Some(c), None) => self.output_tokens = Some(c),
+                            (None, Some(t)) => self.output_tokens = Some(t),
+                            (None, None) => {}
                         }
                         // Gemini surfaces implicit-cache hits as
                         // `cachedContentTokenCount` (already inside promptTokenCount).
@@ -4138,22 +4349,37 @@ fn build_chat_payload(req: &ChatStreamRequest) -> Value {
             }
             if let Some(effort) = reasoning_effort {
                 if effort.is_disabled() {
-                    gen_cfg["thinkingConfig"] = json!({
-                        "includeThoughts": false,
-                        "thinkingBudget": 0
-                    });
-                } else if req.model.to_ascii_lowercase().contains("gemini-3") {
+                    if uses_gemini_thinking_level(&req.model) {
+                        gen_cfg["thinkingConfig"] = json!({
+                            "includeThoughts": false,
+                            "thinkingLevel": "MINIMAL"
+                        });
+                    } else {
+                        gen_cfg["thinkingConfig"] = json!({
+                            "includeThoughts": false,
+                            "thinkingBudget": 0
+                        });
+                    }
+                } else if uses_gemini_thinking_level(&req.model) {
                     if let Some(level) = effort.gemini_thinking_level() {
                         gen_cfg["thinkingConfig"] = json!({
                             "includeThoughts": true,
                             "thinkingLevel": level
                         });
+                        if let Some(budget) = effort.budget_tokens() {
+                            if max_tokens <= budget {
+                                gen_cfg["maxOutputTokens"] = json!(budget + max_tokens.max(1024));
+                            }
+                        }
                     }
                 } else if let Some(budget) = effort.budget_tokens() {
                     gen_cfg["thinkingConfig"] = json!({
                         "includeThoughts": true,
                         "thinkingBudget": budget
                     });
+                    if max_tokens <= budget {
+                        gen_cfg["maxOutputTokens"] = json!(budget + max_tokens.max(1024));
+                    }
                 }
             }
             let mut body = json!({
@@ -4409,7 +4635,7 @@ mod tests {
             json!({ "includeThoughts": true, "thinkingBudget": 2048 })
         );
 
-        // Gemini 3 uses thinkingLevel
+        // Gemini 3 uses thinkingLevel and bumps maxOutputTokens above thinking budget
         let p = build_chat_payload(&sample_chat_req(
             ProtocolKind::GeminiNative,
             "gemini-3-flash-preview",
@@ -4420,8 +4646,33 @@ mod tests {
             p["generationConfig"]["thinkingConfig"],
             json!({ "includeThoughts": true, "thinkingLevel": "HIGH" })
         );
+        assert_eq!(p["generationConfig"]["maxOutputTokens"], json!(9216));
 
-        // Gemini off sets thinkingBudget: 0
+        // Gemini 4+ also uses thinkingLevel (and MINIMAL when disabled)
+        let p = build_chat_payload(&sample_chat_req(
+            ProtocolKind::GeminiNative,
+            "gemini-4-neon",
+            true,
+            Some(ReasoningEffort::High),
+        ));
+        assert_eq!(
+            p["generationConfig"]["thinkingConfig"],
+            json!({ "includeThoughts": true, "thinkingLevel": "HIGH" })
+        );
+        assert_eq!(p["generationConfig"]["maxOutputTokens"], json!(9216));
+
+        let p = build_chat_payload(&sample_chat_req(
+            ProtocolKind::GeminiNative,
+            "gemini-4-hydrogen",
+            false,
+            Some(ReasoningEffort::Off),
+        ));
+        assert_eq!(
+            p["generationConfig"]["thinkingConfig"],
+            json!({ "includeThoughts": false, "thinkingLevel": "MINIMAL" })
+        );
+
+        // Gemini 2.5 off sets thinkingBudget: 0
         let p = build_chat_payload(&sample_chat_req(
             ProtocolKind::GeminiNative,
             "gemini-2.5-flash",
@@ -4657,6 +4908,36 @@ mod tests {
                 "I am GPT-4o mini, supporting CLI and desktop clients.",
             ),
             None
+        );
+    }
+
+    #[test]
+    fn gemini_thinking_helpers_and_stream_accumulator_track_thoughts_and_max_tokens() {
+        assert!(uses_gemini_thinking_level("gemini-3-flash-preview"));
+        assert!(uses_gemini_thinking_level("gemini-4-hydrogen"));
+        assert!(uses_gemini_thinking_level("models/gemini-4-neon"));
+        assert!(!uses_gemini_thinking_level("gemini-2.5-pro"));
+        assert!(!uses_gemini_thinking_level("gemma-3-27b-it"));
+
+        let now = Instant::now();
+        let mut acc = StreamAccumulator::new(ProtocolKind::GeminiNative, now);
+        acc.feed_sse_line(
+            r#"data: {"modelVersion":"gemini-4-hydrogen","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":""}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":18,"thoughtsTokenCount":256,"totalTokenCount":274}}"#,
+        );
+        assert_eq!(acc.returned_model.as_deref(), Some("gemini-4-hydrogen"));
+        assert_eq!(acc.finish_reason.as_deref(), Some("MAX_TOKENS"));
+        assert_eq!(acc.input_tokens, Some(18));
+        assert_eq!(acc.thoughts_tokens, Some(256));
+        assert_eq!(acc.output_tokens, Some(256));
+        assert!(acc.text.is_empty());
+
+        // AQ. auth keys also infer GeminiNative protocol
+        assert_eq!(
+            infer_static_protocol(
+                "https://proxy.example.com",
+                Some(&SecretString::new("AQ.Ab8RN6TestKey1234567890abcdefghijk")),
+            ),
+            Some(ProtocolKind::GeminiNative)
         );
     }
 }

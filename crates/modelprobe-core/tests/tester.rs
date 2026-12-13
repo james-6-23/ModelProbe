@@ -73,7 +73,7 @@ fn all_14_golden_parser_fixtures_pass() {
     ))
     .expect("read tester_parser_fixtures.json");
     let fixtures: Vec<Fixture> = serde_json::from_str(&raw).expect("parse fixture json");
-    assert_eq!(fixtures.len(), 23);
+    assert_eq!(fixtures.len(), 24);
 
     for f in fixtures {
         let actual = parse_endpoint_input(&f.input);
@@ -2064,4 +2064,151 @@ async fn probes_and_generates_images_and_tts_across_openai_and_gemini() {
     assert_eq!(gem_speech.mime_type, "audio/wav");
     assert_eq!(gem_speech.voice_used, "Kore");
     assert!(gem_speech.data_uri.starts_with("data:audio/wav;base64,"));
+}
+
+#[tokio::test]
+async fn gemini_thinking_probe_uses_generous_budget_retries_and_classifies_max_tokens() {
+    use std::sync::{Arc, Mutex};
+
+    let seen_bodies: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen_bodies);
+
+    let app = Router::new().route(
+        "/v1beta/models/{model_action}",
+        post(move |axum::extract::Path(model_action): axum::extract::Path<String>, body: String| {
+            let seen = Arc::clone(&seen_clone);
+            async move {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&body).unwrap_or_else(|_| serde_json::json!({}));
+                seen.lock().unwrap().push(parsed.clone());
+
+                if model_action.starts_with("gemini-4-hydrogen") {
+                    // 1) Simulate a proxy rejecting thinkingLevel with 400 -> must retry without thinkingConfig
+                    if parsed.pointer("/generationConfig/thinkingConfig").is_some() {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            [(header::CONTENT_TYPE, "application/json")],
+                            r#"{"error":{"code":400,"message":"Unknown name \"thinkingLevel\" in thinkingConfig"}}"#
+                                .to_string(),
+                        );
+                    }
+                    // 2) Simulate MAX_TOKENS empty text while maxOutputTokens is still set -> must retry without maxOutputTokens
+                    if parsed.pointer("/generationConfig/maxOutputTokens").is_some() {
+                        return (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "text/event-stream")],
+                            concat!(
+                                "data: {\"modelVersion\":\"gemini-4-hydrogen\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"thoughtsTokenCount\":4096,\"totalTokenCount\":4116}}\n\n"
+                            )
+                            .to_string(),
+                        );
+                    }
+                    // 3) Succeeds once maxOutputTokens is omitted
+                    return (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        concat!(
+                            "data: {\"modelVersion\":\"gemini-4-hydrogen\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"9.9 更大。\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":8,\"thoughtsTokenCount\":120,\"totalTokenCount\":148}}\n\n"
+                        )
+                        .to_string(),
+                    );
+                }
+
+                // Always return MAX_TOKENS with empty text to verify accurate error classification
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    concat!(
+                        "data: {\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":18,\"thoughtsTokenCount\":256,\"totalTokenCount\":274}}\n\n"
+                    )
+                    .to_string(),
+                )
+            }
+        }),
+    );
+
+    let base = spawn_mock(app).await;
+    let http = build_tester_http_client().unwrap();
+    let (_tx, cancel) = watch::channel(false);
+
+    // Case 1: Gemini 4 thinking probe retries past thinkingConfig 400 and MAX_TOKENS 200 to pass
+    let ok_res = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base.clone(),
+            raw_url_mode: false,
+            secret: Some(SecretString::new(
+                "AQ.Ab8RN6TestFixtureKey1234567890abcdefghijk",
+            )),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-4-hydrogen".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel.clone(),
+    )
+    .await;
+    assert_eq!(ok_res.status, ProbeModelStatus::Passed);
+    assert_eq!(ok_res.returned_model.as_deref(), Some("gemini-4-hydrogen"));
+    assert_eq!(ok_res.input_tokens, Some(20));
+    assert_eq!(ok_res.output_tokens, Some(128)); // 8 candidates + 120 thoughts
+    assert!(
+        ok_res.reply_preview.as_deref().unwrap_or("").contains("9.9"),
+        "expected reply preview, got {:?}",
+        ok_res.reply_preview
+    );
+    {
+        let bodies = seen_bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert_eq!(
+            bodies[0].pointer("/generationConfig/maxOutputTokens"),
+            Some(&serde_json::json!(4096))
+        );
+        assert_eq!(
+            bodies[0].pointer("/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&serde_json::json!("LOW"))
+        );
+        assert!(bodies[1].pointer("/generationConfig/thinkingConfig").is_none());
+        assert!(bodies[2].pointer("/generationConfig/maxOutputTokens").is_none());
+    }
+
+    // Case 2: Persistent MAX_TOKENS empty text is classified as ParamOrProtocolMismatch, NOT UpstreamError
+    let fail_res = probe_model(
+        &http,
+        &ProbeModelRequest {
+            base_url: base,
+            raw_url_mode: false,
+            secret: Some(SecretString::new(
+                "AQ.Ab8RN6TestFixtureKey1234567890abcdefghijk",
+            )),
+            protocol: ProtocolKind::GeminiNative,
+            model_id: "gemini-4-neon".into(),
+            profile: ProbeProfile::Identity,
+            custom_prompt: None,
+            language: "zh-CN".into(),
+            client_identity: None,
+        },
+        cancel,
+    )
+    .await;
+    assert_eq!(fail_res.status, ProbeModelStatus::Failed);
+    assert_eq!(fail_res.http_status, Some(200));
+    assert_eq!(
+        fail_res.error_category,
+        Some(ProbeErrorCategory::ParamOrProtocolMismatch)
+    );
+    assert_eq!(fail_res.input_tokens, Some(18));
+    assert_eq!(fail_res.output_tokens, Some(256));
+    assert_eq!(fail_res.returned_model.as_deref(), Some("gemini-4-neon"));
+    assert!(
+        fail_res
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("MAX_TOKENS"),
+        "expected MAX_TOKENS detail, got {:?}",
+        fail_res.error_detail
+    );
 }

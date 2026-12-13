@@ -361,7 +361,7 @@ fn build_vision_payload(protocol: ProtocolKind, model_id: &str) -> Value {
                     { "text": prompt }
                 ]
             }],
-            "generationConfig": { "maxOutputTokens": 32 }
+            "generationConfig": { "maxOutputTokens": 1024 }
         }),
     }
 }
@@ -443,7 +443,7 @@ fn build_tools_payload(protocol: ProtocolKind, model_id: &str) -> Value {
                 }]
             }],
             "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } },
-            "generationConfig": { "maxOutputTokens": 128 }
+            "generationConfig": { "maxOutputTokens": 1024 }
         }),
     }
 }
@@ -474,7 +474,7 @@ fn build_reasoning_payload(protocol: ProtocolKind, model_id: &str) -> Value {
         ProtocolKind::GeminiNative => json!({
             "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
             "generationConfig": {
-                "maxOutputTokens": 256,
+                "maxOutputTokens": 2048,
                 "thinkingConfig": { "includeThoughts": true }
             }
         }),
@@ -528,7 +528,7 @@ fn build_structured_output_payload(protocol: ProtocolKind, model_id: &str) -> Va
         ProtocolKind::GeminiNative => json!({
             "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
             "generationConfig": {
-                "maxOutputTokens": 64,
+                "maxOutputTokens": 1024,
                 "responseMimeType": "application/json",
                 "responseSchema": {
                     "type": "OBJECT",
@@ -696,14 +696,19 @@ fn evaluate_active_probe(
                                     .is_some_and(|s| !s.trim().is_empty())
                         })
                     }),
-                ProtocolKind::GeminiNative => val
-                    .pointer("/candidates/0/content/parts")
-                    .and_then(Value::as_array)
-                    .is_some_and(|parts| {
-                        parts
-                            .iter()
-                            .any(|p| p.get("thought").and_then(Value::as_bool) == Some(true))
-                    }),
+                ProtocolKind::GeminiNative => {
+                    val.pointer("/candidates/0/content/parts")
+                        .and_then(Value::as_array)
+                        .is_some_and(|parts| {
+                            parts
+                                .iter()
+                                .any(|p| p.get("thought").and_then(Value::as_bool) == Some(true))
+                        })
+                        || val
+                            .pointer("/usageMetadata/thoughtsTokenCount")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|n| n > 0)
+                }
             };
             let passed = has_structured_reasoning || has_think_tag;
             (

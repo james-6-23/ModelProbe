@@ -73,7 +73,7 @@ export const BUILTIN_PROVIDER_PRESETS: readonly BuiltinProviderPreset[] = [
     baseUrl: 'https://generativelanguage.googleapis.com',
     protocol: 'geminiNative',
     tier: 'featured',
-    exclusivePrefixes: ['AIza'],
+    exclusivePrefixes: ['AIza', 'AQ.'],
     usesGenericSk: false,
     hosts: ['generativelanguage.googleapis.com'],
   },

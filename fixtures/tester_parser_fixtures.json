@@ -241,6 +241,20 @@
     }
   },
   {
+    "name": "bare_gemini_aq_auth_key_only",
+    "input": "AQ.Ab8RN6BareGeminiFixtureKey1234567890abcdefghijk",
+    "expected": {
+      "baseUrl": "https://generativelanguage.googleapis.com",
+      "rawUrlMode": false,
+      "apiKeys": [
+        "AQ.Ab8RN6BareGeminiFixtureKey1234567890abcdefghijk"
+      ],
+      "vendorHint": "Google Gemini",
+      "protocolHint": "geminiNative",
+      "candidateModels": []
+    }
+  },
+  {
     "name": "bare_groq_key_only",
     "input": "gsk_bareGroqKeyOnlyFixtureTest1234567890",
     "expected": {

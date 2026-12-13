@@ -180,6 +180,7 @@ fn trailing_key_fragment(line: &str) -> Option<&str> {
     let token = &trimmed[start..];
     if (token.starts_with("sk-") && token.chars().all(is_key_char))
         || (token.starts_with("AIza") && token.chars().all(is_aiza_char))
+        || (token.starts_with("AQ.") && token[3..].chars().all(is_aiza_char))
         || (token.starts_with("gsk_") && token.chars().all(is_aiza_char))
         || (token.starts_with("xai-") && token.chars().all(is_aiza_char))
         || (token.starts_with("nvapi-") && token.chars().all(is_aiza_char))
@@ -412,6 +413,7 @@ fn stitch_wrapped_keys(lines: &[String]) -> Vec<String> {
             let frag_is_clearly_incomplete = is_custom
                 || (frag.starts_with("sk-") && frag.len() < 15)
                 || (frag.starts_with("AIza") && frag.len() < 24)
+                || (frag.starts_with("AQ.") && frag.len() < 23)
                 || (frag.starts_with("gsk_") && frag.len() < 20)
                 || (frag.starts_with("xai-") && frag.len() < 20)
                 || (frag.starts_with("nvapi-") && frag.len() < 22)
@@ -429,6 +431,7 @@ fn stitch_wrapped_keys(lines: &[String]) -> Vec<String> {
                     && !next.starts_with("https://")
                     && !next.starts_with("sk-")
                     && !next.starts_with("AIza")
+                    && !next.starts_with("AQ.")
                     && !next.starts_with("gsk_")
                     && !next.starts_with("xai-")
                     && !next.starts_with("nvapi-")
@@ -996,7 +999,7 @@ fn extract_api_keys(lines: &[String], has_url: bool) -> Vec<String> {
             push_unique_key(&mut keys, &mut seen, &labeled);
         }
 
-        // e) Standalone sk- / AIza / gsk_ / xai- / nvapi- / hf_ tokens
+        // e) Standalone sk- / AIza / AQ. / gsk_ / xai- / nvapi- / hf_ tokens
         let bytes = line.as_bytes();
         let mut idx = 0;
         while idx < bytes.len() {
@@ -1024,6 +1027,19 @@ fn extract_api_keys(lines: &[String], has_url: bool) -> Vec<String> {
                     let token = &line[idx..idx + 4 + len];
                     push_unique_key(&mut keys, &mut seen, token);
                     idx += 4 + len;
+                    continue;
+                }
+            } else if line[idx..].starts_with("AQ.") && is_word_boundary_before(line, idx) {
+                let rest = &line[idx + 3..];
+                let len: usize = rest
+                    .chars()
+                    .take_while(|&c| is_aiza_char(c))
+                    .map(char::len_utf8)
+                    .sum();
+                if len >= 20 {
+                    let token = &line[idx..idx + 3 + len];
+                    push_unique_key(&mut keys, &mut seen, token);
+                    idx += 3 + len;
                     continue;
                 }
             } else if let Some((prefix, min_rest, alnum_only)) = [
@@ -1321,7 +1337,7 @@ pub fn infer_provider_from_exclusive_key(
             "Anthropic",
             ProtocolKind::AnthropicMessages,
         ))
-    } else if k.starts_with("AIza") {
+    } else if k.starts_with("AIza") || k.starts_with("AQ.") {
         Some((
             "https://generativelanguage.googleapis.com",
             "Google Gemini",
@@ -1388,7 +1404,9 @@ fn infer_protocol_fallback(
     if lower.contains("x-goog-api-key")
         || text.contains("GEMINI_API_KEY")
         || text.contains("GOOGLE_API_KEY")
-        || api_keys.iter().any(|k| k.starts_with("AIza"))
+        || api_keys
+            .iter()
+            .any(|k| k.starts_with("AIza") || k.starts_with("AQ."))
         || url_lower.contains("generativelanguage.googleapis.com")
     {
         return Some(ProtocolKind::GeminiNative);
@@ -1473,6 +1491,7 @@ fn is_valid_model_token(tok: &str, api_key_set: &HashSet<&str>) -> bool {
         || tok.starts_with("https://")
         || tok.starts_with("sk-")
         || tok.starts_with("AIza")
+        || tok.starts_with("AQ.")
         || tok.starts_with("gsk_")
         || tok.starts_with("xai-")
         || tok.starts_with("nvapi-")
@@ -1654,7 +1673,7 @@ mod tests {
 
         let raw = include_str!("../../../../fixtures/tester_parser_fixtures.json");
         let fixtures: Vec<Fixture> = serde_json::from_str(raw).expect("valid fixture json");
-        assert_eq!(fixtures.len(), 23, "expected 23 golden parser fixtures");
+        assert_eq!(fixtures.len(), 24, "expected 24 golden parser fixtures");
 
         for fixture in fixtures {
             let actual = parse_endpoint_input(&fixture.input);
@@ -1688,6 +1707,20 @@ mod tests {
         assert_eq!(bare_gemini.vendor_hint.as_deref(), Some("Google Gemini"));
         assert_eq!(bare_gemini.protocol_hint, Some(ProtocolKind::GeminiNative));
         assert_eq!(bare_gemini.key_count, 1);
+
+        let bare_gemini_aq =
+            peek_clipboard_text("AQ.Ab8RN6BareGeminiClipboardTest1234567890abcdef");
+        assert!(bare_gemini_aq.detected);
+        assert_eq!(
+            bare_gemini_aq.host.as_deref(),
+            Some("generativelanguage.googleapis.com")
+        );
+        assert_eq!(bare_gemini_aq.vendor_hint.as_deref(), Some("Google Gemini"));
+        assert_eq!(
+            bare_gemini_aq.protocol_hint,
+            Some(ProtocolKind::GeminiNative)
+        );
+        assert_eq!(bare_gemini_aq.key_count, 1);
 
         let bare_generic_sk = peek_clipboard_text("sk-genericAmbiguousKey1234567890");
         assert!(!bare_generic_sk.detected);

@@ -468,11 +468,11 @@ export interface TesterGenerateSpeechResult {
   遵守以下顺序规则并通过 `fixtures/tester_parser_fixtures.json` 全部用例：
   1. **预处理**：移除不可见零宽字符（`\u200B`、`\u200C`、`\u200D`、`\uFEFF`、`\u2060`）；将 `\r\n`/`\r` 统一为 `\n`；
      丢弃以 ```` ``` ```` 开头的 Markdown 代码块围栏行；将全角冒号 `：` 转为 `:`。
-  2. **换行断裂 Key 拼接**：若某行以 `sk-` / `sk-ant-` / `sk-proj-` / `sk-svcacct-` / `sk-or-v1-` / `AIza` / `gsk_` / `xai-` / `nvapi-` / `hf_`（及其后若干合法 Key 字符）
+  2. **换行断裂 Key 拼接**：若某行以 `sk-` / `sk-ant-` / `sk-proj-` / `sk-svcacct-` / `sk-or-v1-` / `AIza` / `AQ.` / `gsk_` / `xai-` / `nvapi-` / `hf_`（及其后若干合法 Key 字符）
      结尾（可带 `key:` / `api_key:` / `密钥:` 等标签前缀），且下一非空行是单个连续 `[A-Za-z0-9._-]{8,}` token
      （不含 `:` 且不以 `http://`/`https://` 开头），则直接无分隔拼接还原完整 Key。
   3. **多 Key 提取与去重**：从 `Authorization: Bearer <k>`、`x-api-key: <k>`、`x-goog-api-key: <k>`、
-     `.env` 的 `*_API_KEY=<k>` 以及独立边界上的 `sk-[A-Za-z0-9._-]{12,}` / `AIza[A-Za-z0-9_-]{20,}` /
+     `.env` 的 `*_API_KEY=<k>` 以及独立边界上的 `sk-[A-Za-z0-9._-]{12,}` / `AIza[A-Za-z0-9_-]{20,}` / `AQ\.[A-Za-z0-9_-]{20,}` /
      `gsk_[A-Za-z0-9]{16,}` / `xai-[A-Za-z0-9_-]{16,}` / `nvapi-[A-Za-z0-9_-]{16,}` / `hf_[A-Za-z0-9]{16,}` 提取，
      剥离外层引号与尾部标点，忽略空串与占位符，区分大小写按首次出现顺序去重。
   4. **URL 提取与标准化**：提取首个 `https?://` URL 并剔除尾部中英文标点。
@@ -488,7 +488,7 @@ export interface TesterGenerateSpeechResult {
      **4b. 高置信度专属前缀 Key 默认官方端点推断**（仅当未提取到任何 URL 且 `apiKeys` 非空时）：
      按首个 Key 的专属前缀自动补全官方 `baseUrl`、`vendorHint` 与 `protocolHint`：
      - `sk-ant-` → `https://api.anthropic.com` (`"Anthropic"`, `'anthropicMessages'`)
-     - `AIza` → `https://generativelanguage.googleapis.com` (`"Google Gemini"`, `'geminiNative'`)
+     - `AIza` / `AQ.` → `https://generativelanguage.googleapis.com` (`"Google Gemini"`, `'geminiNative'`)
      - `sk-or-v1-` → `https://openrouter.ai/api/v1` (`"OpenRouter"`, `'openaiChat'`)
      - `sk-proj-` / `sk-svcacct-` → `https://api.openai.com/v1` (`"OpenAI"`, `'openaiChat'`)
      - `gsk_` → `https://api.groq.com/openai/v1` (`"Groq"`, `'openaiChat'`)
@@ -498,7 +498,7 @@ export interface TesterGenerateSpeechResult {
      通用模糊前缀 `sk-...` 不做自动 URL 补全（`baseUrl = null`），由 UI 引导用户 1-Click 选定供应商。
   5. **协议提示回退**（仅当步骤 4 未确定 `protocolHint` 时）：
      `x-api-key` / `ANTHROPIC_*` / `sk-ant-` / `api.anthropic.com` → `'anthropicMessages'`；
-     `x-goog-api-key` / `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `AIza` / `generativelanguage.googleapis.com` → `'geminiNative'`；
+     `x-goog-api-key` / `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `AIza` / `AQ.` / `generativelanguage.googleapis.com` → `'geminiNative'`；
      `OPENAI_BASE_URL` / `OPENAI_API_KEY` → `'openaiChat'`；其余为 `null`。
   6. **供应商提示 (`vendorHint`)**：优先匹配显式标签行
      `^\s*(?:供应商|提供商|渠道|平台|vendor|provider)\s*:\s*(.+)$`（大小写不敏感）；

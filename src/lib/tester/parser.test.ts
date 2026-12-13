@@ -10,8 +10,8 @@ import {
 } from './parser';
 
 describe('parseEndpointInput (shared golden fixtures)', () => {
-  it('contains all 23 golden fixture cases', () => {
-    expect(fixtures).toHaveLength(23);
+  it('contains all 24 golden fixture cases', () => {
+    expect(fixtures).toHaveLength(24);
   });
 
   for (const fixture of fixtures) {
@@ -55,12 +55,18 @@ describe('maskApiKey & URL helpers', () => {
     // Real full keys must never be flagged
     expect(
       detectMaskedKeyTokens(
-        'export ANTHROPIC_AUTH_TOKEN="sk-ant-api03-realFullKey1234567890abcd"\nAIzaSyRealFullGeminiKey1234567890',
+        'export ANTHROPIC_AUTH_TOKEN="sk-ant-api03-realFullKey1234567890abcd"\nAIzaSyRealFullGeminiKey1234567890\nAQ.Ab8RN6RealFullGeminiAuthKey1234567890abcdef',
       ),
     ).toEqual([]);
+
+    expect(detectMaskedKeyTokens('AQ.Ab8R...lBrA')).toEqual(['AQ.Ab8R...lBrA']);
   });
 
   it('recognizes non-sk custom-prefixed and bare high-entropy key tokens safely', () => {
+    expect(
+      looksLikeApiKeyToken('AQ.Ab8RN6BareGeminiFixtureKey1234567890abcdefghijk'),
+    ).toBe(true);
+    expect(looksLikeApiKeyToken('AQ.short')).toBe(false);
     expect(
       looksLikeApiKeyToken('dahl_FakeFixtureKey7aB9cD2eF4gH6iJ8kL0mN'),
     ).toBe(true);
